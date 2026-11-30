@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { HOLD_RECORD_LIMITS, holdRecordBytes, type HoldRecord } from '@ashaveri/receipt';
-import { ACCESS_PART_NAME, JOURNAL_PART_NAME, openFileAccessLog, parseAccessLine, renderAccessLine, RETENTION_SWEEP_NAME, type AccessRecord } from '@ashaveri/signerd';
+import { ACCESS_PART_NAME, ACCESS_RECORD_FIELDS, JOURNAL_PART_NAME, openFileAccessLog, parseAccessLine, renderAccessLine, RETENTION_SWEEP_NAME, type AccessRecord } from '@ashaveri/signerd';
 import { ACCESS_FILE, JOURNAL_FILE, accesslogScrub, chooseScrubName, modeOf, type ScrubMarker, type ScrubPartRecord } from '../src/commands/accesslog.js';
 import { noteSpawn } from './support/spawn-budget.js';
 /** How long one child of the built CLI may live before this file calls it a bug rather than a slow machine. */
@@ -48,6 +48,7 @@ function record(over: Partial<AccessRecord>): AccessRecord {
     st: 200,
     dur: 12,
     deny: null,
+    end: 'served',
     ...over,
   };
 }
@@ -144,6 +145,17 @@ function heldBy(text: string, credential: string): number {
   }
   return total;
 }
+
+/**
+ * The fixture above is checked against the gateway's own list of names rather than against a
+ * transcription of it, because a scrub tested against a line no deployment writes proves nothing about
+ * a volume. A member the writer adds and this builder does not states itself here on the next run.
+ */
+describe('the record this file writes', () => {
+  it('states every name the access allowlist carries', () => {
+    expect(Object.keys(record({})).sort()).toEqual([...ACCESS_RECORD_FIELDS].sort());
+  });
+});
 
 describe('ashaveri accesslog scrub', () => {
   it('drops the credential records and writes one marker', () => {
@@ -351,7 +363,7 @@ describe('ashaveri accesslog scrub', () => {
     expect(text).toContain(unreadable.trimEnd());
     expect(text).toContain(other.trimEnd());
     expect(text).not.toContain('rid-1');
-    // A line the twelve-field allowlist does not know would not survive a parse-and-render round
+    // A line the thirteen-field allowlist does not know would not survive a parse-and-render round
     // trip, so the kept lines have to travel as the strings that were read off disk.
     expect(parseAccessLine(other.trimEnd())).toMatchObject({ rid: 'rid-keep' });
     expect(() => parseAccessLine(unreadable.trimEnd())).toThrow();

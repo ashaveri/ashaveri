@@ -124,6 +124,7 @@ export function generatePart(index: number, seed: number, targetBytes: number, c
         st: at % 23 === 0 ? 429 : 200,
         dur: 1 + Math.floor(rand() * 900),
         deny: at % 23 === 0 ? 'RATE_LIMITED' : null,
+        end: 'served',
       }).replace(/\n$/u, '');
     }
     const withNewline = `${line}\n`;

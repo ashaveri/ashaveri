@@ -18,7 +18,7 @@ import {
   type TeeKind,
   type TokenMetering,
 } from '@ashaveri/receipt';
-import type { AccessLog, AccessRecord } from './aclog.js';
+import type { AccessEnd, AccessLog, AccessRecord } from './aclog.js';
 import {
   AccessError,
   ReceiptNamespace,
@@ -1381,6 +1381,13 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
      * is announced with.
      */
     residentBytes: number;
+    /**
+     * How this exchange ended, as the route last knew it. `served` is what a request starts with, because delivery
+     * is the ordinary ending; a route whose caller stops consuming before the answer ends says `abandoned`, and one
+     * that ends the response itself says `destroyed`. The access line carries this figure rather than a reading
+     * taken when the line is written, so the line cannot disagree with the branch that produced it.
+     */
+    end: AccessEnd;
   }
 
   const states = new WeakMap<FastifyRequest, RequestState>();
@@ -1416,6 +1423,16 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
     residentBodies.release(bytes);
   }
 
+  /**
+   * Says, at the moment this gateway ends a response itself, that the ending was this gateway's rather than the
+   * caller's. The mark has to precede the destroy, because the close handler below is the other writer of a cause,
+   * and whichever of the two runs first is the one the line carries.
+   */
+  function markDestroyed(request: FastifyRequest): void {
+    const state = stateOf(request);
+    if (state !== undefined) state.end = 'destroyed';
+  }
+
   async function flush(request: FastifyRequest, reply: FastifyReply): Promise<void> {
     const state = stateOf(request);
     if (state === undefined) return;
@@ -1431,6 +1448,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       rcp: state.receiptId,
       nce: state.nonce,
       st: reply.statusCode,
+      end: state.end,
       dur: Date.now() - state.startedAt,
       deny: state.deny,
     };
@@ -1459,6 +1477,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       nonce: null,
       receiptId: null,
       deny: null,
+      end: 'served',
       residentBytes: 0,
     });
     // Hijacked replies bypass onSend, so close and finish join the shared append. The same two events end a
@@ -1469,6 +1488,14 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       flush(request, reply).catch(() => undefined);
     });
     reply.raw.once('close', () => {
+      // A response whose bytes never finished reached the caller no further than this line says. The reading is
+      // taken here rather than in the route, because this listener was attached first and a cause set after it
+      // would land on a line that has already been written. A route that ended the response itself says so where
+      // it does it, and that mark is the one that survives.
+      const state = stateOf(request);
+      if (state !== undefined && state.end === 'served' && !reply.raw.writableEnded) {
+        state.end = 'abandoned';
+      }
       releaseResidentBytes(request);
       flush(request, reply).catch(() => undefined);
     });
@@ -1992,6 +2019,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
     const disposeCompletion = async (): Promise<void> => {
       const results = await Promise.allSettled([tail?.dispose(), completion.dispose()]);
       if (results.some((result) => result.status === 'rejected')) {
+        markDestroyed(request);
         res.destroy(new Error('Temporary response storage cleanup failed'));
       }
     };
@@ -2051,6 +2079,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       }
       const usage = await response.usage;
       if (usage.model.length > 0 && usage.model !== declared.id) {
+        markDestroyed(request);
         res.destroy(new Error(`inference upstream served '${usage.model}' instead of '${declared.id}'`));
         return;
       }
@@ -2078,6 +2107,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       await flush(request, reply);
       await completion.finishing(send);
     } catch (error) {
+      markDestroyed(request);
       res.destroy(error instanceof Error ? error : new Error(errorMessage(error)));
     } finally {
       await disposeCompletion();

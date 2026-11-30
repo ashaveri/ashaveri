@@ -20,10 +20,10 @@ const ACCESS_SECTION = '## `AccessErrorCode`';
 
 /**
  * A request that reached the end of the pipeline with everything the record can hold: a named
- * credential, a scope, a receipt, a nonce, and a refusal the log recorded and the caller was not
- * told. Every field carries a value because a field the fixture left unbound would drop out of the
- * rendered object, and a document row for it would then be read as an over-long allowlist rather
- * than as what it is.
+ * credential, a scope, a receipt, a nonce, a refusal the log recorded and the caller was not told, and
+ * a cause for how the exchange ended. Every field carries a value because a field the fixture left
+ * unbound would drop out of the rendered object, and a document row for it would then be read as an
+ * over-long allowlist rather than as what it is.
  */
 const WRITTEN: AccessRecord = {
   t: 1_772_000_000_000,
@@ -38,6 +38,7 @@ const WRITTEN: AccessRecord = {
   st: 200,
   dur: 41,
   deny: 'AUTH_UNKNOWN',
+  end: 'served',
 };
 
 /**

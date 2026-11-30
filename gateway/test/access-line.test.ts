@@ -9,8 +9,10 @@ import {
   ACCESS_RECORD_FIELDS,
   MAX_ACCESS_FILE_BYTES,
   openFileAccessLog,
+  openMemoryAccessLog,
   parseAccessLine,
   renderAccessLine,
+  type AccessEnd,
   type AccessRecord,
   type AccessWindow,
 } from '../src/aclog.js';
@@ -18,7 +20,7 @@ import { generated, harness } from './helpers.js';
 
 /**
  * What one line of the access log is, in both directions, and what keeps a refusal to one line on the way
- * out. `renderAccessLine` writes the twelve allowlisted fields through `JSON.stringify` and appends a line
+ * out. `renderAccessLine` writes the thirteen allowlisted fields through `JSON.stringify` and appends a line
  * feed; `parseAccessLine` reads them back and refuses anything else; `window()` reads a whole day file and
  * counts the lines it can parse. `aclog.test.ts` already pins the field allowlist from the bytes and
  * round-trips one fixed record, so nothing here repeats that. These walk the shapes between the two, then
@@ -122,6 +124,7 @@ function entry(overrides: Partial<AccessRecord> = {}): AccessRecord {
     rcp: null,
     nce: 'AAAAAAAAAAAAAAAAAAAAAA',
     st: 200,
+    end: 'served',
     dur: 12,
     deny: null,
     ...overrides,
@@ -150,7 +153,7 @@ async function windowOver(contents: string): Promise<AccessWindow> {
   return seen;
 }
 
-/** The twelve fields, compared by name so a failing draw says which one moved. */
+/** The thirteen fields, compared by name so a failing draw says which one moved. */
 function differences(written: AccessRecord, read: AccessRecord): string[] {
   const moved: string[] = [];
   for (const field of ACCESS_RECORD_FIELDS) {
@@ -168,6 +171,9 @@ function differences(written: AccessRecord, read: AccessRecord): string[] {
 const NUMBER_FIELDS: readonly string[] = ['t', 'st', 'dur'];
 const STRING_FIELDS: readonly string[] = ['rid', 'm', 'p'];
 const NULLABLE_FIELDS: readonly string[] = ['cred', 'scope', 'rcp', 'nce', 'deny'];
+// Stated here rather than imported from the reader, so a widened vocabulary in `src` turns this
+// property red instead of quietly following along.
+const END_VALUES: readonly string[] = ['served', 'abandoned', 'destroyed'];
 
 function wholeRecord(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -181,6 +187,8 @@ function wholeRecord(value: unknown): boolean {
       if (typeof held !== 'string') return false;
     } else if (field === 'auth') {
       if (held !== null && held !== 'pop' && held !== 'bearer') return false;
+    } else if (field === 'end') {
+      if (held !== null && !(END_VALUES as readonly unknown[]).includes(held)) return false;
     } else if (NULLABLE_FIELDS.includes(field)) {
       if (typeof held !== 'string' && held !== null) return false;
     } else {
@@ -225,6 +233,9 @@ const drawnNullable = fc.oneof(fc.constant<string | null>(null), drawnText);
 
 const drawnAuth = fc.oneof(fc.constant<'pop' | 'bearer' | null>(null), fc.constant<'pop' | 'bearer' | null>('pop'), fc.constant<'pop' | 'bearer' | null>('bearer'));
 
+/** The writer states one of three words on every line, so the generator draws only among them. */
+const drawnEnd = fc.constantFrom<AccessEnd>('served', 'abandoned', 'destroyed');
+
 const recordArbitrary: fc.Arbitrary<AccessRecord> = fc.record({
   t: drawnNumber,
   rid: drawnText,
@@ -236,6 +247,7 @@ const recordArbitrary: fc.Arbitrary<AccessRecord> = fc.record({
   rcp: drawnNullable,
   nce: drawnNullable,
   st: drawnNumber,
+  end: drawnEnd,
   dur: drawnNumber,
   deny: drawnNullable,
 });
@@ -255,10 +267,13 @@ const NOT_A_STRING = fc.constantFrom<unknown>(0, true, null, [], {}, 1.5);
 const NOT_A_STRING_OR_NULL = fc.constantFrom<unknown>(0, true, [], {}, 1.5);
 const NOT_POP_OR_BEARER_OR_NULL = fc.constantFrom<unknown>('pop ', 'PoP', 'POP', 'unpop', `pop${LF}`, '', 0, [], true, {});
 
+const NOT_AN_END_OR_NULL = fc.constantFrom<unknown>('Served', 'served ', 'vanished', '', 0, [], true, {}, 1.5);
+
 function wrongTypeFor(field: string): fc.Arbitrary<unknown> {
   if (NUMBER_FIELDS.includes(field)) return NOT_A_NUMBER;
   if (STRING_FIELDS.includes(field)) return NOT_A_STRING;
   if (field === 'auth') return NOT_POP_OR_BEARER_OR_NULL;
+  if (field === 'end') return NOT_AN_END_OR_NULL;
   return NOT_A_STRING_OR_NULL;
 }
 
@@ -272,7 +287,12 @@ type Shape = { readonly kind: 'extra' | 'missing' | 'wrong-type'; readonly field
 
 const shapeArbitrary: fc.Arbitrary<Shape> = fc.oneof(
   fc.record({ kind: fc.constant<'extra'>('extra'), field: hostileText.filter((each) => !ACCESS_RECORD_FIELDS.includes(each as keyof AccessRecord)) }),
-  fc.record({ kind: fc.constant<'missing'>('missing'), field: fc.constantFrom(...ACCESS_RECORD_FIELDS) }),
+  fc.record({
+    kind: fc.constant<'missing'>('missing'),
+    // Every field but one: a line that predates `end` is history rather than corruption, and the case that
+    // proves that reading rule is the one in the cause block below, named rather than reached by mutation.
+    field: fc.constantFrom(...ACCESS_RECORD_FIELDS.filter((each) => each !== 'end')),
+  }),
   fc.constantFrom(...ACCESS_RECORD_FIELDS).chain((field) => wrongTypeFor(field).map((value) => ({ kind: 'wrong-type' as const, field, value }))),
 );
 
@@ -298,6 +318,9 @@ function refusalSays(shape: Shape, message: string): boolean {
   }
   if (shape.field === 'auth') {
     return message.includes('auth') && /neither a string nor null|neither pop, bearer, nor null/u.test(message);
+  }
+  if (shape.field === 'end') {
+    return message.includes('end') && message.includes('neither served, abandoned, destroyed, nor null');
   }
   return message.includes(shape.field) && /is not a number|is not a string|neither a string nor null/u.test(message);
 }
@@ -777,6 +800,69 @@ describe('what a refusal reaching a client looks like', () => {
     }
     expect(record.p).toBe('/v1/chat/completions');
     expect(record.st).toBe(400);
+  });
+});
+
+describe('what the line says about how the exchange ended', () => {
+  const base = {
+    t: T0,
+    rid: 'req-end',
+    cred: 'svc-1',
+    auth: 'pop',
+    scope: 'complete',
+    m: 'POST',
+    p: '/v1/chat/completions',
+    rcp: null,
+    nce: null,
+    st: 200,
+    dur: 12,
+    deny: null,
+  };
+  const endOf = (value: unknown): unknown => (value as { end?: unknown }).end;
+
+  it('reads back the cause the writer stated', () => {
+    const read = tryParse(JSON.stringify({ ...base, end: 'served' }));
+    expect(read.threw, read.message).toBe(false);
+    expect(endOf(read.value)).toBe('served');
+  });
+
+  it('reads a line written before the cause existed as a stated absence rather than a corruption', () => {
+    const read = tryParse(JSON.stringify(base));
+    expect(read.threw, read.message).toBe(false);
+    expect(endOf(read.value)).toBeNull();
+  });
+
+  it('refuses a cause outside the words this gateway writes, naming the field', () => {
+    const read = tryParse(JSON.stringify({ ...base, end: 'vanished' }));
+    expect(read.threw).toBe(true);
+    expect(read.message).toContain('end');
+    expect(read.message).not.toContain('unknown field');
+  });
+
+  it('still refuses a key no writer emits, beside the cause it does accept', () => {
+    const read = tryParse(JSON.stringify({ ...base, end: 'abandoned', ua: 'curl/8' }));
+    expect(read.threw).toBe(true);
+    expect(read.message).toContain('ua');
+  });
+
+  it('refuses to write a line that states no cause, because only history may lack one', async () => {
+    // Two absences, because only one of them is a type error: a record that states `null` is a caller
+    // that has not decided, and a record with no member at all is one that stepped around the
+    // declaration. `JSON.stringify` drops the second silently, and the line it leaves reads back as a
+    // record written before the member existed, which is the confusion the writer exists to refuse.
+    const silent: Record<string, unknown> = { ...entry() } as Record<string, unknown>;
+    delete silent['end'];
+    const memory = openMemoryAccessLog({});
+    await expect(memory.record(entry({ end: null }))).rejects.toThrow(/end/u);
+    await expect(memory.record(silent as unknown as AccessRecord)).rejects.toThrow(/end/u);
+    expect(memory.entries()).toEqual([]);
+
+    const dir = await tempDir();
+    const fileLog = await openFileAccessLog({ dir });
+    await expect(fileLog.record(entry({ end: null }))).rejects.toThrow(/end/u);
+    await expect(fileLog.record(silent as unknown as AccessRecord)).rejects.toThrow(/end/u);
+    await fileLog.close();
+    expect((await fileLog.window()).count).toBe(0);
   });
 });
 

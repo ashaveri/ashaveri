@@ -635,7 +635,7 @@ The field names are the entire allowlist: the writer reads exactly these keys ou
 object a future hook learns to assemble cannot widen the record. There is no field for a body, a
 header, a key, a secret, or an address to be written into.
 
-The twelve fields, in the order the writer emits them:
+The thirteen fields, in the order the writer emits them:
 
 | Field | Purpose |
 |---|---|
@@ -651,6 +651,7 @@ The twelve fields, in the order the writer emits them:
 | `st` | The HTTP status this gateway answered with |
 | `dur` | Milliseconds from request arrival up to record creation, excluding the awaited access-log append and final output; not the client's end-to-end response duration |
 | `deny` | What this gateway decided the refusal was, on a request the pipeline rejected. This is not always the code the caller was told, and the difference is deliberate: the two part where a refusal is collapsed and where one answer stands for two decisions. An id this file does not carry is answered to its caller as `AUTH_SIGNATURE` and written here as `AUTH_UNKNOWN`, because the line sits inside the trust boundary and the response outside it, and an operator reading a spike needs the reason rather than the cover. The sibling case is a name this file carries as a bearer record, answered to its caller as `AUTH_SIGNATURE` and written here as `AUTH_SCHEME`. The third separation is between two limits rather than two names: a connection that has spent the request bound is answered `RATE_LIMITED`, the very code the credential's own bucket answers with, and written here as `PEER_RATE_LIMITED`. What differs between those two refusals is the operator's fix and not the client's, which is to wait `retry-after` either way, so the reason is recorded where a deployer reads and left out of an answer nobody can act on. It is in no status and no message, and it has no row of its own in `docs/error-codes.md`, whose `RATE_LIMITED` row names it as the deployer's reason and not as something a caller catches, which is what it being a reason rather than an answer means. Nothing the caller can observe changes: the status and the body both carry the collapsed answer. The fourth case on this line is the opposite shape, and it is here because the field is where the two are told apart: a completion refused on the durability guard is answered `RECEIPT_WINDOW_UNHOLDABLE` and written here as that same word, because that refusal is a fact about this deployment which no caller can act on and no wait answers, so it joined the codes a caller branches on rather than staying a reason only a deployer reads. A line whose `deny` names a credential the response never acknowledged is still that credential's record, so the scrub described below erases it on the same instruction |
+| `end` | How this gateway saw the exchange finish, in one of three words it chooses itself: `served` on an answer the caller received, which is also what a refusal the caller received reads as, because the field weighs delivery rather than agreement; `abandoned` on a caller that stopped consuming before the answer ended; `destroyed` on a response this gateway ended before it was written whole, which is how an upstream that served another model's bytes, a stream whose staged bytes could not be put away, and a route that threw partway through an answer all read. `null` on a line written by a release that recorded no cause, which a reader takes as history rather than corruption. Nothing a caller sent reaches this field, which is what keeps it inside the allowlist rather than a place a request writes to |
 
 Deliberately not recorded: request and response bodies, so no prompt and no completion; the
 `Authorization` header; bearer secrets; public keys; query strings; source IP; user agent.
@@ -985,7 +986,7 @@ what a deployer has for the log, and it is not offered as settling that duty for
 
 | Field | Purpose | Retention | Where it lives | How it is erased | Whose lawful basis |
 |---|---|---|---|---|---|
-| `t`, `rid`, `m`, `p`, `st`, `dur` | one request's shape and outcome | `--access-log-days`, default 184, and a shorter value starts with a start-up note | one JSONL file per day, and the journal part holding the record until the next start clears it | deleted with its file on a name read from the file name | the deployer's |
+| `t`, `rid`, `m`, `p`, `st`, `dur`, `end` | one request's shape and outcome | `--access-log-days`, default 184, and a shorter value starts with a start-up note | one JSONL file per day, and the journal part holding the record until the next start clears it | deleted with its file on a name read from the file name | the deployer's |
 | `cred`, `auth`, `scope` | which credential made the request, in which mode | same | same | `ashaveri accesslog scrub --credential <id>` | the deployer's |
 | `nce` | the request's nonce, so a record can be tied to a receipt | same | same | scrub | the deployer's |
 | `rcp` | which receipt a read route was asked for | same | same | scrub | the deployer's |
