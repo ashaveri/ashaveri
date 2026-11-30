@@ -324,6 +324,9 @@ describe('the status a refusal answers with', () => {
     // capacity bound on bytes held at once, and what frees them is other requests finishing. The two arms, the
     // wait and its absence, are held by `test/resident-body-budget.test.ts`.
     RESIDENT_BODY_BUDGET_EXCEEDED: 429,
+    // The upstream did not answer within one of the three bounds. Unlike the credential-file 500s,
+    // this one is answered to an admitted request.
+    UPSTREAM_TIMEOUT: 504,
   } satisfies Record<AccessErrorCode, number>;
 
   type StatusRow = readonly [code: AccessErrorCode, status: number];

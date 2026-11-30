@@ -292,6 +292,6 @@ describe('docs/error-codes.md', () => {
   it('keeps the shared strings down to the ones the document explains', () => {
     const codes = [...declared.values()].flat();
     const shared = [...new Set(codes)].filter((code) => codes.filter((each) => each === code).length > 1);
-    expect(shared.sort()).toEqual(['UNSUPPORTED_PLATFORM', 'UNSUPPORTED_VERSION']);
+    expect(shared.sort()).toEqual(['UNSUPPORTED_PLATFORM', 'UNSUPPORTED_VERSION', 'UPSTREAM_TIMEOUT']);
   });
 });

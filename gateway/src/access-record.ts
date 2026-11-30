@@ -1,9 +1,10 @@
 /**
  * How the exchange ended, as this gateway observed it. `served` covers a refusal the caller received: the answer the
  * deployment decided was delivered, and this field weighs delivery rather than agreement. `abandoned` is a caller that
- * stopped consuming before the answer ended, and `destroyed` is this gateway ending the response so that nothing
- * reached the caller. The words are chosen by the server and no caller text reaches them, which is what keeps this
- * member inside the allowlist rather than a new place a request can write to.
+ * stopped consuming before the answer ended, and `destroyed` is this gateway ending the response before the answer
+ * was written whole, whether or not earlier bytes reached the caller. The words are chosen by the server and no
+ * caller text reaches them, which is what keeps this member inside the allowlist rather than a new place a request
+ * can write to.
  */
 export type AccessEnd = 'served' | 'abandoned' | 'destroyed';
 

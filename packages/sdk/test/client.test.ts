@@ -165,6 +165,19 @@ describe('AshaveriClient.create', () => {
     expect(gateway.requests.filter((req) => req.url.includes('/receipts/'))).toHaveLength(3);
   });
 
+  it('names an upstream timeout returned as a JSON refusal', async () => {
+    const client = new AshaveriClient({
+      baseUrl: FAKE_BASE_URL,
+      fetch: async () => Response.json({
+        error: { code: 'UPSTREAM_TIMEOUT', bound: 'connect', type: 'upstream_error', message: 'connect bound reached' },
+      }, { status: 504 }),
+    });
+    await expect(client.chat.completions.create({ messages: MESSAGES })).rejects.toMatchObject({
+      code: 'UPSTREAM_TIMEOUT',
+      message: expect.stringContaining('connect'),
+    });
+  });
+
   it('throws a TypeError when called with stream: true', async () => {
     const { client } = clientWith();
     await expect(client.chat.completions.create({ messages: MESSAGES, stream: true })).rejects.toBeInstanceOf(
@@ -411,6 +424,24 @@ describe('AshaveriClient.stream', () => {
     })()).rejects.toMatchObject({ code: 'GATEWAY_ERROR' });
     await expect(stream.receipt).rejects.toMatchObject({ code: 'GATEWAY_ERROR' });
     await expect(stream.attestation).rejects.toMatchObject({ code: 'GATEWAY_ERROR' });
+  });
+
+  it('names an upstream timeout carried by a terminal stream event', async () => {
+    const client = new AshaveriClient({
+      baseUrl: FAKE_BASE_URL,
+      fetch: async () => new Response(
+        'data: {"error":{"code":"UPSTREAM_TIMEOUT","bound":"idle","type":"upstream_error","message":"idle bound reached"}}\n\n',
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ),
+    });
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    await expect((async () => {
+      for await (const _chunk of stream) {
+        // drain
+      }
+    })()).rejects.toMatchObject({ code: 'UPSTREAM_TIMEOUT', message: expect.stringContaining('idle') });
+    await expect(stream.receipt).rejects.toMatchObject({ code: 'UPSTREAM_TIMEOUT' });
+    await expect(stream.attestation).rejects.toMatchObject({ code: 'UPSTREAM_TIMEOUT' });
   });
 
   it('settles the receipt to null in off mode', async () => {

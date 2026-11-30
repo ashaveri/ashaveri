@@ -205,6 +205,19 @@ export class AshaveriClient {
     }
     if (!response.ok) {
       const text = await response.text();
+      let refused: unknown;
+      try {
+        refused = JSON.parse(text) as unknown;
+      } catch {
+        refused = undefined;
+      }
+      if (typeof refused === 'object' && refused !== null && 'error' in refused) {
+        const error = (refused as { error?: unknown }).error;
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'UPSTREAM_TIMEOUT') {
+          const message = 'message' in error && typeof error.message === 'string' ? error.message : text;
+          throw new SdkError('UPSTREAM_TIMEOUT', message);
+        }
+      }
       throw new SdkError('GATEWAY_ERROR', `gateway returned status ${response.status}: ${text}`);
     }
     return response;
@@ -413,14 +426,20 @@ function parseEvent(event: string): ChatCompletionChunk[] {
     if (data === '[DONE]') {
       continue;
     }
+    let value: unknown;
     try {
-      chunks.push(parseChunk(JSON.parse(data)));
-    } catch (err) {
-      if (err instanceof SdkError) {
-        throw err;
-      }
+      value = JSON.parse(data);
+    } catch {
       throw new SdkError('GATEWAY_ERROR', 'stream data line is not valid JSON');
     }
+    if (typeof value === 'object' && value !== null && 'error' in value) {
+      const error = (value as { error?: unknown }).error;
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'UPSTREAM_TIMEOUT') {
+        const message = 'message' in error && typeof error.message === 'string' ? error.message : 'upstream timeout';
+        throw new SdkError('UPSTREAM_TIMEOUT', message);
+      }
+    }
+    chunks.push(parseChunk(value));
   }
   return chunks;
 }

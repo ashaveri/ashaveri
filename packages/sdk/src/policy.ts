@@ -47,9 +47,9 @@ export const DEFAULT_MAX_RECEIPT_AGE_SECONDS = 300;
  * every long completion for a fault that is not the evidence's, so this is that figure plus ten
  * minutes of generation. The parts the gateway itself bounds sit well inside the addition: the
  * guest agent has 30 seconds per quote call and quotes serially on the TDX driver
- * (`gateway/src/guest.ts`), the first byte from an upstream may take two minutes
- * (`FIRST_EVENT_TIMEOUT_MS`, `gateway/src/server.ts`), and a device collection "costs a real device
- * seconds" (`gateway/src/dstack.ts`).
+ * (`gateway/src/guest.ts`), the first byte from an upstream may take its whole bound, two minutes
+ * as shipped (`DEFAULT_UPSTREAM_FIRST_BYTE_TIMEOUT_MS`, `gateway/src/server.ts`), and a device
+ * collection "costs a real device seconds" (`gateway/src/dstack.ts`).
  *
  * What keeps this in minutes instead of hours is where evidence comes from, and it turned out to
  * come from the tight place. A live deployment mints it per request: the challenge is

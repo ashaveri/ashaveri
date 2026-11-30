@@ -148,12 +148,23 @@ export function upstreamBackend(options: UpstreamOptions): CompletionBackend {
       });
 
       if (!upstream.ok || upstream.body === null) {
-        const body = new Uint8Array(await upstream.arrayBuffer());
+        const stream = upstream.body;
         return {
           status: upstream.status,
           contentType: upstream.headers.get('content-type') ?? 'application/json',
           chunks: (async function* () {
-            yield body;
+            if (stream === null) return;
+            const reader = stream.getReader();
+            try {
+              for (;;) {
+                const next = await reader.read();
+                if (next.done) return;
+                yield next.value;
+              }
+            } finally {
+              await reader.cancel().catch(() => undefined);
+              reader.releaseLock();
+            }
           })(),
           // A refusal from the inference server reported no figures, and this gateway signs no receipt over
           // it, so the pair states the absence it holds rather than a measurement of a completion that never

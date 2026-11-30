@@ -75,7 +75,7 @@ checker, including untracked sources and resolved aliases, and independently che
 rosters, every row and all three counts. Unsupported or unnamed code families fail rather than being
 silently omitted. A bare code string has to name the layer that raised it, which is why
 two unions sharing one string is a deliberate decision rather than a collision to fix; the section
-"Why these strings do not overlap" in `docs/error-codes.md` explains that pair.
+"Why these strings overlap, and why the others do not" in `docs/error-codes.md` explains those pairs.
 
 **Regenerated fixtures, never hand-edited ones.**
 

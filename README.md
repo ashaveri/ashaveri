@@ -153,7 +153,8 @@ Streamed text is provisional until iteration finishes and `receipt` settles; in 
 `attestation` settles with it. Breaking out of iteration cancels the unfinished response, and a caller
 can await `stream.cancel()` to end a pending read. Cancellation settles both promises to null when
 neither has settled, because no complete response was verified. A read, parse or verification error
-rejects both promises with that error.
+rejects both promises with that error. A gateway upstream timeout surfaces as `SdkError` code
+`UPSTREAM_TIMEOUT`, and its message names the connect, first-byte or idle bound that fired.
 
 For existing code built on the official `openai` client, `wrapOpenAI(client)` wraps the
 client's fetch so the same verification runs transparently, with receipts available through
