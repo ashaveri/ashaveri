@@ -14,6 +14,8 @@ const STREAM_REQUEST_BODY = `{"model":"${MODEL}","messages":[{"role":"user","con
 
 interface Recorded {
   readonly body: Record<string, unknown>;
+  /** The cancellation handle this gateway handed the upstream, kept so a case can say whether it was used. */
+  readonly signal: AbortSignal | undefined;
 }
 
 interface FakeUpstream {
@@ -23,6 +25,15 @@ interface FakeUpstream {
 
 function event(chunk: Record<string, unknown>): string {
   return `data: ${JSON.stringify(chunk)}\n\n`;
+}
+
+/** Waits for a state this gateway causes rather than for a duration, and reports which one it never saw. */
+async function until(seen: () => boolean, budgetMs = 2_000): Promise<boolean> {
+  for (let at = 0; at < budgetMs / 20; at += 1) {
+    if (seen()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return seen();
 }
 
 const DONE = 'data: [DONE]\n\n';
@@ -61,7 +72,7 @@ function fakeUpstream(make: (body: Record<string, unknown>) => Response | Promis
       const raw = init?.body;
       const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw ?? '');
       const body = JSON.parse(text) as Record<string, unknown>;
-      requests.push({ body });
+      requests.push({ body, signal: init?.signal ?? undefined });
       return make(body);
     }) as typeof fetch,
   };
@@ -255,8 +266,65 @@ describe('upstream backend: streaming', () => {
     // reply never emits `finish`: without this line that listener could be deleted and
     // every suite here would still pass.
     const streamed = app.log.entries().filter((each) => each.p === '/v1/chat/completions');
-    expect(streamed).toMatchObject([{ cred: CREDENTIAL, auth: 'pop', st: 200, deny: null }]);
+    expect(streamed).toMatchObject([{ cred: CREDENTIAL, auth: 'pop', st: 200, deny: null, end: 'abandoned' }]);
     await app.app.close();
+  });
+
+  it('tells the upstream to stop when the caller stops reading mid-stream', async () => {
+    // The paid work is the claim here, not the receipt: an answer nobody is reading still costs tokens
+    // a deployment bought, so the handle this gateway hands the upstream has to close when the socket
+    // goes. The assertion reads the handle the fake was given, before and after the caller leaves.
+    const upstream = fakeUpstream(() => streamResponse(streamEvents(), 40));
+    const app = await gatewayWith(upstream);
+    await app.app.listen({ port: 0, host: '127.0.0.1' });
+    const port = (app.app.server.address() as AddressInfo).port;
+    const controller = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...app.signFor(CREDENTIAL, 'POST', '/v1/chat/completions', STREAM_REQUEST_BODY),
+      },
+      body: STREAM_REQUEST_BODY,
+      signal: controller.signal,
+    });
+    const reader = res.body?.getReader();
+    expect(reader).toBeDefined();
+    await reader?.read();
+    const handed = upstream.requests[0]?.signal;
+    expect(handed, 'the upstream request was handed a cancellation handle').toBeInstanceOf(AbortSignal);
+    expect(handed?.aborted, 'an answer still being read is not cancelled').toBe(false);
+    controller.abort();
+    expect(await until(() => handed?.aborted === true), 'the caller leaving reaches the upstream handle').toBe(true);
+    await app.app.close();
+  });
+
+  it('stops the upstream transfer when a consumer releases the iterator', async () => {
+    // The other half of not paying for an answer nobody reads: a leg that stops being pulled has to stop
+    // arriving rather than fill a buffer no one drains. This case reaches the backend directly and aborts
+    // nothing, so only the chunk generator's own cleanup can satisfy it.
+    let cancelled = 0;
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const item of streamEvents()) controller.enqueue(encoder.encode(item));
+        controller.close();
+      },
+      cancel() {
+        cancelled += 1;
+      },
+    });
+    const upstream = fakeUpstream(() => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }));
+    const backend = upstreamBackend({ baseUrl: 'http://inference.test/v1', fetchImpl: upstream.fetchImpl });
+    const response = await backend.respond(
+      Buffer.from(STREAM_REQUEST_BODY),
+      { model: MODEL, messages: [{ role: 'user', content: 'hello' }], stream: true },
+      new AbortController().signal,
+    );
+    const chunks = response.chunks[Symbol.asyncIterator]();
+    expect((await chunks.next()).done).toBe(false);
+    await chunks.return?.();
+    expect(cancelled, 'releasing the iterator cancels the body it was reading').toBe(1);
   });
 
   it('refuses an upstream that opens a stream and sends no bytes at all', async () => {

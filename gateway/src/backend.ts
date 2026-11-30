@@ -57,7 +57,13 @@ export interface BackendResponse {
 }
 
 export interface CompletionBackend {
-  respond(rawRequest: Buffer, request: ChatCompletionRequest): Promise<BackendResponse>;
+  /**
+   * `cancel` is closed by this gateway the moment the caller's side of the exchange is over, whether the caller
+   * stopped reading or this gateway ended the response. A backend that asks an inference server for work is
+   * expected to stop paying for it when the handle closes; a backend that answers from this process has nothing
+   * to stop, and says so by reading no part of the handle.
+   */
+  respond(rawRequest: Buffer, request: ChatCompletionRequest, cancel: AbortSignal): Promise<BackendResponse>;
 }
 
 async function* oneShot(bytes: Uint8Array): AsyncGenerator<Uint8Array> {
@@ -73,7 +79,7 @@ export function mockBackend(options: {
   readonly time?: TimeSource;
 } = {}): CompletionBackend {
   return {
-    async respond(_rawRequest, request) {
+    async respond(_rawRequest, request, _cancel) {
       const completion = mockCompletion(request, { time: options.time });
       const body = new TextEncoder().encode(
         request.stream ? completionSse(completion) : completionJson(completion),

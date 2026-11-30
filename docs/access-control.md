@@ -320,6 +320,18 @@ definition.
 | `RESIDENT_BODY_BUDGET_EXCEEDED` | 429 | This process already holds as many request-body bytes as its budget allows, so the charge was refused at the reader: the bytes are inside the size bound this gateway reads, they were taken in by a reader that was right to take them, and the sum they would join is past the budget. No credential was named, none of the five checks ran, nothing was forwarded to the upstream and no receipt was issued, and nothing is written to `deny`, which is what tells this 429 apart in a log line from the three the pipeline gives. Two arms answer as one code and the message names which: these bytes would fit beside an emptier process, so the answer carries a `retry-after` of 1 second, which is a floor rather than a time to a next token, because what frees these bytes is other requests finishing and not a refill; or these bytes are past the whole budget on their own, so the answer carries no wait and says that no traffic would make room for them. `error.type` is `authentication_error`, as for every answer on this route that carries a wait, and `error.code` is what names this one | Where the answer names a wait, wait it out and send a new request: another credential, a fresh nonce and fewer bytes in the request that was refused all change nothing, because what is full is the sum this process holds rather than the width of one body. Where it names no wait, send fewer bytes or be served by a deployment with a budget that covers them. The number is the operator's to move, through `ASHAVERI_REQUEST_BODY_BUDGET_BYTES` or the `requestBodyBudgetBytes` option of `buildGateway`, against the memory the deployment has, and a body bound stated above the budget is a width this process refuses at any traffic |
 | `BAD_CREDENTIAL_FILE`, `BAD_CREDENTIAL_RECORD`, `DUPLICATE_CREDENTIAL_ID` | 500 | The operator's file is unusable. None of the three is a refusal the pipeline gives a request: they answer where records enter the store, at start-up and on reload | Not a client fix. A file that will not parse, or that holds a record with no key its kind can be verified against, stops the boot; a reload that fails keeps the records already loaded answering later requests while the file is repaired |
 
+### When the caller leaves
+
+A completion is paid for by the token, and the answer keeps being produced whether anyone is reading it
+or not. When the caller's side of the exchange ends, this gateway closes the inference request it holds
+on that leg: the upstream sees the transfer end rather than finishing an answer for nobody, and the
+bytes that stop arriving are signed by nothing. The request still writes one access line, whose `end`
+reads `abandoned` where the caller stopped consuming and `destroyed` where this gateway ended the
+response itself, beside the status the route had already chosen.
+
+What the cancellation reaches is the transfer and not the accelerator, so no line states how much of
+the upstream's work was paid for, and the field says who ended the exchange rather than what it cost.
+
 ## 2. Routes and scopes
 
 The table below is the whole of `ROUTE_SCOPES`, one row per declared route. A route is listed

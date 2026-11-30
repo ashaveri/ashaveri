@@ -136,12 +136,15 @@ export function upstreamBackend(options: UpstreamOptions): CompletionBackend {
   const base = options.baseUrl.replace(/\/$/, '');
 
   return {
-    async respond(rawRequest, request) {
+    async respond(rawRequest, request, cancel) {
       const metered = meteringAskedFor(rawRequest, request.stream);
       const upstream = await fetchImpl(`${base}/chat/completions`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: metered && request.stream ? requestWithUsageAsked(rawRequest) : rawRequest,
+        // The caller's leaving is the only reason this leg has an end it did not choose, and the handle
+        // carries it to the transfer: without it the inference runs to its finish for nobody.
+        signal: cancel,
       });
 
       if (!upstream.ok || upstream.body === null) {
@@ -238,6 +241,9 @@ export function upstreamBackend(options: UpstreamOptions): CompletionBackend {
           }
           throw error;
         } finally {
+          // Releasing the lock alone leaves the transfer running: the bytes keep arriving into a stream
+          // nobody drains. Cancelling is what says the answer is not wanted.
+          await reader.cancel().catch(() => undefined);
           reader.releaseLock();
         }
       })();

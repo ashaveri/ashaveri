@@ -183,7 +183,7 @@ async function runUpstream(body: string, writes: readonly Uint8Array[]): Promise
   });
   const request: ChatCompletionRequest = { model: MODEL, messages: [{ role: 'user', content: 'hi' }], stream: true };
   try {
-    const response = await backend.respond(Buffer.from(JSON.stringify({ model: MODEL })), request);
+    const response = await backend.respond(Buffer.from(JSON.stringify({ model: MODEL })), request, new AbortController().signal);
     let seen = new Uint8Array(0);
     for await (const chunk of response.chunks) seen = new Uint8Array([...seen, ...chunk]);
     const usage = await response.usage;

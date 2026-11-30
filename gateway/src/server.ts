@@ -1878,9 +1878,16 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       return;
     }
 
+    // One handle for the upstream leg, closed by the same event the access line reads its cause from: an
+    // inference nobody is reading is still being paid for until this fires.
+    const upstreamLeg = new AbortController();
+    reply.raw.once('close', () => {
+      upstreamLeg.abort();
+    });
+
     let response: BackendResponse;
     try {
-      response = await backend.respond(raw, requestForBackend(raw, head));
+      response = await backend.respond(raw, requestForBackend(raw, head), upstreamLeg.signal);
     } catch (err) {
       await upstreamError(reply, `inference upstream failed: ${errorMessage(err)}`);
       return;
