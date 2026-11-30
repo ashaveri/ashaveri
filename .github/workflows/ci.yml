@@ -13,6 +13,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        # Full history, because the inventory pairing step below walks each commit of the pull request and a
+        # shallow clone cannot name them.
+        with:
+          fetch-depth: 0
       # No version on this step: with the `version` input empty the action reads `packageManager`
       # from the root manifest and installs the pnpm that field names.
       - uses: pnpm/action-setup@v4
@@ -32,6 +36,19 @@ jobs:
           umask 0022
           pnpm test
       - run: pnpm typecheck
+      # Per commit, not per branch: the inventory test reads the files in front of it, so a commit that adds a
+      # name and leaves its row for a later commit passes a branch-level run and is red for anyone who checks
+      # that commit out. On a push to `main` there is no range to walk, and every commit in one arrived paired
+      # or was repaired before it joined.
+      - name: Each commit pairs its new values with an inventory row
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for c in $(git rev-list "$BASE..$HEAD"); do
+            node gateway/scripts/inventory-pairing-check.mjs --commit "$c"
+          done
 
   windows-test:
     name: The filesystem-touching suites pass on Windows

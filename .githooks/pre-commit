@@ -1,0 +1,13 @@
+#!/bin/sh
+# The pairing check, run against what the index stages.
+#
+# It is opt-in by design: a clone gets this file but not the setting, and `git config core.hooksPath
+# .githooks` is the one command that turns it on. Why the check reads the index rather than the working
+# directory is in the script's own header: the inventory test reads the files in front of it, so a commit
+# that introduces a name and leaves its row in an unstaged document prints green for its author and is red
+# for everyone who checks that commit out afterwards.
+#
+# CI is the part that binds everybody: the same script runs over each commit of a pull request there, so an
+# uninstalled hook degrades to a slower failure rather than to a silent one.
+root=$(git rev-parse --show-toplevel)
+node "$root/gateway/scripts/inventory-pairing-check.mjs" "$root" || exit 1
