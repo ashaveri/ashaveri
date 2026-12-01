@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { hashRequest, signingKeyFromSeed, toHex, type SigningKey } from '@ashaveri/receipt';
-import { SdkError } from '../src/errors.js';
 import { GatewaySession } from '../src/gateway.js';
 import type { AshaveriPolicy } from '../src/policy.js';
 import {
