@@ -394,160 +394,221 @@ export class AshaveriClient {
     if (response.body === null) {
       throw new SdkError('GATEWAY_ERROR', 'streaming response has no body');
     }
-    const stream: ReadableStream<Uint8Array> = response.body;
-    const receiptId = response.headers.get('x-ashaveri-receipt-id');
     const requestHash = hashRequest(utf8(body));
-    const parts: Uint8Array[] = [];
-    const decoder = new TextDecoder();
-    /** The text of the frames one `feed` closed, read into chunks by the iterator and then dropped. */
-    const frames: string[] = [];
-    let bytesRead = 0;
-    let framesRead = 0;
-    const maxBytes = this.maxBytes;
-    const maxEvents = this.maxEvents;
-    /** Set once a bound is passed, and thrown by the iterator after the frames within the bound went out. */
-    let breach: SdkError | null = null;
-    // One framing rule for both sides of a receipt. The walk this client feeds is the walk
+    // The bytes go to the verifier alongside the digest of those same bytes, so the marking claim is
+    // checked against what arrived rather than against a number computed from it. The challenge stays with
+    // the client that minted it, and the stream hands over the response and asks for the verdict.
+    const digest = nonce === null
+      ? null
+      : (id: string, responseBytes: Uint8Array) =>
+          this.verify(id, nonce, requestHash, hashRequest(responseBytes), responseBytes);
+    return new StreamedCompletion({
+      stream: response.body,
+      controller,
+      receiptId: response.headers.get('x-ashaveri-receipt-id'),
+      strictMode: this.mode === 'strict',
+      maxBytes: this.maxBytes,
+      maxEvents: this.maxEvents,
+      digest,
+    });
+  }
+}
+
+interface StreamedCompletionInput {
+  readonly stream: ReadableStream<Uint8Array>;
+  readonly controller: AbortController;
+  readonly receiptId: string | null;
+  readonly strictMode: boolean;
+  readonly maxBytes: number;
+  readonly maxEvents: number;
+  /** How this response is digested and verified, or null when the mode asked for no verification at all. */
+  readonly digest: ((receiptId: string, responseBytes: Uint8Array) => Promise<VerificationOutcome>) | null;
+}
+
+/**
+ * One streamed completion, read under the bounds the client that made it was built with.
+ *
+ * The response's state lives on this instance rather than in the closures of a generator, because the two
+ * claims this path makes about memory are claims a reader has to be able to check: that a stream hands its
+ * chunks out as they arrive, and that it holds back nothing it is not going to hash. `parts` is the whole
+ * of the retention, `frames` holds the text of the frames one read closed until the iterator has handed
+ * them out, and the walk between them holds only the frame no line ending has closed yet.
+ */
+class StreamedCompletion implements ChunkStream {
+  readonly receipt: Promise<VerifiedReceipt | null>;
+  readonly attestation: Promise<VerifiedEvidence | null>;
+  /** The chunks still held for a digest; empty whenever nothing will hash them. */
+  private readonly parts: Uint8Array[] = [];
+  /** Whether this response is the one a digest is taken over, which is the only reason to hold its bytes. */
+  private readonly digestible: boolean;
+  /** The text of the frames one `feed` closed, dropped as soon as the iterator has handed them out. */
+  private readonly frames: string[] = [];
+  private readonly decoder = new TextDecoder();
+  private readonly walk: ResponseItemWalk;
+  private readonly stream: ReadableStream<Uint8Array>;
+  private readonly controller: AbortController;
+  private readonly receiptId: string | null;
+  private readonly strictMode: boolean;
+  private readonly maxBytes: number;
+  private readonly maxEvents: number;
+  private readonly digest: ((receiptId: string, responseBytes: Uint8Array) => Promise<VerificationOutcome>) | null;
+  private bytesRead = 0;
+  private framesRead = 0;
+  /** Set once a bound is passed, and thrown by the iterator after the frames within the bound went out. */
+  private breach: SdkError | null = null;
+  private inputEnded = false;
+  private reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  private cancelled = false;
+  private cancellation: Promise<void> | undefined;
+  private verificationSettled = false;
+  private settleVerification: (outcome: VerificationOutcome) => void = () => {};
+  private failVerification: (err: unknown) => void = () => {};
+
+  constructor(input: StreamedCompletionInput) {
+    this.stream = input.stream;
+    this.controller = input.controller;
+    this.receiptId = input.receiptId;
+    this.strictMode = input.strictMode;
+    this.maxBytes = input.maxBytes;
+    this.maxEvents = input.maxEvents;
+    this.digest = input.digest;
+    // One line for the difference: a chunk is held only where a digest of it is going to be taken.
+    this.digestible = input.digest !== null && input.receiptId !== null;
+    // One framing rule for both sides of a receipt. The walk this stream feeds is the walk
     // `@ashaveri/receipt` frames a response's items with, ending a line at a carriage return, a line feed or
     // that pair together and reading the sentinel as a terminator, so a body a gateway wrote in carriage
     // returns yields here the chunks its receipt attests instead of a refusal. Restating a narrower split
     // here is what let the reader and the attestation drift apart.
     //
-    // The frame is kept as text and read into a chunk by the iterator rather than here, so that a frame the
+    // A frame is kept as text and read into a chunk by the iterator rather than here, so that a frame the
     // parser refuses lands after the frames before it were handed out and not during the read that carried
     // them. The event bound is taken here rather than at the yield for the same reason in the other
     // direction: the response is refused the moment it states one frame more than the bound, and the frames
     // inside the bound are still handed out.
-    const walk = new ResponseItemWalk(true, 'AshaveriClient.stream', (bytes) => {
-      if (breach !== null) return;
-      framesRead += 1;
-      if (framesRead > maxEvents) {
-        breach = limitRefusal('maxEvents', maxEvents, framesRead, 'data frames');
+    this.walk = new ResponseItemWalk(true, 'AshaveriClient.stream', (bytes) => {
+      if (this.breach !== null) return;
+      this.framesRead += 1;
+      if (this.framesRead > this.maxEvents) {
+        this.breach = limitRefusal('maxEvents', this.maxEvents, this.framesRead, 'data frames');
         return;
       }
-      frames.push(decoder.decode(bytes));
+      this.frames.push(this.decoder.decode(bytes));
     });
-    let settleVerification: (outcome: VerificationOutcome) => void = () => {};
-    let failVerification: (err: unknown) => void = () => {};
     const verification = new Promise<VerificationOutcome>((resolve, reject) => {
-      settleVerification = resolve;
-      failVerification = reject;
+      this.settleVerification = resolve;
+      this.failVerification = reject;
     });
-    let verificationSettled = false;
-    const settleOnce = (outcome: VerificationOutcome): void => {
-      if (verificationSettled) return;
-      verificationSettled = true;
-      settleVerification(outcome);
-    };
-    const failOnce = (err: unknown): void => {
-      if (verificationSettled) return;
-      verificationSettled = true;
-      failVerification(err);
-    };
-    let inputEnded = false;
-    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-    const lifecycle: { cancelled: boolean; cancellation?: Promise<void> } = { cancelled: false };
-    const cancelInput = (): Promise<void> => {
-      lifecycle.cancelled = true;
-      lifecycle.cancellation ??= (async () => {
-        if (!inputEnded) controller.abort();
-        settleOnce({ receipt: null, attestation: null });
-        if (!inputEnded) {
-          // An errored body is already finished, and its cancel rejects with the same error the read gave.
-          const stopped = reader === undefined ? stream.cancel() : reader.cancel();
-          await stopped.catch(() => undefined);
-        }
-      })();
-      return lifecycle.cancellation;
-    };
-    const wasCancelled = (): boolean => lifecycle.cancelled;
-
-    const strictMode = this.mode === 'strict';
-    // The bytes go to the verifier alongside the digest of those same bytes, so the marking claim is
-    // checked against what arrived rather than against a number computed from it. Nothing new is
-    // retained to make that true: `parts` already holds every chunk, because the digest cannot be
-    // taken until the stream ends, and this joins them once instead of twice.
-    const verifyEvidence = (id: string, challenge: Uint8Array, responseBytes: Uint8Array) =>
-      this.verify(id, challenge, requestHash, hashRequest(responseBytes), responseBytes);
-    const iterator = async function* (): AsyncGenerator<ChatCompletionChunk> {
-      try {
-        reader = stream.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) {
-            inputEnded = true;
-            if (wasCancelled()) return;
-            break;
-          }
-          if (wasCancelled()) return;
-          bytesRead += value.length;
-          // The read that passes the byte bound is refused before it is framed: what a caller is owed of
-          // this response is what arrived inside the bound, and the bytes past it are never buffered,
-          // never framed and never part of the digest a verification would be asked to agree with.
-          if (bytesRead > maxBytes) {
-            breach = limitRefusal('maxBytes', maxBytes, bytesRead, 'bytes');
-          } else {
-            parts.push(value);
-            frames.length = 0;
-            walk.feed(value);
-            for (const frame of frames) {
-              if (wasCancelled()) return;
-              yield parseFrame(frame);
-            }
-            frames.length = 0;
-          }
-          if (breach !== null) throw breach;
-        }
-        // Whatever the walk still holds is the last line the response sent, read by the same rule that read
-        // every closed one, which is what `res` covers and what a verifier of these bytes frames too.
-        frames.length = 0;
-        walk.read();
-        for (const frame of frames) {
-          if (wasCancelled()) return;
-          yield parseFrame(frame);
-        }
-        frames.length = 0;
-        if (breach !== null) throw breach;
-        if (wasCancelled()) return;
-        if (nonce === null) {
-          settleOnce({ receipt: null, attestation: null });
-          return;
-        }
-        if (receiptId === null) {
-          if (strictMode) {
-            const err = new SdkError('NOT_RECEIPTED', 'the gateway did not provide a receipt for the response');
-            failOnce(err);
-            throw err;
-          }
-          settleOnce({ receipt: null, attestation: null });
-          return;
-        }
-        const outcome = await verifyEvidence(receiptId, nonce, concatBytes(parts));
-        settleOnce(outcome);
-      } catch (err) {
-        // Aborting the request can reject the body read after cancellation has already become the
-        // terminal outcome, so that race ends the iterator rather than throwing into a caller that left.
-        if (wasCancelled()) return;
-        failOnce(err);
-        throw err;
-      } finally {
-        if (!inputEnded || !verificationSettled) await cancelInput();
-        reader?.releaseLock();
-      }
-    };
-
-    const receipt = verification.then((outcome) => outcome.receipt);
-    const attestation = verification.then((outcome) => outcome.attestation);
+    this.receipt = verification.then((outcome) => outcome.receipt);
+    this.attestation = verification.then((outcome) => outcome.attestation);
     // Keep a handler on both so a stream abandoned before verification settles
     // never surfaces as an unhandled rejection.
-    receipt.catch(() => undefined);
-    attestation.catch(() => undefined);
+    this.receipt.catch(() => undefined);
+    this.attestation.catch(() => undefined);
+  }
 
-    return {
-      [Symbol.asyncIterator]: iterator,
-      receipt,
-      attestation,
-      cancel: cancelInput,
-    };
+  [Symbol.asyncIterator](): AsyncGenerator<ChatCompletionChunk> {
+    return this.iterate();
+  }
+
+  cancel(): Promise<void> {
+    this.cancelled = true;
+    this.cancellation ??= (async () => {
+      if (!this.inputEnded) this.controller.abort();
+      this.settleOnce({ receipt: null, attestation: null });
+      if (!this.inputEnded) {
+        // An errored body is already finished, and its cancel rejects with the same error the read gave.
+        const stopped = this.reader === undefined ? this.stream.cancel() : this.reader.cancel();
+        await stopped.catch(() => undefined);
+      }
+    })();
+    return this.cancellation;
+  }
+
+  /**
+   * Whether the caller has ended the response, read through a call: a caller can cancel between two
+   * yields, and a bare field test after the first guard narrows to never-true in the checker, which is
+   * how a live guard comes to be deleted as dead code.
+   */
+  private wasCancelled(): boolean {
+    return this.cancelled;
+  }
+
+  private settleOnce(outcome: VerificationOutcome): void {
+    if (this.verificationSettled) return;
+    this.verificationSettled = true;
+    this.settleVerification(outcome);
+  }
+
+  private failOnce(err: unknown): void {
+    if (this.verificationSettled) return;
+    this.verificationSettled = true;
+    this.failVerification(err);
+  }
+
+  private async *iterate(): AsyncGenerator<ChatCompletionChunk> {
+    try {
+      this.reader = this.stream.getReader();
+      for (;;) {
+        const { done, value } = await this.reader.read();
+        if (done) {
+          this.inputEnded = true;
+          if (this.wasCancelled()) return;
+          break;
+        }
+        if (this.wasCancelled()) return;
+        this.bytesRead += value.length;
+        // The read that passes the byte bound is refused before it is framed: what a caller is owed of
+        // this response is what arrived inside the bound, and the bytes past it are never buffered,
+        // never framed and never part of the digest a verification would be asked to agree with.
+        if (this.bytesRead > this.maxBytes) {
+          this.breach = limitRefusal('maxBytes', this.maxBytes, this.bytesRead, 'bytes');
+        } else {
+          if (this.digestible) this.parts.push(value);
+          this.frames.length = 0;
+          this.walk.feed(value);
+          for (const frame of this.frames) {
+            if (this.wasCancelled()) return;
+            yield parseFrame(frame);
+          }
+          this.frames.length = 0;
+        }
+        if (this.breach !== null) throw this.breach;
+      }
+      // Whatever the walk still holds is the last line the response sent, read by the same rule that read
+      // every closed one, which is what `res` covers and what a verifier of these bytes frames too.
+      this.frames.length = 0;
+      this.walk.read();
+      for (const frame of this.frames) {
+        if (this.wasCancelled()) return;
+        yield parseFrame(frame);
+      }
+      this.frames.length = 0;
+      if (this.breach !== null) throw this.breach;
+      if (this.wasCancelled()) return;
+      if (this.digest === null) {
+        this.settleOnce({ receipt: null, attestation: null });
+        return;
+      }
+      if (this.receiptId === null) {
+        if (this.strictMode) {
+          const err = new SdkError('NOT_RECEIPTED', 'the gateway did not provide a receipt for the response');
+          this.failOnce(err);
+          throw err;
+        }
+        this.settleOnce({ receipt: null, attestation: null });
+        return;
+      }
+      const outcome = await this.digest(this.receiptId, concatBytes(this.parts));
+      this.settleOnce(outcome);
+    } catch (err) {
+      // Aborting the request can reject the body read after cancellation has already become the
+      // terminal outcome, so that race ends the iterator rather than throwing into a caller that left.
+      if (this.wasCancelled()) return;
+      this.failOnce(err);
+      throw err;
+    } finally {
+      if (!this.inputEnded || !this.verificationSettled) await this.cancel();
+      this.reader?.releaseLock();
+    }
   }
 }
