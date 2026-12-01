@@ -1,4 +1,10 @@
-import { hashRequest, randomNonce, stripTrailingSlashes, type VerifiedReceipt } from '@ashaveri/receipt';
+import {
+  ResponseItemWalk,
+  hashRequest,
+  randomNonce,
+  stripTrailingSlashes,
+  type VerifiedReceipt,
+} from '@ashaveri/receipt';
 import { authorizedFetch, type AshaveriCredential } from './auth.js';
 import { toBase64Url } from './b64.js';
 import { GatewaySession, type VerifiedCompletion } from './gateway.js';
@@ -151,6 +157,30 @@ function parseChunk(value: unknown): ChatCompletionChunk {
   return value as ChatCompletionChunk;
 }
 
+/**
+ * The one `data:` frame of a stream, read into a chunk.
+ *
+ * The framing space and the sentinel are already gone by the time this is called: the text handed over is
+ * what `@ashaveri/receipt`'s walk framed as an item of the response, which is the same thing the receipt's
+ * `itm` digests, so what a caller prints here is what their receipt will attest.
+ */
+function parseFrame(data: string): ChatCompletionChunk {
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    throw new SdkError('GATEWAY_ERROR', 'stream data line is not valid JSON');
+  }
+  if (typeof value === 'object' && value !== null && 'error' in value) {
+    const error = (value as { error?: unknown }).error;
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'UPSTREAM_TIMEOUT') {
+      const message = 'message' in error && typeof error.message === 'string' ? error.message : 'upstream timeout';
+      throw new SdkError('UPSTREAM_TIMEOUT', message);
+    }
+  }
+  return parseChunk(value);
+}
+
 export class AshaveriClient {
   private readonly mode: VerifyMode;
   private readonly session: GatewaySession;
@@ -298,9 +328,22 @@ export class AshaveriClient {
     const stream: ReadableStream<Uint8Array> = response.body;
     const receiptId = response.headers.get('x-ashaveri-receipt-id');
     const requestHash = hashRequest(utf8(body));
-    const decoder = new TextDecoder();
     const parts: Uint8Array[] = [];
-    let buffer = '';
+    const decoder = new TextDecoder();
+    /** The text of the frames one `feed` closed, read into chunks by the iterator and then dropped. */
+    const frames: string[] = [];
+    // One framing rule for both sides of a receipt. The walk this client feeds is the walk
+    // `@ashaveri/receipt` frames a response's items with, ending a line at a carriage return, a line feed or
+    // that pair together and reading the sentinel as a terminator, so a body a gateway wrote in carriage
+    // returns yields here the chunks its receipt attests instead of a refusal. Restating a narrower split
+    // here is what let the reader and the attestation drift apart.
+    //
+    // The frame is kept as text and read into a chunk by the iterator rather than here, so that a frame the
+    // parser refuses lands after the frames before it were handed out and not during the read that carried
+    // them.
+    const walk = new ResponseItemWalk(true, 'AshaveriClient.stream', (bytes) => {
+      frames.push(decoder.decode(bytes));
+    });
     let settleVerification: (outcome: VerificationOutcome) => void = () => {};
     let failVerification: (err: unknown) => void = () => {};
     const verification = new Promise<VerificationOutcome>((resolve, reject) => {
@@ -355,23 +398,22 @@ export class AshaveriClient {
           }
           if (wasCancelled()) return;
           parts.push(value);
-          buffer += decoder.decode(value, { stream: true });
-          let match = /\r?\n\r?\n/.exec(buffer);
-          while (match !== null) {
-            const event = buffer.slice(0, match.index);
-            buffer = buffer.slice(match.index + match[0].length);
-            for (const chunk of parseEvent(event)) {
-              if (wasCancelled()) return;
-              yield chunk;
-            }
-            match = /\r?\n\r?\n/.exec(buffer);
+          frames.length = 0;
+          walk.feed(value);
+          for (const frame of frames) {
+            if (wasCancelled()) return;
+            yield parseFrame(frame);
           }
         }
-        buffer += decoder.decode();
-        for (const chunk of parseEvent(buffer)) {
+        // Whatever the walk still holds is the last line the response sent, read by the same rule that read
+        // every closed one, which is what `res` covers and what a verifier of these bytes frames too.
+        frames.length = 0;
+        walk.read();
+        for (const frame of frames) {
           if (wasCancelled()) return;
-          yield chunk;
+          yield parseFrame(frame);
         }
+        frames.length = 0;
         if (wasCancelled()) return;
         if (nonce === null) {
           settleOnce({ receipt: null, attestation: null });
@@ -414,32 +456,4 @@ export class AshaveriClient {
       cancel: cancelInput,
     };
   }
-}
-
-function parseEvent(event: string): ChatCompletionChunk[] {
-  const chunks: ChatCompletionChunk[] = [];
-  for (const line of event.split(/\r?\n/)) {
-    if (!line.startsWith('data:')) {
-      continue;
-    }
-    const data = line.slice('data:'.length).replace(/^ /, '');
-    if (data === '[DONE]') {
-      continue;
-    }
-    let value: unknown;
-    try {
-      value = JSON.parse(data);
-    } catch {
-      throw new SdkError('GATEWAY_ERROR', 'stream data line is not valid JSON');
-    }
-    if (typeof value === 'object' && value !== null && 'error' in value) {
-      const error = (value as { error?: unknown }).error;
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'UPSTREAM_TIMEOUT') {
-        const message = 'message' in error && typeof error.message === 'string' ? error.message : 'upstream timeout';
-        throw new SdkError('UPSTREAM_TIMEOUT', message);
-      }
-    }
-    chunks.push(parseChunk(value));
-  }
-  return chunks;
 }

@@ -301,6 +301,7 @@ export {
   SSE_DONE_VALUE,
   ResponseItemFramer,
   ResponseItemDigestFramer,
+  ResponseItemWalk,
   frameResponse,
   isEventStream,
 } from './response-items.js';
