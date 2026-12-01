@@ -170,13 +170,13 @@ function gatedBackend(): Gated {
       while (waiting.length > 0) waiting.shift()?.resolve();
     },
     backend: {
-      async respond(raw, request) {
+      async respond(raw, request, cancel) {
         calls += 1;
         seen.push(read());
         const held = deferred<void>();
         waiting.push(held);
         await held.promise;
-        return inner.respond(raw, request);
+        return inner.respond(raw, request, cancel);
       },
     },
   };

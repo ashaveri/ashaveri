@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, unlink, appendFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AccessRecord } from './access-record.js';
+import type { AccessEnd, AccessRecord } from './access-record.js';
 import { HOST_CLOCK_SOURCE, type TimeSource } from './store.js';
 import {
   openAccessJournal,
@@ -10,6 +10,7 @@ import {
 } from './journal.js';
 
 export type { AccessRecord } from './access-record.js';
+export type { AccessEnd } from './access-record.js';
 export const ACCESS_RECORD_FIELDS: readonly (keyof AccessRecord)[] = [
   't',
   'rid',
@@ -23,7 +24,9 @@ export const ACCESS_RECORD_FIELDS: readonly (keyof AccessRecord)[] = [
   'st',
   'dur',
   'deny',
+  'end',
 ];
+const ACCESS_ENDS: ReadonlySet<string> = new Set(['served', 'abandoned', 'destroyed']);
 
 /**
  * The same floor as `MINIMUM_RETENTION_SECONDS` in store.ts, stated in days. They are two literals
@@ -151,9 +154,25 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
  * that assembles the record.
  */
 export function renderAccessLine(entry: AccessRecord): string {
+  requireStatedEnd(entry);
   const out: Record<string, unknown> = {};
   for (const field of ACCESS_RECORD_FIELDS) out[field] = entry[field];
   return `${JSON.stringify(out)}\n`;
+}
+
+/**
+ * A record handed to a writer has to state how the exchange ended. Only a line read back from before the member
+ * existed may lack it, and a writer that accepted the absence would make the two readings of a missing `end`
+ * indistinguishable in files a deployment keeps for the retention floor.
+ */
+function requireStatedEnd(entry: AccessRecord): void {
+  // Read through an optional shape rather than off the declaration, because the refusal is for a caller that
+  // bypassed it: a record with no member at all is dropped by `JSON.stringify` and reads back as one written
+  // before the member existed, which is the confusion this function exists to prevent.
+  const stated: AccessEnd | null | undefined = (entry as { readonly end?: AccessEnd | null }).end;
+  if (stated === null || stated === undefined) {
+    throw new Error('access record states no end cause: end');
+  }
 }
 
 function textField(raw: Record<string, unknown>, field: string): string {
@@ -186,12 +205,22 @@ export function parseAccessLine(line: string): AccessRecord {
     }
   }
   for (const field of ACCESS_RECORD_FIELDS) {
-    if (!(field in value)) throw new Error(`missing field in access line: ${field}`);
+    // The one absence a reader must not read as corruption: every line written before `end` existed lacks it, and a
+    // deployment keeps those lines for at least the retention floor past the release that added the member.
+    if (!(field in value) && field !== 'end') throw new Error(`missing field in access line: ${field}`);
   }
   const auth = nullableTextField(value, 'auth');
   if (auth !== null && auth !== 'pop' && auth !== 'bearer') {
     throw new Error('access field auth is neither pop, bearer, nor null');
   }
+  const statedEnd = value['end'];
+  if (statedEnd !== undefined && statedEnd !== null
+    && (typeof statedEnd !== 'string' || !ACCESS_ENDS.has(statedEnd))) {
+    throw new Error('access field end is neither served, abandoned, destroyed, nor null');
+  }
+  const end: AccessEnd | null = statedEnd === undefined || statedEnd === null
+    ? null
+    : statedEnd as AccessEnd;
   return {
     t: numberField(value, 't'),
     rid: textField(value, 'rid'),
@@ -205,6 +234,7 @@ export function parseAccessLine(line: string): AccessRecord {
     st: numberField(value, 'st'),
     dur: numberField(value, 'dur'),
     deny: nullableTextField(value, 'deny'),
+    end,
   };
 }
 
@@ -235,6 +265,10 @@ export function openMemoryAccessLog(options: AccessLogOptions = {}): MemoryAcces
   return {
     async record(entry) {
       if (closed) throw new Error('the access log is closed');
+      // The file arm refuses through the renderer it has to run anyway. This arm keeps the record as an
+      // object, so the same rule is stated here: a caller cannot tell the two arms apart by handing
+      // either one a record that names no cause.
+      requireStatedEnd(entry);
       kept.push(entry);
       await pruneLocked(nowMillis());
     },

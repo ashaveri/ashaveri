@@ -74,10 +74,10 @@ export type AccessErrorCode =
   // server's answer. It joins this union because a caller branching on `error.code` needs one vocabulary for
   // every refusal this gateway gives a request, and it is the answer that a collected completion is refused
   // with rather than being reported as a fault of the upstream, which is what an untyped error reaching the
-  // generic 502 handler said. The status is 413 for the same reason the row above carries it, and it cannot
-  // be a 5xx: the tables in both documents, and the reader that holds them to `ERROR_STATUS`, take every 5xx
-  // on this union to be a credential-file refusal no request is answered with, and this one is. What is short
-  // is a bound this build ships, not a broken installation, and the caller holds half of the fix.
+  // generic 502 handler said. The status is 413 for the same reason the row above carries it: the
+  // credential-file refusals are the 500s no request receives, while this one is answered to a request.
+  // What is short is a bound this build ships, not a broken installation, and the caller holds half of
+  // the fix.
   | 'RESPONSE_TOO_LARGE'
   // The bound on what this process holds of several request bodies at once, rather than on the size of one of
   // them, and the other of the two answers a caller is given at the reader before any credential is named. It is
@@ -92,7 +92,11 @@ export type AccessErrorCode =
   // answer rather than infer from a status three different mechanisms share. `gateway/src/server.ts` holds the
   // budget, reads the setting that states it, charges it and writes the answer; `gateway/src/resident-body.ts`
   // holds the arithmetic on the one integer.
-  | 'RESIDENT_BODY_BUDGET_EXCEEDED';
+  | 'RESIDENT_BODY_BUDGET_EXCEEDED'
+  // The upstream did not answer within one of this process's three bounds. It is a request-answered 504,
+  // unlike the credential-file 500s above, because the request was admitted and the failure is the leg it
+  // was waiting on rather than the installation's admission floor.
+  | 'UPSTREAM_TIMEOUT';
 
 /**
  * What the access log records: every code a caller can be told, plus the reasons that never leave this
@@ -125,11 +129,9 @@ const ERROR_STATUS: Record<AccessErrorCode, number> = {
   // below the rate the bound cannot hold widens the retained span on its own, and the next request
   // after that is served. A wait figure is withheld because the only honest one is when this
   // deployment's traffic drops under that rate, which this process cannot observe; the three bucket
-  // refusals are the only answers with a refill time to name, and this adds no fourth. No 5xx is
-  // available to a code a request is answered with: this union's 500s are, by the map above and by the
-  // tables in both documents, the credential-file refusals no request receives, and a server-fault
-  // status here would tell an operator their installation is broken when what is short is a number
-  // they chose, and tell the caller nothing it can act on.
+  // refusals are the only answers with a refill time to name, and this adds no fourth. No 5xx is used
+  // for this bound: a server-fault status here would tell an operator their installation is broken when
+  // what is short is a number they chose, and tell the caller nothing it can act on.
   RECEIPT_WINDOW_UNHOLDABLE: 429,
   // 429 again, and this one does carry a `retry-after`, because the condition is a bucket and a bucket
   // refills on arithmetic this process can see. The wait is the time to the next token at the rate the
@@ -143,19 +145,19 @@ const ERROR_STATUS: Record<AccessErrorCode, number> = {
   // half of the fix. `RESPONSE_TOO_LARGE` below answers with this same status for the same reason, on the
   // bytes going the other way.
   BODY_TOO_LARGE: 413,
-  // 413 again, and not the 502 the untyped error this refusal replaces reached: every 5xx on this union is a
-  // credential-file refusal no request is answered with, by the paragraph above and by the two tables this
-  // map is read against, and this code is answered to a request. What is short is a bound this build ships
-  // rather than a broken installation, and the caller holds half of the fix.
+  // 413 again, and not the 502 the untyped error this refusal replaces reached: the credential-file
+  // refusals are the 500s no request receives, while this one is answered to a request. What is short is
+  // a bound this build ships rather than a broken installation, and the caller holds half of the fix.
   RESPONSE_TOO_LARGE: 413,
   // 429, and not 413: these bytes are inside the bound this process reads, they were taken in by a reader that
   // was right to take them, and what is full is the room this process keeps for bodies in flight. A caller told
   // its own request is oversize would go and cut it up, which is not the fix here; a caller told to wait is told
-  // the truth. Nor a 5xx: this union's 500s are the credential-file refusals no request is answered with, and
+  // the truth. Nor a 5xx: the credential-file refusals are the 500s no request is answered with, and
   // `503` would report an installation that is down on a process that is serving, refusing one question and
   // answering every other. This is the fourth answer with a `retry-after` and the first whose figure is a floor
   // rather than a refill time, which is what the row above the union declaration is about.
   RESIDENT_BODY_BUDGET_EXCEEDED: 429,
+  UPSTREAM_TIMEOUT: 504,
 };
 
 const ERROR_MESSAGE: Record<AccessErrorCode, string> = {
@@ -197,6 +199,7 @@ const ERROR_MESSAGE: Record<AccessErrorCode, string> = {
   // asked for and which of the two waits a caller can act on, because a 429 that named none of those would read
   // as the traffic this process could not serve rather than as a number an operator moves.
   RESIDENT_BODY_BUDGET_EXCEEDED: 'this gateway holds no more request-body bytes at once than the budget it is configured with',
+  UPSTREAM_TIMEOUT: 'the inference upstream did not answer within the bound this gateway set for it',
 };
 
 /**

@@ -358,7 +358,7 @@ What is still true, in both modes:
 - **The access floor attributes requests, it does not conceal them.** Admission runs before any
   route answers, including a target the server never registered, so an unmatched path is refused for
   the credential its caller omitted rather than as a 404 ([access-control.md](access-control.md)
-  section 2). What that decision costs is one line of twelve allowlisted fields per request, admitted
+  section 2). What that decision costs is one line of thirteen allowlisted fields per request, admitted
   or refused, and the field list is the whole record: no body, header, secret, key, query string,
   source address or user agent has anywhere to be written. The line is the deployer's artifact, kept
   for `--access-log-days` (184 by default, and a shorter value starts with a note rather than a

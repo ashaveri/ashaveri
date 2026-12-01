@@ -125,7 +125,7 @@ describe('what the access log never writes', () => {
     expect(text).not.toContain('mock-model-1');
     expect(text).not.toContain('authorization');
     expect(text).not.toContain(toBase64Url(KEY.privateKey));
-    // A field added to the twelve would pass every name check above, so this asks for the body's
+    // A field added to the thirteen would pass every name check above, so this asks for the body's
     // own digest, the value a body-derived field would most plausibly carry.
     expect(text).not.toContain(sha256Hex(new TextEncoder().encode(body)));
     for (const line of lines(text)) {

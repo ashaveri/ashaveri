@@ -69,6 +69,7 @@ export function accessLine(credential: string, at: number, ref: string): AccessR
     st: 200,
     dur: 1,
     deny: null,
+    end: 'served',
   };
 }
 

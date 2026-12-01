@@ -1,4 +1,14 @@
 /**
+ * How the exchange ended, as this gateway observed it. `served` covers a refusal the caller received: the answer the
+ * deployment decided was delivered, and this field weighs delivery rather than agreement. `abandoned` is a caller that
+ * stopped consuming before the answer ended, and `destroyed` is this gateway ending the response before the answer
+ * was written whole, whether or not earlier bytes reached the caller. The words are chosen by the server and no
+ * caller text reaches them, which is what keeps this member inside the allowlist rather than a new place a request
+ * can write to.
+ */
+export type AccessEnd = 'served' | 'abandoned' | 'destroyed';
+
+/**
  * One JSONL line per request, and the field names are the whole allowlist: nothing a
  * future hook learns about a caller can reach the log, because only these keys are
  * ever read out of an object. Bodies, headers, keys, secrets, query strings, source
@@ -27,4 +37,10 @@ export interface AccessRecord {
   readonly dur: number;
   /** What this gateway decided a rejection was, which for a collapsed refusal is not the code the caller was told. */
   readonly deny: string | null;
+  /**
+   * How the exchange ended. Every line this gateway writes states one; the only line that reads back as null is one
+   * written before the member existed, which a retained log can outlive by months, so the reader takes that absence
+   * as history rather than corruption and the writer refuses to emit it.
+   */
+  readonly end: AccessEnd | null;
 }

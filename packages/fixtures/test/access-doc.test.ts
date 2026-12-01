@@ -20,10 +20,10 @@ const ACCESS_SECTION = '## `AccessErrorCode`';
 
 /**
  * A request that reached the end of the pipeline with everything the record can hold: a named
- * credential, a scope, a receipt, a nonce, and a refusal the log recorded and the caller was not
- * told. Every field carries a value because a field the fixture left unbound would drop out of the
- * rendered object, and a document row for it would then be read as an over-long allowlist rather
- * than as what it is.
+ * credential, a scope, a receipt, a nonce, a refusal the log recorded and the caller was not told, and
+ * a cause for how the exchange ended. Every field carries a value because a field the fixture left
+ * unbound would drop out of the rendered object, and a document row for it would then be read as an
+ * over-long allowlist rather than as what it is.
  */
 const WRITTEN: AccessRecord = {
   t: 1_772_000_000_000,
@@ -38,6 +38,7 @@ const WRITTEN: AccessRecord = {
   st: 200,
   dur: 41,
   deny: 'AUTH_UNKNOWN',
+  end: 'served',
 };
 
 /**
@@ -100,14 +101,18 @@ function statusOfEachCode(): Map<string, number> {
 }
 
 /**
- * The codes a request is never answered with, told from the mapping rather than from a list copied
- * here: they are the 500s, the ones the access layer's own paragraph on the map explains as the file
- * the operator installed being broken, which no header a client sends can fix. `admit` raises none
- * of them; they answer where records enter the store.
+ * The codes a request is never answered with, told from the declaration order and the mapping rather
+ * than from a list copied here: the leading 500s are the credential-file refusals, which no header a
+ * client sends can fix. A later request-answered 504 does not join them.
  */
 function codesNoRequestMeets(): string[] {
   const statuses = statusOfEachCode();
-  return declaredCodes().filter((code) => (statuses.get(code) ?? 0) >= 500);
+  const found: string[] = [];
+  for (const code of declaredCodes()) {
+    if ((statuses.get(code) ?? 0) < 500) break;
+    found.push(code);
+  }
+  return found;
 }
 
 interface RefusalRow {

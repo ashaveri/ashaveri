@@ -33,6 +33,7 @@ function entry(overrides: Partial<AccessRecord> = {}): AccessRecord {
     rcp: null,
     nce: 'AAAAAAAAAAAAAAAAAAAAAA',
     st: 200,
+    end: 'served',
     dur: 12,
     deny: null,
     ...overrides,
@@ -54,7 +55,7 @@ describe('the field allowlist', () => {
     expect(keys).toEqual([...ACCESS_RECORD_FIELDS]);
     // The assertion above moves with the array, so it cannot catch the array itself being
     // reordered. This literal is the approved wire order; changing it is a design decision.
-    expect(keys).toEqual(['t', 'rid', 'cred', 'auth', 'scope', 'm', 'p', 'rcp', 'nce', 'st', 'dur', 'deny']);
+    expect(keys).toEqual(['t', 'rid', 'cred', 'auth', 'scope', 'm', 'p', 'rcp', 'nce', 'st', 'dur', 'deny', 'end']);
   });
 
   it('a field outside the allowlist cannot reach the line, however the caller names it', () => {

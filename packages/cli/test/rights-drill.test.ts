@@ -208,7 +208,7 @@ describe('the rights exercise drill', () => {
     const { status, stdout, record } = runDrill('classified', ['--only', '2']);
     const leg = record.legs[0];
     expect(leg?.readings?.before).toMatchObject({
-      syntaxInvalid: 6, schemaInvalid: 4, schemaInvalidMatches: 3, credentialMatches: 376,
+      syntaxInvalid: 6, schemaInvalid: 4, schemaInvalidMatches: 3, credentialMatches: 354,
       observedFiles: [
         'access-2026-03-01-000.jsonl', 'access-2026-03-01-001.jsonl', 'access-2026-03-01-002.jsonl',
         'journal-000.jsonl', 'journal-001.jsonl', 'journal-002.jsonl',
@@ -218,7 +218,7 @@ describe('the rights exercise drill', () => {
       syntaxInvalid: 6, schemaInvalid: 1, schemaInvalidMatches: 0, credentialMatches: 0,
       observedFiles: ['access-2026-03-01-000.jsonl', 'access-2026-03-01-001.jsonl', 'journal-000.jsonl', 'journal-002.jsonl'],
     });
-    expect(leg && named(leg, 'records the run says it removed')?.observed).toBe('376');
+    expect(leg && named(leg, 'records the run says it removed')?.observed).toBe('354');
     expect(status, stdout).toBe(0);
   });
 
@@ -232,14 +232,14 @@ describe('the rights exercise drill', () => {
         credential: string; removed: number; files: number;
         parts: { name: string; beforeBytes: number; beforeSha256: string; afterBytes: number; afterSha256: string }[];
       };
-      expect(marker.removed).toBe(376);
+      expect(marker.removed).toBe(354);
       expect(marker.files).toBe(6);
       expect(marker.parts.map((part) => part.name)).toEqual([
         'access-2026-03-01-000.jsonl', 'access-2026-03-01-001.jsonl', 'access-2026-03-01-002.jsonl',
         'journal-000.jsonl', 'journal-001.jsonl', 'journal-002.jsonl',
       ]);
       const subject = marker.credential;
-      const peer = '{"t":1772323200000,"rid":"drill-journal-peer","cred":"journal-peer","auth":"bearer","scope":"complete","m":"POST","p":"/v1/chat/completions","rcp":null,"nce":"journal-peer","st":200,"dur":1,"deny":null}\n';
+      const peer = '{"t":1772323200000,"rid":"drill-journal-peer","cred":"journal-peer","auth":"bearer","scope":"complete","m":"POST","p":"/v1/chat/completions","rcp":null,"nce":"journal-peer","st":200,"dur":1,"deny":null,"end":"served"}\n';
       const foreign = '{"cred":"journal-other","note":"café"}\n';
       const malformed = `{"cred":"${subject}","note":"unfinished café\n`;
       expect(readFileSync(join(dir, 'journal-000.jsonl'))).toEqual(Buffer.from(peer + foreign + malformed));

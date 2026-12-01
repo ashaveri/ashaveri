@@ -1,5 +1,6 @@
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { createHash, randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { Transform } from 'node:stream';
 import { evidenceReportData } from '@ashaveri/attest-core';
 import {
@@ -18,7 +19,7 @@ import {
   type TeeKind,
   type TokenMetering,
 } from '@ashaveri/receipt';
-import type { AccessLog, AccessRecord } from './aclog.js';
+import type { AccessEnd, AccessLog, AccessRecord } from './aclog.js';
 import {
   AccessError,
   ReceiptNamespace,
@@ -59,8 +60,32 @@ import {
 } from './store.js';
 
 const NONCE_BYTES = 16;
-// A cold model load can hold back the first streamed event for minutes.
-const FIRST_EVENT_TIMEOUT_MS = 120_000;
+/** The shipped upstream bounds, in milliseconds, for a run that stated none. */
+export const DEFAULT_UPSTREAM_CONNECT_TIMEOUT_MS = 120_000;
+export const DEFAULT_UPSTREAM_FIRST_BYTE_TIMEOUT_MS = 120_000;
+export const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = 120_000;
+
+function timeoutFromEnvironment(stated: string | undefined, name: string): number | undefined {
+  if (stated === undefined || stated.length === 0) return undefined;
+  const parsed = Number(stated);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 2_147_483_647) {
+    throw new RangeError(`${name} states '${stated}', and an upstream timeout is a positive whole number of milliseconds at most 2147483647`);
+  }
+  return parsed;
+}
+
+function upstreamConnectTimeoutFromEnvironment(): number | undefined {
+  return timeoutFromEnvironment(process.env['ASHAVERI_UPSTREAM_CONNECT_TIMEOUT_MS'], 'ASHAVERI_UPSTREAM_CONNECT_TIMEOUT_MS');
+}
+
+function upstreamFirstByteTimeoutFromEnvironment(): number | undefined {
+  return timeoutFromEnvironment(process.env['ASHAVERI_UPSTREAM_FIRST_BYTE_TIMEOUT_MS'], 'ASHAVERI_UPSTREAM_FIRST_BYTE_TIMEOUT_MS');
+}
+
+function upstreamIdleTimeoutFromEnvironment(): number | undefined {
+  return timeoutFromEnvironment(process.env['ASHAVERI_UPSTREAM_IDLE_TIMEOUT_MS'], 'ASHAVERI_UPSTREAM_IDLE_TIMEOUT_MS');
+}
+
 /**
  * The largest response body this process collects at once.
  *
@@ -309,6 +334,12 @@ export interface GatewayOptions {
    * not going to finish.
    */
   readonly requestBodyDrainTimeoutMs?: number;
+  /** How long the upstream has to answer with response headers, in milliseconds. */
+  readonly upstreamConnectTimeoutMs?: number;
+  /** How long the upstream has to deliver its first body byte, in milliseconds. */
+  readonly upstreamFirstByteTimeoutMs?: number;
+  /** How long the upstream may go between body bytes after the first, in milliseconds. */
+  readonly upstreamIdleTimeoutMs?: number;
   /**
    * The pipeline every route runs through. Required: there is no gateway without it,
    * and a default that admits everything would be a floor that opts out.
@@ -477,6 +508,27 @@ async function upstreamError(reply: FastifyReply, message: string): Promise<void
   await reply.code(502).send({ error: { message, type: 'upstream_error' } });
 }
 
+function upstreamTimeoutBody(error: UpstreamTimeoutError): {
+  error: { message: string; type: 'upstream_error'; code: 'UPSTREAM_TIMEOUT'; bound: UpstreamTimeoutBound };
+} {
+  return {
+    error: {
+      message: error.message,
+      type: 'upstream_error',
+      code: 'UPSTREAM_TIMEOUT',
+      bound: error.bound,
+    },
+  };
+}
+
+async function sendUpstreamTimeout(reply: FastifyReply, error: UpstreamTimeoutError): Promise<void> {
+  await reply.code(new AccessError('UPSTREAM_TIMEOUT').status).send(upstreamTimeoutBody(error));
+}
+
+function upstreamTimeoutEvent(error: UpstreamTimeoutError): string {
+  return `data: ${JSON.stringify(upstreamTimeoutBody(error))}\n\n`;
+}
+
 /**
  * The members of a payload that decide the value its evidence is bound to: which document this issuance
  * signs, the request nonce, the digest of the exact request bytes, and the session key a document naming an
@@ -514,22 +566,93 @@ function reportDataFor(identity: PayloadIdentity): Uint8Array {
   return evidenceReportData(identity.nce, identity.req, identity.v === 2 ? identity.enc : undefined);
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+type UpstreamTimeoutBound = 'connect' | 'first-byte' | 'idle';
+
+class UpstreamTimeoutError extends Error {
+  readonly bound: UpstreamTimeoutBound;
+  readonly timeoutMs: number;
+
+  constructor(bound: UpstreamTimeoutBound, timeoutMs: number) {
+    super(`inference upstream exceeded its ${bound} bound of ${String(timeoutMs)} milliseconds`);
+    this.name = 'UpstreamTimeoutError';
+    this.bound = bound;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+function beforeUpstreamTimeout<T>(
+  operation: () => Promise<T>,
+  timeoutMs: number,
+  bound: UpstreamTimeoutBound,
+  abort: () => void,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
+    let settled = false;
     const timer = setTimeout(() => {
-      reject(new Error(message));
-    }, ms);
-    promise.then(
+      if (settled) return;
+      settled = true;
+      reject(new UpstreamTimeoutError(bound, timeoutMs));
+      abort();
+    }, timeoutMs);
+    let pending: Promise<T>;
+    try {
+      pending = operation();
+    } catch (error) {
+      settled = true;
+      clearTimeout(timer);
+      reject(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    pending.then(
       (value) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         resolve(value);
       },
       (error: unknown) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         reject(error instanceof Error ? error : new Error(String(error)));
       },
     );
   });
+}
+
+async function* boundedUpstreamChunks(
+  chunks: AsyncIterable<Uint8Array>,
+  firstByteTimeoutMs: number,
+  idleTimeoutMs: number,
+  abort: () => void,
+): AsyncGenerator<Uint8Array> {
+  const iterator = chunks[Symbol.asyncIterator]();
+  let bound: UpstreamTimeoutBound = 'first-byte';
+  let timeoutMs = firstByteTimeoutMs;
+  let deadline = performance.now() + timeoutMs;
+  let completed = false;
+  try {
+    for (;;) {
+      if (performance.now() >= deadline) {
+        abort();
+        throw new UpstreamTimeoutError(bound, timeoutMs);
+      }
+      const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
+      const next = await beforeUpstreamTimeout(() => iterator.next(), remaining, bound, abort);
+      if (next.done) {
+        completed = true;
+        return;
+      }
+      if (next.value.byteLength === 0) continue;
+      bound = 'idle';
+      timeoutMs = idleTimeoutMs;
+      deadline = performance.now() + timeoutMs;
+      yield next.value;
+    }
+  } finally {
+    // A backend that ignores its abort signal must not hold the refusal open while its iterator returns.
+    if (!completed && iterator.return !== undefined) iterator.return().catch(() => undefined);
+  }
 }
 
 /**
@@ -561,17 +684,17 @@ function meteringOf(usage: CompletionUsage): TokenMetering {
  */
 type CollectedAnswer = 'completion' | 'upstream-failure';
 
-async function collect(response: BackendResponse, answer: CollectedAnswer): Promise<Buffer> {
-  const chunks: Buffer[] = [];
+async function collect(chunks: AsyncIterable<Uint8Array>, answer: CollectedAnswer): Promise<Buffer> {
+  const held: Buffer[] = [];
   let size = 0;
-  for await (const chunk of response.chunks) {
+  for await (const chunk of chunks) {
     size += chunk.byteLength;
     if (size > MAX_BUFFERED_BODY) {
       throw bufferedResponseTooLarge(size, answer);
     }
-    chunks.push(Buffer.from(chunk));
+    held.push(Buffer.from(chunk));
   }
-  return Buffer.concat(chunks, size);
+  return Buffer.concat(held, size);
 }
 
 /** The mebibyte spelling of a bound, so a sentence states the number the constant holds. */
@@ -1114,6 +1237,22 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
     );
   }
 
+  const upstreamConnectTimeoutMs =
+    options.upstreamConnectTimeoutMs ?? upstreamConnectTimeoutFromEnvironment() ?? DEFAULT_UPSTREAM_CONNECT_TIMEOUT_MS;
+  const upstreamFirstByteTimeoutMs =
+    options.upstreamFirstByteTimeoutMs ?? upstreamFirstByteTimeoutFromEnvironment() ?? DEFAULT_UPSTREAM_FIRST_BYTE_TIMEOUT_MS;
+  const upstreamIdleTimeoutMs =
+    options.upstreamIdleTimeoutMs ?? upstreamIdleTimeoutFromEnvironment() ?? DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS;
+  for (const [name, value] of [
+    ['upstreamConnectTimeoutMs', upstreamConnectTimeoutMs],
+    ['upstreamFirstByteTimeoutMs', upstreamFirstByteTimeoutMs],
+    ['upstreamIdleTimeoutMs', upstreamIdleTimeoutMs],
+  ] as const) {
+    if (!Number.isInteger(value) || value < 1 || value > 2_147_483_647) {
+      throw new RangeError(`${name} is ${String(value)}, and an upstream timeout is a positive whole number of milliseconds at most 2147483647`);
+    }
+  }
+
   // The reader below is what bounds an arriving body, so the framework's own limit is set above any length a
   // caller can declare rather than to the number the deployment states. The reason is measured and not
   // inferred: with the two at the same figure the framework answers a declared length at the head, and its
@@ -1381,6 +1520,13 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
      * is announced with.
      */
     residentBytes: number;
+    /**
+     * How this exchange ended, as the route last knew it. `served` is what a request starts with, because delivery
+     * is the ordinary ending; a route whose caller stops consuming before the answer ends says `abandoned`, and one
+     * that ends the response itself says `destroyed`. The access line carries this figure rather than a reading
+     * taken when the line is written, so the line cannot disagree with the branch that produced it.
+     */
+    end: AccessEnd;
   }
 
   const states = new WeakMap<FastifyRequest, RequestState>();
@@ -1416,6 +1562,21 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
     residentBodies.release(bytes);
   }
 
+  /**
+   * Says, at the moment this gateway ends a response itself, that the ending was this gateway's rather than the
+   * caller's. The mark has to precede the destroy, because the close handler below is the other writer of a cause,
+   * and whichever of the two runs first is the one the line carries.
+   */
+  function markDestroyed(request: FastifyRequest): void {
+    const state = stateOf(request);
+    if (state !== undefined) state.end = 'destroyed';
+  }
+
+  function markUpstreamTimeout(request: FastifyRequest): void {
+    const state = stateOf(request);
+    if (state !== undefined) state.deny = 'UPSTREAM_TIMEOUT';
+  }
+
   async function flush(request: FastifyRequest, reply: FastifyReply): Promise<void> {
     const state = stateOf(request);
     if (state === undefined) return;
@@ -1431,6 +1592,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       rcp: state.receiptId,
       nce: state.nonce,
       st: reply.statusCode,
+      end: state.end,
       dur: Date.now() - state.startedAt,
       deny: state.deny,
     };
@@ -1459,6 +1621,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       nonce: null,
       receiptId: null,
       deny: null,
+      end: 'served',
       residentBytes: 0,
     });
     // Hijacked replies bypass onSend, so close and finish join the shared append. The same two events end a
@@ -1469,6 +1632,14 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       flush(request, reply).catch(() => undefined);
     });
     reply.raw.once('close', () => {
+      // A response whose bytes never finished reached the caller no further than this line says. The reading is
+      // taken here rather than in the route, because this listener was attached first and a cause set after it
+      // would land on a line that has already been written. A route that ended the response itself says so where
+      // it does it, and that mark is the one that survives.
+      const state = stateOf(request);
+      if (state !== undefined && state.end === 'served' && !reply.raw.writableEnded) {
+        state.end = 'abandoned';
+      }
       releaseResidentBytes(request);
       flush(request, reply).catch(() => undefined);
     });
@@ -1851,13 +2022,36 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       return;
     }
 
+    // One handle for the upstream leg, closed by the same event the access line reads its cause from: an
+    // inference nobody is reading is still being paid for until this fires.
+    const upstreamLeg = new AbortController();
+    reply.raw.once('close', () => {
+      upstreamLeg.abort();
+    });
+
     let response: BackendResponse;
     try {
-      response = await backend.respond(raw, requestForBackend(raw, head));
+      response = await beforeUpstreamTimeout(
+        () => backend.respond(raw, requestForBackend(raw, head), upstreamLeg.signal),
+        upstreamConnectTimeoutMs,
+        'connect',
+        () => {
+          upstreamLeg.abort();
+        },
+      );
     } catch (err) {
+      if (err instanceof UpstreamTimeoutError) {
+        markUpstreamTimeout(request);
+        await sendUpstreamTimeout(reply, err);
+        return;
+      }
       await upstreamError(reply, `inference upstream failed: ${errorMessage(err)}`);
       return;
     }
+
+    // A timeout or caller abort can end the route before it awaits usage, and the backend contract lets
+    // that promise reject when the upstream body fails. Mark it handled without taking the later await away.
+    response.usage.catch(() => undefined);
 
     // The payload's own members are minted here, before the upstream is called, so the value the platform is
     // asked to seal is read out of the document this issuance signs instead of agreeing with it by accident,
@@ -1877,16 +2071,32 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       // the client, so an unreceipted response is never observable.
       let body: Buffer;
       try {
-        body = await collect(response, failed ? 'upstream-failure' : 'completion');
+        body = await collect(
+          boundedUpstreamChunks(
+            response.chunks,
+            upstreamFirstByteTimeoutMs,
+            upstreamIdleTimeoutMs,
+            () => {
+            upstreamLeg.abort();
+          },
+          ),
+          failed ? 'upstream-failure' : 'completion',
+        );
       } catch (err) {
+        if (err instanceof UpstreamTimeoutError) {
+          markUpstreamTimeout(request);
+          await sendUpstreamTimeout(reply, err);
+          return;
+        }
         // The one answer this route refuses without signing it, and it is refused by this process rather than
         // by the inference server: the bound is `MAX_BUFFERED_BODY`, so what comes back carries the code a
         // caller can branch on and the number that moved. The match is on that code and not on the class it
         // belongs to, because every refusal this gateway raises belongs to that class, the credential checks'
         // own among them: an error raised while collecting that was not this bound would answer the caller
-        // with the status of a check that never ran on this request, and every 5xx on that union is a
-        // credential-file refusal no request is answered with. Anything else this loop raised is still the
-        // upstream's own failure and keeps the untyped fault it has always been answered with.
+        // with the status of a check that never ran on this request. The credential-file refusals are the
+        // 500s no request receives; `UPSTREAM_TIMEOUT` is a request-answered 504 handled above. Anything else
+        // this loop raised is still the upstream's own failure and keeps the untyped fault it has always been
+        // answered with.
         if (err instanceof AccessError && err.code === 'RESPONSE_TOO_LARGE') {
           await reply
             .code(err.status)
@@ -1947,18 +2157,30 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       return;
     }
 
-    const iterator = response.chunks[Symbol.asyncIterator]();
+    const iterator = boundedUpstreamChunks(
+      response.chunks,
+      upstreamFirstByteTimeoutMs,
+      upstreamIdleTimeoutMs,
+      () => {
+            upstreamLeg.abort();
+          },
+    )[Symbol.asyncIterator]();
     const early: Buffer[] = [];
-    // Delay headers so a silent upstream gets a 502 rather than an empty receipted 200.
+    // Delay headers so a silent upstream gets a named refusal rather than an empty receipted 200.
     try {
       while (early.length === 0) {
-        const next = await withTimeout(iterator.next(), FIRST_EVENT_TIMEOUT_MS, 'inference upstream produced no response bytes');
-        if (next.done === true) {
+        const next = await iterator.next();
+        if (next.done) {
           break;
         }
         early.push(Buffer.from(next.value));
       }
     } catch (err) {
+      if (err instanceof UpstreamTimeoutError) {
+        markUpstreamTimeout(request);
+        await sendUpstreamTimeout(reply, err);
+        return;
+      }
       await upstreamError(reply, errorMessage(err));
       return;
     }
@@ -1992,6 +2214,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
     const disposeCompletion = async (): Promise<void> => {
       const results = await Promise.allSettled([tail?.dispose(), completion.dispose()]);
       if (results.some((result) => result.status === 'rejected')) {
+        markDestroyed(request);
         res.destroy(new Error('Temporary response storage cleanup failed'));
       }
     };
@@ -2051,6 +2274,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       }
       const usage = await response.usage;
       if (usage.model.length > 0 && usage.model !== declared.id) {
+        markDestroyed(request);
         res.destroy(new Error(`inference upstream served '${usage.model}' instead of '${declared.id}'`));
         return;
       }
@@ -2078,6 +2302,16 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       await flush(request, reply);
       await completion.finishing(send);
     } catch (error) {
+      if (error instanceof UpstreamTimeoutError) {
+        markUpstreamTimeout(request);
+        markDestroyed(request);
+        if (!res.writableEnded && !res.destroyed) {
+          res.write(upstreamTimeoutEvent(error));
+          res.end();
+        }
+        return;
+      }
+      markDestroyed(request);
       res.destroy(error instanceof Error ? error : new Error(errorMessage(error)));
     } finally {
       await disposeCompletion();
@@ -2086,7 +2320,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       }
       if (!upstreamDone) {
         try {
-          await iterator.return?.();
+          await iterator.return(undefined);
         } catch {
           // Upstream cleanup must not replace the response failure.
         }

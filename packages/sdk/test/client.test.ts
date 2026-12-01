@@ -45,6 +45,29 @@ function clientWith(gatewayOptions?: Parameters<typeof createFakeGateway>[0], bu
   return { gateway, client, policy };
 }
 
+/** Replaces only the completion body, keeping the fake gateway's real receipt and verification routes. */
+function clientWithStreamBody(
+  makeBody: (signal: AbortSignal | null | undefined) => ReadableStream<Uint8Array>,
+  beforeReceipt?: () => Promise<void>,
+) {
+  const gateway = createFakeGateway();
+  let completionSignal: AbortSignal | null | undefined;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/receipts/') && beforeReceipt !== undefined) await beforeReceipt();
+    const response = await gateway.fetch(input, init);
+    if (!url.endsWith('/chat/completions')) return response;
+    completionSignal = init?.signal;
+    return new Response(makeBody(completionSignal), response);
+  };
+  const client = new AshaveriClient({
+    baseUrl: FAKE_BASE_URL,
+    fetch: fetchImpl,
+    nowMillis: () => (FAKE_IAT + 5) * 1000,
+  });
+  return { client, completionSignal: () => completionSignal };
+}
+
 describe('AshaveriClient.create', () => {
   it('verifies the receipt by default', async () => {
     const { gateway, client } = clientWith();
@@ -142,6 +165,19 @@ describe('AshaveriClient.create', () => {
     expect(gateway.requests.filter((req) => req.url.includes('/receipts/'))).toHaveLength(3);
   });
 
+  it('names an upstream timeout returned as a JSON refusal', async () => {
+    const client = new AshaveriClient({
+      baseUrl: FAKE_BASE_URL,
+      fetch: async () => Response.json({
+        error: { code: 'UPSTREAM_TIMEOUT', bound: 'connect', type: 'upstream_error', message: 'connect bound reached' },
+      }, { status: 504 }),
+    });
+    await expect(client.chat.completions.create({ messages: MESSAGES })).rejects.toMatchObject({
+      code: 'UPSTREAM_TIMEOUT',
+      message: expect.stringContaining('connect'),
+    });
+  });
+
   it('throws a TypeError when called with stream: true', async () => {
     const { client } = clientWith();
     await expect(client.chat.completions.create({ messages: MESSAGES, stream: true })).rejects.toBeInstanceOf(
@@ -167,6 +203,9 @@ describe('AshaveriClient.stream', () => {
     const receipt = await stream.receipt;
     expect(receipt).not.toBeNull();
     expect(receipt!.payload.mdl).toBe('fake-model');
+    await expect(stream.attestation).resolves.toBeNull();
+    await stream.cancel();
+    expect(await stream.receipt).toBe(receipt);
   });
 
   it('parses events split across arbitrary delivery boundaries', async () => {
@@ -195,6 +234,214 @@ describe('AshaveriClient.stream', () => {
       })(),
     ).rejects.toMatchObject({ code: 'RESPONSE_HASH_MISMATCH' });
     await expect(stream.receipt).rejects.toMatchObject({ code: 'RESPONSE_HASH_MISMATCH' });
+    await expect(stream.attestation).rejects.toMatchObject({ code: 'RESPONSE_HASH_MISMATCH' });
+  });
+
+  it('settles both promises and cancels unfinished input when iteration ends early', async () => {
+    let cancelled = 0;
+    const { client, completionSignal } = clientWithStreamBody(() => new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(
+          'data: {"id":"chatcmpl-fake0001","object":"chat.completion.chunk","created":1700000000,"model":"fake-model","choices":[{"index":0,"delta":{"role":"assistant","content":"Fake"},"finish_reason":null}]}\n\n',
+        ));
+      },
+      cancel() {
+        cancelled += 1;
+      },
+    }));
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    for await (const _chunk of stream) {
+      break;
+    }
+    await expect(stream.receipt).resolves.toBeNull();
+    await expect(stream.attestation).resolves.toBeNull();
+    expect(cancelled, 'the unfinished response body is cancelled once').toBe(1);
+    expect(completionSignal()?.aborted, 'the request signal is closed with the body').toBe(true);
+  });
+
+  it('exposes cancellation for a pending read and settles both promises once', async () => {
+    let cancelled = 0;
+    const { client, completionSignal } = clientWithStreamBody(() => new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled += 1;
+      },
+    }));
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    const iterator = stream[Symbol.asyncIterator]();
+    const pending = iterator.next();
+    const cancel = (stream as unknown as { cancel?: () => Promise<void> }).cancel;
+    expect(cancel, 'a stream exposes its cancellation handle').toBeTypeOf('function');
+    await (cancel as () => Promise<void>).call(stream);
+    await (cancel as () => Promise<void>).call(stream);
+    await expect(pending).resolves.toEqual({ done: true, value: undefined });
+    await expect(stream.receipt).resolves.toBeNull();
+    await expect(stream.attestation).resolves.toBeNull();
+    expect(cancelled, 'the pending body read is cancelled once').toBe(1);
+    expect(completionSignal()?.aborted, 'the request signal is closed with the read').toBe(true);
+    await iterator.return?.();
+  });
+
+  it('does not yield a buffered chunk after cancellation while paused at a yield', async () => {
+    const { client, completionSignal } = clientWithStreamBody(() => new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(
+          'data: {"id":"chatcmpl-fake0001","object":"chat.completion.chunk","created":1700000000,"model":"fake-model","choices":[{"index":0,"delta":{"content":"first"},"finish_reason":null}]}\n\n' +
+          'data: {"id":"chatcmpl-fake0001","object":"chat.completion.chunk","created":1700000000,"model":"fake-model","choices":[{"index":0,"delta":{"content":"second"},"finish_reason":null}]}\n\n',
+        ));
+        controller.close();
+      },
+    }));
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    const iterator = stream[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    expect(first.value?.choices[0]?.delta.content).toBe('first');
+    await stream.cancel();
+    await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined });
+    await expect(stream.receipt).resolves.toBeNull();
+    await expect(stream.attestation).resolves.toBeNull();
+    expect(completionSignal()?.aborted).toBe(true);
+    await iterator.return?.();
+  });
+
+  it('settles to null when cancelled after EOF while verification is pending', async () => {
+    let entered!: () => void;
+    const receiptEntered = new Promise<void>((resolve) => { entered = resolve; });
+    let release!: () => void;
+    const receiptReleased = new Promise<void>((resolve) => { release = resolve; });
+    const { client, completionSignal } = clientWithStreamBody(
+      () => new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(
+            'data: {"id":"chatcmpl-fake0001","object":"chat.completion.chunk","created":1700000000,"model":"fake-model","choices":[{"index":0,"delta":{"content":"last"},"finish_reason":"stop"}]}\n\n',
+          ));
+          controller.close();
+        },
+      }),
+      async () => {
+        entered();
+        await receiptReleased;
+      },
+    );
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    const iterator = stream[Symbol.asyncIterator]();
+    expect((await iterator.next()).done).toBe(false);
+    const pending = iterator.next();
+    await receiptEntered;
+    await stream.cancel();
+    await expect(stream.receipt).resolves.toBeNull();
+    await expect(stream.attestation).resolves.toBeNull();
+    expect(completionSignal()?.aborted, 'a body that already ended is not aborted afterwards').toBe(false);
+    release();
+    await expect(pending).resolves.toEqual({ done: true, value: undefined });
+    await iterator.return?.();
+  });
+
+  it('rejects both promises when the body reader cannot be acquired', async () => {
+    const { client } = clientWithStreamBody(() => new ReadableStream<Uint8Array>());
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    const first = stream[Symbol.asyncIterator]();
+    const firstRead = first.next();
+    const second = stream[Symbol.asyncIterator]();
+    await expect(second.next()).rejects.toThrow(/locked/u);
+    await expect(stream.receipt).rejects.toThrow(/locked/u);
+    await expect(stream.attestation).rejects.toThrow(/locked/u);
+    await stream.cancel();
+    await expect(firstRead).resolves.toEqual({ done: true, value: undefined });
+    await first.return?.();
+  });
+
+  it('ends a pending read cleanly when the request abort errors the body', async () => {
+    const { client } = clientWithStreamBody((signal) => new ReadableStream<Uint8Array>({
+      start(controller) {
+        signal?.addEventListener('abort', () => {
+          controller.error(new Error('request aborted'));
+        }, { once: true });
+      },
+    }));
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    const iterator = stream[Symbol.asyncIterator]();
+    const pending = iterator.next();
+    await stream.cancel();
+    await expect(pending).resolves.toEqual({ done: true, value: undefined });
+    await expect(stream.receipt).resolves.toBeNull();
+    await expect(stream.attestation).resolves.toBeNull();
+    await iterator.return?.();
+  });
+
+  it('cancels before iteration starts and yields no buffered chunk', async () => {
+    let cancelled = 0;
+    const { client, completionSignal } = clientWithStreamBody(() => new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(
+          'data: {"id":"chatcmpl-fake0001","object":"chat.completion.chunk","created":1700000000,"model":"fake-model","choices":[{"index":0,"delta":{"content":"buffered"},"finish_reason":null}]}\n\n',
+        ));
+      },
+      cancel() {
+        cancelled += 1;
+      },
+    }));
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    await stream.cancel();
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    expect(chunks).toEqual([]);
+    await expect(stream.receipt).resolves.toBeNull();
+    await expect(stream.attestation).resolves.toBeNull();
+    expect(cancelled).toBe(1);
+    expect(completionSignal()?.aborted).toBe(true);
+  });
+
+  it('rejects both promises when the body read fails, and cancellation does not replace that error', async () => {
+    const failure = new Error('stream read failed');
+    const { client } = clientWithStreamBody(() => new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(failure);
+      },
+    }));
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    await expect((async () => {
+      for await (const _chunk of stream) {
+        // drain
+      }
+    })()).rejects.toBe(failure);
+    await stream.cancel();
+    await expect(stream.receipt).rejects.toBe(failure);
+    await expect(stream.attestation).rejects.toBe(failure);
+  });
+
+  it('rejects both promises when a stream event is malformed', async () => {
+    const { client } = clientWithStreamBody(() => new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {not json}\n\n'));
+        controller.close();
+      },
+    }));
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    await expect((async () => {
+      for await (const _chunk of stream) {
+        // drain
+      }
+    })()).rejects.toMatchObject({ code: 'GATEWAY_ERROR' });
+    await expect(stream.receipt).rejects.toMatchObject({ code: 'GATEWAY_ERROR' });
+    await expect(stream.attestation).rejects.toMatchObject({ code: 'GATEWAY_ERROR' });
+  });
+
+  it('names an upstream timeout carried by a terminal stream event', async () => {
+    const client = new AshaveriClient({
+      baseUrl: FAKE_BASE_URL,
+      fetch: async () => new Response(
+        'data: {"error":{"code":"UPSTREAM_TIMEOUT","bound":"idle","type":"upstream_error","message":"idle bound reached"}}\n\n',
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ),
+    });
+    const stream = await client.chat.completions.stream({ messages: MESSAGES });
+    await expect((async () => {
+      for await (const _chunk of stream) {
+        // drain
+      }
+    })()).rejects.toMatchObject({ code: 'UPSTREAM_TIMEOUT', message: expect.stringContaining('idle') });
+    await expect(stream.receipt).rejects.toMatchObject({ code: 'UPSTREAM_TIMEOUT' });
+    await expect(stream.attestation).rejects.toMatchObject({ code: 'UPSTREAM_TIMEOUT' });
   });
 
   it('settles the receipt to null in off mode', async () => {
@@ -410,6 +657,7 @@ describe('strict mode', () => {
       })(),
     ).rejects.toMatchObject({ code: 'NOT_RECEIPTED' });
     await expect(stream.receipt).rejects.toMatchObject({ code: 'NOT_RECEIPTED' });
+    await expect(stream.attestation).rejects.toMatchObject({ code: 'NOT_RECEIPTED' });
   });
 
   it('rejects a receipt that is too old for the policy clock', async () => {

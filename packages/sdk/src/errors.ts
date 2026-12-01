@@ -86,6 +86,9 @@ export type SdkErrorCode =
   // the class that forges the line a refusal is read off.
   | 'ATTESTED_TEXT_OUTSIDE_SHAPE'
   | 'GATEWAY_ERROR'
+  // The admitted request reached an inference upstream that did not answer within one of the
+  // gateway's connect, first-byte or idle bounds. The message names the bound that fired.
+  | 'UPSTREAM_TIMEOUT'
   | 'NOT_RECEIPTED'
   // A request this wrapper cannot put a receipt on before it goes out. `NOT_RECEIPTED` is the gateway's
   // answer about a response; this one is the client's answer about its own bytes, and the two are not one

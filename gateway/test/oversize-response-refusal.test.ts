@@ -24,8 +24,8 @@ import { generated, harness, type Harness } from './helpers.js';
  *
  * The named refusal is also matched by its code rather than by its class at the route. A class here is the
  * vocabulary every credential refusal shares, so a handler written against the class would hand a caller the
- * status of a check that never ran, and every 5xx on that union is a credential-file refusal no request is
- * answered with.
+ * status of a check that never ran. The credential-file refusals are the 500s no request receives, and this
+ * refusal is answered to one.
  *
  * The two boundary cells run at the shipped bound rather than at a smaller one, because the bound is shipped
  * and reached by no flag: the only way to show the refusal arrives at it and not before is to send the real

@@ -86,6 +86,8 @@ export interface ChunkStream extends AsyncIterable<ChatCompletionChunk> {
   readonly receipt: Promise<VerifiedReceipt | null>;
   /** The verified evidence in strict mode and nothing otherwise, or the verification failure. */
   readonly attestation: Promise<VerifiedEvidence | null>;
+  /** Cancels unfinished input; verification settles to null unless it already completed or failed. */
+  readonly cancel: () => Promise<void>;
 }
 
 function utf8(value: string): Uint8Array {
@@ -179,7 +181,7 @@ export class AshaveriClient {
     };
   }
 
-  private async post(body: string, nonce: Uint8Array | null): Promise<Response> {
+  private async post(body: string, nonce: Uint8Array | null, signal: AbortSignal | null): Promise<Response> {
     // In off mode this client asks for no verification and adds no nonce header of its own here.
     // That is not a claim about the wire. A proof-of-possession request is signed by
     // authorizedFetch (see auth.ts) and the signature covers a nonce, so that wrapper takes the
@@ -196,12 +198,26 @@ export class AshaveriClient {
         method: 'POST',
         headers,
         body,
+        ...(signal === null ? {} : { signal }),
       });
     } catch (err) {
       throw new SdkError('GATEWAY_ERROR', `request to the gateway failed: ${(err as Error).message}`);
     }
     if (!response.ok) {
       const text = await response.text();
+      let refused: unknown;
+      try {
+        refused = JSON.parse(text) as unknown;
+      } catch {
+        refused = undefined;
+      }
+      if (typeof refused === 'object' && refused !== null && 'error' in refused) {
+        const error = (refused as { error?: unknown }).error;
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'UPSTREAM_TIMEOUT') {
+          const message = 'message' in error && typeof error.message === 'string' ? error.message : text;
+          throw new SdkError('UPSTREAM_TIMEOUT', message);
+        }
+      }
       throw new SdkError('GATEWAY_ERROR', `gateway returned status ${response.status}: ${text}`);
     }
     return response;
@@ -246,7 +262,7 @@ export class AshaveriClient {
     }
     const body = JSON.stringify(params);
     const nonce = this.mode === 'off' ? null : randomNonce();
-    const response = await this.post(body, nonce);
+    const response = await this.post(body, nonce, null);
     const receiptId = response.headers.get('x-ashaveri-receipt-id');
     const bytes = await readAll(response.body);
     const completion = parseCompletion(bytes);
@@ -274,7 +290,8 @@ export class AshaveriClient {
   async stream(params: ChatCompletionParams): Promise<ChunkStream> {
     const body = JSON.stringify({ ...params, stream: true });
     const nonce = this.mode === 'off' ? null : randomNonce();
-    const response = await this.post(body, nonce);
+    const controller = new AbortController();
+    const response = await this.post(body, nonce, controller.signal);
     if (response.body === null) {
       throw new SdkError('GATEWAY_ERROR', 'streaming response has no body');
     }
@@ -290,6 +307,34 @@ export class AshaveriClient {
       settleVerification = resolve;
       failVerification = reject;
     });
+    let verificationSettled = false;
+    const settleOnce = (outcome: VerificationOutcome): void => {
+      if (verificationSettled) return;
+      verificationSettled = true;
+      settleVerification(outcome);
+    };
+    const failOnce = (err: unknown): void => {
+      if (verificationSettled) return;
+      verificationSettled = true;
+      failVerification(err);
+    };
+    let inputEnded = false;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const lifecycle: { cancelled: boolean; cancellation?: Promise<void> } = { cancelled: false };
+    const cancelInput = (): Promise<void> => {
+      lifecycle.cancelled = true;
+      lifecycle.cancellation ??= (async () => {
+        if (!inputEnded) controller.abort();
+        settleOnce({ receipt: null, attestation: null });
+        if (!inputEnded) {
+          // An errored body is already finished, and its cancel rejects with the same error the read gave.
+          const stopped = reader === undefined ? stream.cancel() : reader.cancel();
+          await stopped.catch(() => undefined);
+        }
+      })();
+      return lifecycle.cancellation;
+    };
+    const wasCancelled = (): boolean => lifecycle.cancelled;
 
     const strictMode = this.mode === 'strict';
     // The bytes go to the verifier alongside the digest of those same bytes, so the marking claim is
@@ -299,13 +344,16 @@ export class AshaveriClient {
     const verifyEvidence = (id: string, challenge: Uint8Array, responseBytes: Uint8Array) =>
       this.verify(id, challenge, requestHash, hashRequest(responseBytes), responseBytes);
     const iterator = async function* (): AsyncGenerator<ChatCompletionChunk> {
-      const reader = stream.getReader();
       try {
+        reader = stream.getReader();
         for (;;) {
           const { done, value } = await reader.read();
           if (done) {
+            inputEnded = true;
+            if (wasCancelled()) return;
             break;
           }
+          if (wasCancelled()) return;
           parts.push(value);
           buffer += decoder.decode(value, { stream: true });
           let match = /\r?\n\r?\n/.exec(buffer);
@@ -313,6 +361,7 @@ export class AshaveriClient {
             const event = buffer.slice(0, match.index);
             buffer = buffer.slice(match.index + match[0].length);
             for (const chunk of parseEvent(event)) {
+              if (wasCancelled()) return;
               yield chunk;
             }
             match = /\r?\n\r?\n/.exec(buffer);
@@ -320,28 +369,34 @@ export class AshaveriClient {
         }
         buffer += decoder.decode();
         for (const chunk of parseEvent(buffer)) {
+          if (wasCancelled()) return;
           yield chunk;
         }
+        if (wasCancelled()) return;
         if (nonce === null) {
-          settleVerification({ receipt: null, attestation: null });
+          settleOnce({ receipt: null, attestation: null });
           return;
         }
         if (receiptId === null) {
           if (strictMode) {
             const err = new SdkError('NOT_RECEIPTED', 'the gateway did not provide a receipt for the response');
-            failVerification(err);
+            failOnce(err);
             throw err;
           }
-          settleVerification({ receipt: null, attestation: null });
+          settleOnce({ receipt: null, attestation: null });
           return;
         }
-        const outcome = await verifyEvidence(receiptId, nonce, concatBytes(parts)).catch((err: unknown) => {
-          failVerification(err);
-          throw err;
-        });
-        settleVerification(outcome);
+        const outcome = await verifyEvidence(receiptId, nonce, concatBytes(parts));
+        settleOnce(outcome);
+      } catch (err) {
+        // Aborting the request can reject the body read after cancellation has already become the
+        // terminal outcome, so that race ends the iterator rather than throwing into a caller that left.
+        if (wasCancelled()) return;
+        failOnce(err);
+        throw err;
       } finally {
-        reader.releaseLock();
+        if (!inputEnded || !verificationSettled) await cancelInput();
+        reader?.releaseLock();
       }
     };
 
@@ -356,6 +411,7 @@ export class AshaveriClient {
       [Symbol.asyncIterator]: iterator,
       receipt,
       attestation,
+      cancel: cancelInput,
     };
   }
 }
@@ -370,14 +426,20 @@ function parseEvent(event: string): ChatCompletionChunk[] {
     if (data === '[DONE]') {
       continue;
     }
+    let value: unknown;
     try {
-      chunks.push(parseChunk(JSON.parse(data)));
-    } catch (err) {
-      if (err instanceof SdkError) {
-        throw err;
-      }
+      value = JSON.parse(data);
+    } catch {
       throw new SdkError('GATEWAY_ERROR', 'stream data line is not valid JSON');
     }
+    if (typeof value === 'object' && value !== null && 'error' in value) {
+      const error = (value as { error?: unknown }).error;
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'UPSTREAM_TIMEOUT') {
+        const message = 'message' in error && typeof error.message === 'string' ? error.message : 'upstream timeout';
+        throw new SdkError('UPSTREAM_TIMEOUT', message);
+      }
+    }
+    chunks.push(parseChunk(value));
   }
   return chunks;
 }

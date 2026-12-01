@@ -141,12 +141,20 @@ const { completion, receipt } = await client.chat.completions.create({
 // receipt is a verified COSE_Sign1: its hashes bind the exact request and
 // response bytes, the model, the token metering, and the claimed measurement.
 
-for await (const chunk of await client.chat.completions.stream({
+const stream = await client.chat.completions.stream({
   messages: [{ role: 'user', content: 'hello' }],
-})) {
+});
+for await (const chunk of stream) {
   process.stdout.write(String(chunk.choices[0]?.delta.content ?? ''));
 }
 ```
+
+Streamed text is provisional until iteration finishes and `receipt` settles; in strict mode,
+`attestation` settles with it. Breaking out of iteration cancels the unfinished response, and a caller
+can await `stream.cancel()` to end a pending read. Cancellation settles both promises to null when
+neither has settled, because no complete response was verified. A read, parse or verification error
+rejects both promises with that error. A gateway upstream timeout surfaces as `SdkError` code
+`UPSTREAM_TIMEOUT`, and its message names the connect, first-byte or idle bound that fired.
 
 For existing code built on the official `openai` client, `wrapOpenAI(client)` wraps the
 client's fetch so the same verification runs transparently, with receipts available through

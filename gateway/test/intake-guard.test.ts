@@ -216,9 +216,9 @@ function countingBackend(): { backend: CompletionBackend; calls(): number } {
   return {
     calls: () => calls,
     backend: {
-      async respond(raw, request) {
+      async respond(raw, request, cancel) {
         calls += 1;
-        return inner.respond(raw, request);
+        return inner.respond(raw, request, cancel);
       },
     },
   };

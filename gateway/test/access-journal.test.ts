@@ -29,6 +29,7 @@ function entry(overrides: Partial<AccessRecord> = {}): AccessRecord {
     rcp: null,
     nce: 'AAAAAAAAAAAAAAAAAAAAAA',
     st: 200,
+    end: 'served',
     dur: 12,
     deny: null,
     ...overrides,

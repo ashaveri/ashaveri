@@ -8,13 +8,13 @@ import { markingFrame } from '../src/marking.js';
 import { pickAddressablePort } from './support/served-gateway.js';
 import { decodeReceipt, extractMarkedRegion, frameResponse, randomNonce, sha256Hex, signPopAuthorization, toBase64Url, toHex } from '@ashaveri/receipt';
 import { openMemoryReceiptStore } from '../src/store.js';
-import type { CompletionBackend } from '../src/backend.js';
+import { mockBackend, type CompletionBackend } from '../src/backend.js';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { newPopCredential, serializeCredentialFile } from '../src/access.js';
-import { ACCESS_PART_NAME, parseAccessLine } from '../src/aclog.js';
+import { ACCESS_PART_NAME, openFileAccessLog, parseAccessLine } from '../src/aclog.js';
 import { JOURNAL_PART_NAME } from '../src/journal.js';
 import { bootBudget, bootServing, complete, signedGet } from './support/served-gateway.js';
 
@@ -958,6 +958,166 @@ describe('unfinished streams do not invent successful receipts', () => {
       await h.app.close();
     }
   });
+});
+
+describe('what ended the exchange, read off the volume', () => {
+  /**
+   * Boots the gateway on a real socket with the file arm as its access log, because the claim is about
+   * the bytes a deployment keeps: a cause the writer dropped would still be visible on a record handed
+   * to a memory log, and a cause the reader could not carry back would never reach an operator.
+   */
+  async function onVolume(backend: CompletionBackend): Promise<{
+    h: Harness;
+    base: string;
+    line: () => Promise<AccessRecord>;
+    close: () => Promise<void>;
+  }> {
+    const dir = await mkdtemp(join(tmpdir(), 'ashaveri-end-'));
+    const file = await openFileAccessLog({ dir });
+    const entered = deferred<AccessRecord>();
+    const log: AccessLog = {
+      ...file,
+      async record(entry) {
+        await file.record(entry);
+        if (entry.p === TARGET) entered.resolve(entry);
+      },
+    };
+    const h = await harness({ credentials: [delayedCredential], accessLog: log, gateway: { backend } });
+    const base = await listen(h);
+    return {
+      h,
+      base,
+      async line() {
+        const handed = await entered.promise;
+        const names = (await readdir(dir))
+          .filter((name) => ACCESS_PART_NAME.test(name) || JOURNAL_PART_NAME.test(name))
+          .sort();
+        const seen = new Map<string, AccessRecord>();
+        for (const name of names) {
+          for (const text of (await readFile(join(dir, name), 'utf8')).split('\n')) {
+            if (text.trim().length === 0) continue;
+            const parsed = parseAccessLine(text);
+            if (parsed.p === TARGET) seen.set(parsed.rid, parsed);
+          }
+        }
+        expect([...seen.keys()], 'one line per request reaches the volume').toEqual([handed.rid]);
+        const read = seen.get(handed.rid) as AccessRecord;
+        expect(read.end, 'the volume carries the cause the writer was handed').toBe(handed.end);
+        return read;
+      },
+      async close() {
+        await h.app.close();
+        await file.close();
+        await rm(dir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  const STREAM_BODY = `${BODY.slice(0, -1)},"stream":true}`;
+
+  it('calls a stream the caller read to its end served', async () => {
+    const rest = deferred<void>();
+    const v = await onVolume(streamingBackend(rest, 'data: [DONE]\n\n'));
+    try {
+      const response = await post(v.h, v.base, STREAM_BODY);
+      const reader = response.body!.getReader();
+      expect(Buffer.from((await reader.read()).value!).toString()).toBe(EARLY);
+      rest.resolve();
+      for (;;) {
+        if ((await reader.read()).done) break;
+      }
+      const record = await v.line();
+      expect(record.end).toBe('served');
+      expect(record.st).toBe(200);
+    } finally {
+      rest.resolve();
+      await v.close();
+    }
+  });
+
+  it('calls a refusal the caller received served, because the field weighs delivery, not agreement', async () => {
+    const v = await onVolume(mockBackend());
+    try {
+      const response = await post(v.h, v.base, BODY, false);
+      expect(response.status).toBe(401);
+      await response.text();
+      const record = await v.line();
+      expect(record.end).toBe('served');
+      expect(record.st).toBe(401);
+      expect(record.deny).not.toBeNull();
+    } finally {
+      await v.close();
+    }
+  });
+
+  it('calls a caller that stopped reading before the answer ended abandoned', async () => {
+    const rest = deferred<void>();
+    const v = await onVolume(streamingBackend(rest, 'data: [DONE]\n\n'));
+    try {
+      const response = await post(v.h, v.base, STREAM_BODY);
+      const reader = response.body!.getReader();
+      expect(Buffer.from((await reader.read()).value!).toString()).toBe(EARLY);
+      await reader.cancel();
+      const record = await v.line();
+      expect(record.end).toBe('abandoned');
+      // The status is the one the route set before the caller went, so the cause is the only sign on
+      // this line that the answer never landed.
+      expect(record.st).toBe(200);
+    } finally {
+      rest.resolve();
+      await v.close();
+    }
+  });
+
+  it('calls an upstream this gateway had to tear down destroyed, not the caller\'s doing', async () => {
+    const rest = deferred<void>();
+    const v = await onVolume(streamingBackend(rest, 'data: [DONE]\n\n'));
+    try {
+      const response = await post(v.h, v.base, STREAM_BODY);
+      const reader = response.body!.getReader();
+      expect(Buffer.from((await reader.read()).value!).toString()).toBe(EARLY);
+      const next = reader.read();
+      rest.reject(new Error('upstream stopped before completion'));
+      expect(await next.catch((error: unknown) => error)).toBeInstanceOf(Error);
+      const record = await v.line();
+      expect(record.end).toBe('destroyed');
+      expect(record.st).toBe(200);
+    } finally {
+      rest.resolve();
+      await v.close();
+    }
+  });
+
+  it('calls a model the upstream did not serve destroyed', async () => {
+    const rest = deferred<void>();
+    const v = await onVolume({
+      async respond() {
+        return {
+          status: 200, contentType: 'text/event-stream',
+          chunks: (async function* () {
+            yield Buffer.from(EARLY);
+            await rest.promise;
+          })(),
+          usage: Promise.resolve({ model: 'a-different-model', promptTokens: 1, completionTokens: 1 }),
+        };
+      },
+    });
+    try {
+      const response = await post(v.h, v.base, STREAM_BODY);
+      const reader = response.body!.getReader();
+      expect(Buffer.from((await reader.read()).value!).toString()).toBe(EARLY);
+      const next = reader.read();
+      rest.resolve();
+      expect(await next.catch((error: unknown) => error)).toBeInstanceOf(Error);
+      const record = await v.line();
+      expect(record.end).toBe('destroyed');
+      expect(record.st).toBe(200);
+    } finally {
+      rest.resolve();
+      await v.close();
+    }
+  });
+
 });
 
 describe('mechanical enforcement at the actual response send', () => {
