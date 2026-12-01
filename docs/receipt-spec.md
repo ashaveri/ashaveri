@@ -646,6 +646,34 @@ unverified manifest can fail a check and cannot open one. A deployment that has 
 signing identity is therefore still verifiable by a client that pinned its receipt keys out of band, and a
 client that pinned nothing says so out loud instead of quietly believing what it read.
 
+#### Re-reading this document
+
+A client caches the answer at this route, because a manifest is a deployment's statement about itself rather
+than a per-request value. Two things can then go wrong at the cache, and they need opposite answers: a read
+that failed must not be kept, and a read that succeeds must not be replaced by an older one.
+
+**A failed read states nothing, so it is not kept.** A transport error and a non-2xx status at this route say
+only that this fetch did not reach the deployment, and either one is answered by the next call fetching again;
+a client that held onto the failure would be holding a verdict it was never given, for as long as it lives. A
+read that resolved is kept, and one fetch answers every use of the document by that client, including a caller
+that asks what the seal was worth after asking what the document said. Callers waiting on an attempt in flight
+share that attempt and are refused with it, so the retry rule costs no extra request.
+
+**A refresh cannot move a client to an older document.** `GatewaySession.refreshManifest` re-reads this route
+through the reader above, so a served document is authenticated before it is ordered, and adopts it only when
+its `epk` is not below the `epk` of the document the client holds. That is the ordering rule and the member it
+uses: a gateway publishes the epoch it was started with and never lowers it, so a document naming a lower
+epoch is a stale answer at this route rather than a rotation, and adopting it would retire keys and epoch
+windows the client has already been given. The refusal is `MANIFEST_EPOCH_DISAGREES` and the held document
+stays in place.
+
+Two limits come with the rule. No clock is ordered against: a reader's clock can be set back, and a
+deployment's `validFrom` values are its own choice of instant, so neither says which of two documents a client
+may adopt. And no member orders two manifests inside one epoch, which is why a served document at the epoch
+held is adopted: both state the same current epoch, and the document carries nothing that says which the
+deployment wrote first. A client holding no document, because it never read or because its read failed, has no
+floor to compare against and adopts what arrives.
+
 ### 4.5 Attestation evidence
 
 ```text
