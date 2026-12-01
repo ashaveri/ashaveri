@@ -165,4 +165,17 @@ describe('a refresh that cannot move a client backwards', () => {
     expect((await session.manifest()).epk).toBe(0);
     expect(calls()).toBe(2);
   });
+
+  it('does not inherit the failure of a read still in flight when it is asked in the same moment', async () => {
+    // The refresh has to answer its own question. A held read that is about to fail has stated no epoch, so
+    // waiting on it would make a transport failure the refresh's own refusal, which is the poisoning this
+    // branch exists to remove, arriving one method later.
+    const { fetchImpl, calls } = scripted([{ kind: 'throw' }, { kind: 'body', bytes: sealedManifest({ epoch: 4 }) }]);
+    const session = new GatewaySession(MANIFEST_BASE_URL, { fetchImpl, policy: POLICY });
+    const inFlight = session.manifest().catch((err: unknown) => err);
+    const refreshed = await session.refreshManifest();
+    expect(refreshed.epk).toBe(4);
+    expect(await inFlight).toBeInstanceOf(SdkError);
+    expect(calls()).toBe(2);
+  });
 });
