@@ -9,8 +9,10 @@ import {
   generateSigningKey,
   hashRequest,
   isReceiptVersion,
+  manifestPrevDigest,
   sealDeploymentManifest,
   toHex,
+  type ManifestChainRow,
   type SigningKey,
 } from '@ashaveri/receipt';
 import { secondsOf, signedDocument, tcbInfo, testVendor } from '@ashaveri/fixtures';
@@ -158,17 +160,42 @@ function receiptPath(name: string): string {
   return `${DATA}receipts/${name}.cbor`;
 }
 
-/** A deployment manifest in the shape the SDK parses, as the caller would hand one over. */
+/**
+ * A deployment manifest in the shape the SDK parses, as the caller would hand one over.
+ *
+ * The `keys[]` the case hands in is chained here, because that is what a deployment publishes: every entry
+ * naming an epoch also names the digest of the entries above it. A suite that left the member out would be
+ * asking the reader to accept a document its own gateway would never serve, and every epoch case below would
+ * be measuring that omission rather than the window rule it names.
+ */
 function manifestDocument(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
     v: 1,
     iss: ISSUER,
     ins: INSTANCE,
     epk: VALID.payload.epk,
-    keys: [{ kid: KID, alg: 'Ed25519', publicKey: PUBLIC_KEY }],
+    keys: chainedKeys([{ kid: KID, alg: 'Ed25519', publicKey: PUBLIC_KEY }]),
     models: [{ id: VALID.payload.mdl, wts: VALID.payload.wts }],
     meas: { tee: VALID.payload.meas.tee, m: VALID.payload.meas.m },
     ...overrides,
+    ...(overrides['keys'] === undefined ? {} : { keys: chainedKeys(overrides['keys'] as Record<string, unknown>[]) }),
+  });
+}
+
+/** The rows as a deployment publishes them: each declared entry digesting the declared entries above it. */
+function chainedKeys(rows: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  if (!Array.isArray(rows)) return rows as Record<string, unknown>[];
+  const above: ManifestChainRow[] = [];
+  return rows.map((entry) => {
+    const epk = entry['epk'];
+    const validFrom = entry['validFrom'];
+    const kid = entry['kid'];
+    const publicKey = entry['publicKey'];
+    if (typeof epk !== 'number' || typeof validFrom !== 'number') return { ...entry };
+    if (typeof kid !== 'string' || typeof publicKey !== 'string') return { ...entry };
+    const prev = manifestPrevDigest(above);
+    above.push({ kid, publicKey, epk, validFrom });
+    return { ...entry, prev };
   });
 }
 

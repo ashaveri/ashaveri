@@ -6,6 +6,8 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import {
   ALG_EDDSA,
   DEPLOYMENT_MANIFEST_CONTENT_TYPE,
+  MANIFEST_GENESIS_PREV,
+  manifestPrevDigest,
   ReceiptError,
   decodeCanonical,
   decodeCoseSign1,
@@ -20,6 +22,7 @@ import {
   toBase64Url,
   toHex,
   verifySealedDeploymentManifest,
+  type ManifestChainRow,
   type SigningKey,
 } from '@ashaveri/receipt';
 import {
@@ -95,8 +98,9 @@ const EMPTY = new Uint8Array(0);
 const SIGNER: SigningKey = signingKeyFromSeed(labeled('ashaveri-fixtures/manifest-v1/signer-a'));
 const SECOND_SIGNER: SigningKey = signingKeyFromSeed(labeled('ashaveri-fixtures/manifest-v1/signer-b'));
 const EXTRA_RECEIPT_KEY: SigningKey = signingKeyFromSeed(labeled('ashaveri-fixtures/manifest-v1/receipt-key-b'));
+const THIRD_RECEIPT_KEY: SigningKey = signingKeyFromSeed(labeled('ashaveri-fixtures/manifest-v1/receipt-key-c'));
 const RECEIPT_SIGNER: SigningKey = fixtureKey();
-const ALL_KEYS: readonly SigningKey[] = [SIGNER, SECOND_SIGNER, RECEIPT_SIGNER, EXTRA_RECEIPT_KEY];
+const ALL_KEYS: readonly SigningKey[] = [SIGNER, SECOND_SIGNER, RECEIPT_SIGNER, EXTRA_RECEIPT_KEY, THIRD_RECEIPT_KEY];
 const KEY_BY_KID = new Map(ALL_KEYS.map((one) => [toHex(one.kid), one]));
 
 /** Each key with the seed it comes from and the role it plays, published as the file states them. */
@@ -121,6 +125,11 @@ const KEY_MATERIAL: readonly { key: SigningKey; seed: string; role: string }[] =
     seed: "sha256 of 'ashaveri-fixtures/manifest-v1/receipt-key-b'",
     role: 'a second receipt key, named by a rotation history or by no document at all',
   },
+  {
+    key: THIRD_RECEIPT_KEY,
+    seed: "sha256 of 'ashaveri-fixtures/manifest-v1/receipt-key-c'",
+    role: 'a third receipt key, named only by the history that chains over two predecessors',
+  },
 ];
 
 const ISS = 'ashaveri-mock';
@@ -128,6 +137,7 @@ const INS = 'mock-instance-1';
 /** The instant every published fixture in this repository is issued at, so regenerating changes no byte. */
 const NOW = FIXED_IAT;
 const EPOCH_ONE_START = 1_700_000_000;
+const EPOCH_THREE_START = FIXED_IAT + 600;
 
 const encodeText = (text: string): Uint8Array => new TextEncoder().encode(text);
 const digest = (bytes: Uint8Array): Uint8Array => sha256(bytes);
@@ -142,12 +152,49 @@ interface KeyEntry {
   readonly publicKey: string;
   readonly epk?: number;
   readonly validFrom?: number;
+  readonly prev?: string;
 }
 
 const entryOf = (key: SigningKey, epoch?: number, validFrom?: number): KeyEntry =>
   epoch === undefined
     ? { kid: toHex(key.kid), alg: 'Ed25519', publicKey: toBase64Url(key.publicKey) }
     : { kid: toHex(key.kid), alg: 'Ed25519', publicKey: toBase64Url(key.publicKey), epk: epoch, validFrom };
+
+/** One row as the chain takes it, stated from the key rather than from a document being checked. */
+const chainRowOf = (key: SigningKey, epoch: number, validFrom: number): ManifestChainRow => ({
+  kid: toHex(key.kid),
+  publicKey: toBase64Url(key.publicKey),
+  epk: epoch,
+  validFrom,
+});
+
+/**
+ * The rows as a deployment publishes them: every entry that names an epoch and a start also names the digest
+ * of the entries above it, and an entry that names no epoch carries no digest either.
+ *
+ * The writer in `gateway/src/server.ts` fills this member as it maps its journal, so a suite that retyped it
+ * row by row would be a second writer whose typos the reader then refuses. A row that states a `prev` of its
+ * own is left exactly as given, including an explicit `prev: undefined`, which is how a fault case hands a
+ * reader the document no deployment would ever write. A row so left out does not join the chain either: what
+ * a fault case publishes is the document a writer would have written had it not been edited, and an edited
+ * digest is not evidence about the row above it.
+ */
+function chained(keys: readonly KeyEntry[]): KeyEntry[] {
+  const above: ManifestChainRow[] = [];
+  return keys.map((entry) => {
+    if (typeof entry.epk !== 'number' || typeof entry.validFrom !== 'number') return { ...entry };
+    const row: ManifestChainRow = {
+      kid: entry.kid,
+      publicKey: entry.publicKey,
+      epk: entry.epk,
+      validFrom: entry.validFrom,
+    };
+    if (Object.prototype.hasOwnProperty.call(entry, 'prev')) return { ...entry };
+    const prev = manifestPrevDigest(above);
+    above.push(row);
+    return { ...entry, prev };
+  });
+}
 
 /**
  * The manifest document as a deployment writes it. Members given last are appended after the seven this
@@ -160,7 +207,7 @@ function documentOf(keys: readonly KeyEntry[], over: Record<string, unknown> = {
     iss: ISS,
     ins: INS,
     epk: 1,
-    keys,
+    keys: chained(keys),
     models: MODELS,
     meas: MEASUREMENT,
     ...over,
@@ -270,6 +317,7 @@ interface ParsedKey {
   readonly publicKey: string;
   readonly epk?: number;
   readonly validFrom?: number;
+  readonly prev?: string;
 }
 
 interface ParsedDocument {
@@ -322,7 +370,7 @@ interface Case {
 
 /** The reading of the honest document, which most accepting rows share and none of them re-derives. */
 function reading(keys: readonly ParsedKey[], epochs: ParsedDocument['epochs'], over: Partial<ParsedDocument> = {}): ParsedDocument {
-  return { v: 1, iss: ISS, ins: INS, epk: 1, keys, epochs, models: MODELS, meas: MEASUREMENT, ...over };
+  return { v: 1, iss: ISS, ins: INS, epk: 1, keys: chained(keys), epochs, models: MODELS, meas: MEASUREMENT, ...over };
 }
 
 const authenticated: Authentication = { sealed: true, authenticated: true, kid: toHex(SIGNER.kid), demanded: true, advisory: false };
@@ -813,6 +861,106 @@ const CASES: readonly Case[] = [
     ],
   },
   {
+    name: 'rotation-history-chained-entry-by-entry',
+    note: 'Three epochs, each entry stating the digest of the entries above it and the first stating the digest of none. This is what a deployment with a journal of three boots serves, and it is the shape a reader can walk: every position is checkable from the rows before it, so a history that was cut, reordered or extended in the middle stops reproducing at the position where it stopped.',
+    bytes: sealOf(
+      documentOf(
+        [
+          entryOf(RECEIPT_SIGNER, 1, EPOCH_ONE_START),
+          entryOf(EXTRA_RECEIPT_KEY, 2, NOW),
+          entryOf(THIRD_RECEIPT_KEY, 3, EPOCH_THREE_START),
+        ],
+        { epk: 3 },
+      ),
+    ),
+    pins: [pinOf(SIGNER)],
+    verdict: 'verify-ok',
+    seal: 'verify-ok',
+    authentication: authenticated,
+    parsed: reading(
+      [
+        entryOf(RECEIPT_SIGNER, 1, EPOCH_ONE_START),
+        entryOf(EXTRA_RECEIPT_KEY, 2, NOW),
+        entryOf(THIRD_RECEIPT_KEY, 3, EPOCH_THREE_START),
+      ],
+      [
+        { epoch: 1, validFrom: EPOCH_ONE_START, validTo: NOW, kids: [toHex(RECEIPT_SIGNER.kid)] },
+        { epoch: 2, validFrom: NOW, validTo: EPOCH_THREE_START, kids: [toHex(EXTRA_RECEIPT_KEY.kid)] },
+        { epoch: 3, validFrom: EPOCH_THREE_START, validTo: null, kids: [toHex(THIRD_RECEIPT_KEY.kid)] },
+      ],
+      { epk: 3 },
+    ),
+  },
+  {
+    name: 'rotation-history-entry-digesting-another-predecessor',
+    note: 'The same three-entry history with the middle entry naming the digest of no entries at all, which is what a history looks like when an epoch was cut out of it rather than never recorded. Every other member is honest and the seal holds over the whole of it, so the only thing a reader can say is that these entries do not chain, and the only thing it may conclude from that is that this document is not the deployment\'s own account of its keys.',
+    bytes: sealOf(
+      documentOf(
+        [
+          entryOf(RECEIPT_SIGNER, 1, EPOCH_ONE_START),
+          { ...entryOf(EXTRA_RECEIPT_KEY, 2, NOW), prev: MANIFEST_GENESIS_PREV },
+          entryOf(THIRD_RECEIPT_KEY, 3, EPOCH_THREE_START),
+        ],
+        { epk: 3 },
+      ),
+    ),
+    pins: [pinOf(SIGNER)],
+    verdict: 'BAD_MANIFEST',
+    seal: 'verify-ok',
+    edited: 'the middle entry\'s digest, moved back to the digest of no entries while its epoch and its start stay as the deployment wrote them',
+  },
+  {
+    name: 'rotation-history-first-entry-naming-another-beginning',
+    note: 'A two-entry history whose first entry states the digest the second would state, so the chain reads as though a row stood above it and does not: the shape a shortened history takes and a fresh volume never produces. The published constant is what lets a reader tell those two apart at the first position instead of guessing from a count of rows.',
+    bytes: sealOf(
+      documentOf(
+        [
+          {
+            ...entryOf(RECEIPT_SIGNER, 1, EPOCH_ONE_START),
+            prev: manifestPrevDigest([chainRowOf(RECEIPT_SIGNER, 1, EPOCH_ONE_START)]),
+          },
+          entryOf(EXTRA_RECEIPT_KEY, 2, NOW),
+        ],
+        { epk: 2 },
+      ),
+    ),
+    pins: [pinOf(SIGNER)],
+    verdict: 'BAD_MANIFEST',
+    seal: 'verify-ok',
+    edited: 'the first entry\'s digest, from the digest of no entries to the digest of itself, which is where a cut history starts looking like a whole one',
+  },
+  {
+    name: 'rotation-history-entry-without-its-digest',
+    note: 'One entry of a declared history naming its epoch and its start and stating no digest. The three members travel together for the reason the two did before this one arrived: an entry with no digest is an entry no reader can place in a chain, and a document where one row chains and another does not states a history no walk answers.',
+    bytes: sealOf(
+      documentOf([entryOf(RECEIPT_SIGNER, 1, EPOCH_ONE_START), { ...entryOf(EXTRA_RECEIPT_KEY, 2, NOW), prev: undefined }], {
+        epk: 2,
+      }),
+    ),
+    pins: [pinOf(SIGNER)],
+    verdict: 'BAD_MANIFEST',
+    seal: 'verify-ok',
+    edited: 'the second entry\'s `prev`, left out while its epoch and its start stay',
+  },
+  {
+    name: 'rotation-history-digest-naming-no-epoch',
+    note: 'An entry stating a digest and neither an epoch nor a start, in a document whose other entries are windowless. A digest of entries that state no epochs digests nothing a reader can hold, so this is refused by the rule that the members travel together rather than by the chain walk, which never runs on a document that declares no history.',
+    bytes: sealOf(documentOf([{ ...entryOf(RECEIPT_SIGNER), prev: MANIFEST_GENESIS_PREV }])),
+    pins: [pinOf(SIGNER)],
+    verdict: 'BAD_MANIFEST',
+    seal: 'verify-ok',
+    edited: 'a windowless keys[] entry, given a `prev` and no epoch for it to chain',
+  },
+  {
+    name: 'rotation-history-digest-in-capital-hex',
+    note: 'The genesis digest spelled with capital letters. The same sixty-four nibbles and a different document, because a digest is compared as written and every byte string this format fixes a width for is lowercase on the wire, so a reader that folded case here would resolve one history out of two texts.',
+    bytes: sealOf(documentOf([{ ...entryOf(RECEIPT_SIGNER, 1, EPOCH_ONE_START), prev: MANIFEST_GENESIS_PREV.toUpperCase() }])),
+    pins: [pinOf(SIGNER)],
+    verdict: 'BAD_MANIFEST',
+    seal: 'verify-ok',
+    edited: 'the case of the first entry\'s digest',
+  },
+  {
     name: 'document-member-unknown-to-version-one',
     note: 'A manifest carrying two members version 1 names nowhere, one at the top level and one inside a key entry. The parser is open here and that is a decision rather than a gap: a manifest is a deployment\'s own current statement about itself, and the only way it can grow without every client updating in step is for a reader to be permitted to leave what it does not know alone. Both members are read as nothing and dropped, and the document is accepted under the seal. The same row read against a reader that refuses unknown members fails here, which is the half a closed format cannot test.',
     bytes: sealOf(
@@ -1091,6 +1239,17 @@ function main() {
     }
   }
 
+  // The constant the specification writes out and the vectors pin is checked against the arithmetic here, before
+  // a byte is written: a literal a port is asked to trust has to be the digest this function gives back, or the
+  // suite would be publishing a number its own helper refuses.
+  if (manifestPrevDigest([]) !== MANIFEST_GENESIS_PREV) {
+    throw new Error('MANIFEST_GENESIS_PREV is not the digest of no rows, so no published vector could pin it');
+  }
+  const renderedGenesis = toHex(sha256(encodeText('[]')));
+  if (renderedGenesis !== MANIFEST_GENESIS_PREV) {
+    throw new Error('the digest of the two characters [] is not the constant this suite publishes');
+  }
+
   requirePairedRow();
 
   const names = CASES.map((one) => one.name);
@@ -1117,6 +1276,14 @@ function main() {
           envelopeReader:
             'decodeSealedDeploymentManifest and verifySealedDeploymentManifest in @ashaveri/receipt, which is the half this generator ran over these bytes when it wrote them',
           headerLabels: { alg: LABEL_ALG, typ: LABEL_TYP, kid: LABEL_KID },
+          genesisPrev: MANIFEST_GENESIS_PREV,
+          genesisRendering:
+            'sha256 over the two characters `[]`, lowercase hex: the digest of no rows at all, which every declared history states beside its first entry and which this generator checks against `manifestPrevDigest([])` before it writes a file',
+          chainMembers: ['kid', 'publicKey', 'epk', 'validFrom'],
+          chainRendering:
+            'each keys[] entry that names an epoch also states `prev`: sha256, lowercase hex, over JSON.stringify of an array holding one object per declared entry above it, carrying exactly the members of `chainMembers` in that order. `alg` is excluded because the entry rule pins it and `prev` because it is the position rather than an input to it. A row with no epoch states no digest, so the chain runs over the declared entries in published order and nothing else.',
+          chainWriter:
+            'manifestPrevDigest in @ashaveri/receipt, called by gateway/src/server.ts as it maps its journal and by parseManifest in @ashaveri/sdk as it reads one document: one function on both sides, because a digest computed by a writer and re-derived by a reader is where two implementations drift. The epoch journal keeps its own digest for its own file, over a rendering that includes each entry\'s stamp declaration, which no manifest publishes.',
           headerCloses:
             'the protected header carries exactly the three labels above and no fourth, because its bytes are hashed into the signature; the document inside the payload is read openly, and a member version 1 does not name is left alone',
           sigStructure:

@@ -13,6 +13,16 @@
       "typ": 3,
       "kid": 4
     },
+    "genesisPrev": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "genesisRendering": "sha256 over the two characters `[]`, lowercase hex: the digest of no rows at all, which every declared history states beside its first entry and which this generator checks against `manifestPrevDigest([])` before it writes a file",
+    "chainMembers": [
+      "kid",
+      "publicKey",
+      "epk",
+      "validFrom"
+    ],
+    "chainRendering": "each keys[] entry that names an epoch also states `prev`: sha256, lowercase hex, over JSON.stringify of an array holding one object per declared entry above it, carrying exactly the members of `chainMembers` in that order. `alg` is excluded because the entry rule pins it and `prev` because it is the position rather than an input to it. A row with no epoch states no digest, so the chain runs over the declared entries in published order and nothing else.",
+    "chainWriter": "manifestPrevDigest in @ashaveri/receipt, called by gateway/src/server.ts as it maps its journal and by parseManifest in @ashaveri/sdk as it reads one document: one function on both sides, because a digest computed by a writer and re-derived by a reader is where two implementations drift. The epoch journal keeps its own digest for its own file, over a rendering that includes each entry's stamp declaration, which no manifest publishes.",
     "headerCloses": "the protected header carries exactly the three labels above and no fourth, because its bytes are hashed into the signature; the document inside the payload is read openly, and a member version 1 does not name is left alone",
     "sigStructure": "RFC 9052 section 4.4: the array [\"Signature1\", the protected bstr as written, the external AAD, the payload bstr], canonically encoded. The external AAD is empty for this container and nothing inside the envelope carries which one was used.",
     "payload": "the deployment manifest JSON document as UTF-8, signed byte for byte: no re-encode, no key order chosen on the way, so what a client verifies is what it read.",
@@ -83,6 +93,14 @@
         "publicKeyHex": "738af0047bb040eb63ffb96e12c74473c18a91b92a81b2b88a7be62913b4be34",
         "publicKeyBase64Url": "c4rwBHuwQOtj_7luEsdEc8GKkbkqgbK4invmKRO0vjQ",
         "role": "a second receipt key, named by a rotation history or by no document at all"
+      },
+      {
+        "id": "24e16e0b",
+        "seed": "sha256 of 'ashaveri-fixtures/manifest-v1/receipt-key-c'",
+        "kidHex": "24e16e0b8447e96c8e1674e531627482da5932bae5fb5cc9bc415e692b05cc5d",
+        "publicKeyHex": "a9e5d11dc8748f5b4a16b48d3579ab355bde9ffb0a7cefc7ec5592ff8ed3ce6a",
+        "publicKeyBase64Url": "qeXRHch0j1tKFrSNNXmrNVven_sKfO_H7FWS_47Tzmo",
+        "role": "a third receipt key, named only by the history that chains over two predecessors"
       }
     ],
     "keyNote": "test-only, published so a port can produce these signatures itself rather than only checking them, and protecting nothing. The manifest signing keys are derived apart from the receipt signing key on purpose: a deployment signs receipts with one key and manifests with another, and a wrapper that verified under a receipt signing key would let one compromised signing key rewrite the rotation record meant to retire it."
@@ -609,8 +627,8 @@
     {
       "name": "rotation-history-retaining-a-superseded-key",
       "note": "The same document with the two optional members of `keys[]` filled in: two keys, two epochs, the lower one superseded and still retained. No upper bound is written down anywhere, because two members that must agree are two chances to publish a gap and an overlap, so the end of a window is the start of the epoch above it and the highest epoch has no published end. The claims below are what that history answers, half-open at the successor's start.",
-      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAnl7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjIsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwfSx7ImtpZCI6ImI5MjJlODc4NDY1NjZiMjRiMWY1Yzg5MzNmNTRjNjRjNjYyMWM3NGE1YzE1ZDgxZTg3YjJkMjU5MjE3NWFmYjIiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiYzRyd0JIdXdRT3RqXzdsdUVzZEVjOEdLa2JrcWdiSzRpbnZtS1JPMHZqUSIsImVwayI6MiwidmFsaWRGcm9tIjoxNzcyMDAwMDAwfV0sIm1vZGVscyI6W3siaWQiOiJtb2NrLW1vZGVsLTEiLCJ3dHMiOiJiMjNlMWVjN2U5NTU0Y2MxYjI0NDlmZjhmMmY1YTMwMDAxOTdkZmUyMzBmYzY0YjNlMDZlNjRkZGViZjYwODc5In1dLCJtZWFzIjp7InRlZSI6InNvZnR3YXJlIiwibSI6IjJhN2UwNjU4ZTczODliYTFhM2JmYWE1NTg3ZDA2MGZlZjM3MzIxNWZlYWNkMWM5NTU0ZTllOTE5Y2Y1ZWYzY2IifX1YQHyE_BbzvRjRcGarCLo299DSlCL_rQWCz_-fcx2vGBvGr4F7gkl1TQItZgj2F2nKSm0q0WchK_vsY0KZnP-2gQE",
-      "documentByteLength": 776,
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAw17InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjIsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLCJwcmV2IjoiNGY1M2NkYTE4YzJiYWEwYzAzNTRiYjVmOWEzZWNiZTVlZDEyYWI0ZDhlMTFiYTg3M2MyZjExMTYxMjAyYjk0NSJ9LHsia2lkIjoiYjkyMmU4Nzg0NjU2NmIyNGIxZjVjODkzM2Y1NGM2NGM2NjIxYzc0YTVjMTVkODFlODdiMmQyNTkyMTc1YWZiMiIsImFsZyI6IkVkMjU1MTkiLCJwdWJsaWNLZXkiOiJjNHJ3Qkh1d1FPdGpfN2x1RXNkRWM4R0trYmtxZ2JLNGludm1LUk8wdmpRIiwiZXBrIjoyLCJ2YWxpZEZyb20iOjE3NzIwMDAwMDAsInByZXYiOiJhMzhkMTQwZWNiY2VhNTMyMTczMmU4MjFhMTA1NDYzNGZkYzVlYTczODE4NWRkOWUzZjQ2YmU3MGYwZWZjNWY2In1dLCJtb2RlbHMiOlt7ImlkIjoibW9jay1tb2RlbC0xIiwid3RzIjoiYjIzZTFlYzdlOTU1NGNjMWIyNDQ5ZmY4ZjJmNWEzMDAwMTk3ZGZlMjMwZmM2NGIzZTA2ZTY0ZGRlYmY2MDg3OSJ9XSwibWVhcyI6eyJ0ZWUiOiJzb2Z0d2FyZSIsIm0iOiIyYTdlMDY1OGU3Mzg5YmExYTNiZmFhNTU4N2QwNjBmZWYzNzMyMTVmZWFjZDFjOTU1NGU5ZTkxOWNmNWVmM2NiIn19WEDNPLUO47aa9kgkZdUC0O2sEtzWMqN_73d_QxAgDBYIBN4dkzsrsd-qRa_-59QRFGkUfdqXazYQgiXD6y1L6HED",
+      "documentByteLength": 924,
       "read": {
         "designates": [
           {
@@ -639,14 +657,16 @@
             "alg": "Ed25519",
             "publicKey": "E6uO0ed3_zm-Ix32lLu8j5Z9W3eet8q1WHYstU-WCwU",
             "epk": 1,
-            "validFrom": 1700000000
+            "validFrom": 1700000000,
+            "prev": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
           },
           {
             "kid": "b922e87846566b24b1f5c8933f54c64c6621c74a5c15d81e87b2d2592175afb2",
             "alg": "Ed25519",
             "publicKey": "c4rwBHuwQOtj_7luEsdEc8GKkbkqgbK4invmKRO0vjQ",
             "epk": 2,
-            "validFrom": 1772000000
+            "validFrom": 1772000000,
+            "prev": "a38d140ecbcea5321732e821a1054634fdc5ea738185dd9e3f46be70f0efc5f6"
           }
         ],
         "epochs": [
@@ -719,6 +739,182 @@
           "code": "MANIFEST_EPOCH_UNDECLARED"
         }
       ]
+    },
+    {
+      "name": "rotation-history-chained-entry-by-entry",
+      "note": "Three epochs, each entry stating the digest of the entries above it and the first stating the digest of none. This is what a deployment with a journal of three boots serves, and it is the shape a reader can walk: every position is checkable from the rows before it, so a history that was cut, reordered or extended in the middle stops reproducing at the position where it stopped.",
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZBAt7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjMsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLCJwcmV2IjoiNGY1M2NkYTE4YzJiYWEwYzAzNTRiYjVmOWEzZWNiZTVlZDEyYWI0ZDhlMTFiYTg3M2MyZjExMTYxMjAyYjk0NSJ9LHsia2lkIjoiYjkyMmU4Nzg0NjU2NmIyNGIxZjVjODkzM2Y1NGM2NGM2NjIxYzc0YTVjMTVkODFlODdiMmQyNTkyMTc1YWZiMiIsImFsZyI6IkVkMjU1MTkiLCJwdWJsaWNLZXkiOiJjNHJ3Qkh1d1FPdGpfN2x1RXNkRWM4R0trYmtxZ2JLNGludm1LUk8wdmpRIiwiZXBrIjoyLCJ2YWxpZEZyb20iOjE3NzIwMDAwMDAsInByZXYiOiJhMzhkMTQwZWNiY2VhNTMyMTczMmU4MjFhMTA1NDYzNGZkYzVlYTczODE4NWRkOWUzZjQ2YmU3MGYwZWZjNWY2In0seyJraWQiOiIyNGUxNmUwYjg0NDdlOTZjOGUxNjc0ZTUzMTYyNzQ4MmRhNTkzMmJhZTVmYjVjYzliYzQxNWU2OTJiMDVjYzVkIiwiYWxnIjoiRWQyNTUxOSIsInB1YmxpY0tleSI6InFlWFJIY2gwajF0S0ZyU05OWG1yTlZ2ZW5fc0tmT19IN0ZXU180N1R6bW8iLCJlcGsiOjMsInZhbGlkRnJvbSI6MTc3MjAwMDYwMCwicHJldiI6IjBjZDI2NTI1OWQzMmJiY2Q2ZTQxNTU3NjBjYzMyZTkxMGViN2NlMTNjZGViNmQ0OWVjYmEwNmQxODg4ZWQ5OGUifV0sIm1vZGVscyI6W3siaWQiOiJtb2NrLW1vZGVsLTEiLCJ3dHMiOiJiMjNlMWVjN2U5NTU0Y2MxYjI0NDlmZjhmMmY1YTMwMDAxOTdkZmUyMzBmYzY0YjNlMDZlNjRkZGViZjYwODc5In1dLCJtZWFzIjp7InRlZSI6InNvZnR3YXJlIiwibSI6IjJhN2UwNjU4ZTczODliYTFhM2JmYWE1NTg3ZDA2MGZlZjM3MzIxNWZlYWNkMWM5NTU0ZTllOTE5Y2Y1ZWYzY2IifX1YQHnh2kzYmjTOwaDXsGJXriBbCMT3gX7aLaP34qzCphPY8auvEplRU8cCZv7zHz8VaGDzF1iww8iZSK2muPRFNQg",
+      "documentByteLength": 1178,
+      "read": {
+        "designates": [
+          {
+            "kid": "8ee9681ee98d5bcf79e1b0b5914c92b625aa7395e9b76ffcfb99624a4af1b764",
+            "publicKeyBase64Url": "oXZwPF3W14CiPZkn2ebMTHO7aJDg4nOdO2yl8cD-sNE"
+          }
+        ]
+      },
+      "verdict": "verify-ok",
+      "seal": "verify-ok",
+      "authentication": {
+        "sealed": true,
+        "authenticated": true,
+        "kid": "8ee9681ee98d5bcf79e1b0b5914c92b625aa7395e9b76ffcfb99624a4af1b764",
+        "demanded": true,
+        "advisory": false
+      },
+      "parsed": {
+        "v": 1,
+        "iss": "ashaveri-mock",
+        "ins": "mock-instance-1",
+        "epk": 3,
+        "keys": [
+          {
+            "kid": "35013a6e000b8d5dca51c4bd5c1db9f2860283606c76aeeeea8ee72b72b5e15e",
+            "alg": "Ed25519",
+            "publicKey": "E6uO0ed3_zm-Ix32lLu8j5Z9W3eet8q1WHYstU-WCwU",
+            "epk": 1,
+            "validFrom": 1700000000,
+            "prev": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          {
+            "kid": "b922e87846566b24b1f5c8933f54c64c6621c74a5c15d81e87b2d2592175afb2",
+            "alg": "Ed25519",
+            "publicKey": "c4rwBHuwQOtj_7luEsdEc8GKkbkqgbK4invmKRO0vjQ",
+            "epk": 2,
+            "validFrom": 1772000000,
+            "prev": "a38d140ecbcea5321732e821a1054634fdc5ea738185dd9e3f46be70f0efc5f6"
+          },
+          {
+            "kid": "24e16e0b8447e96c8e1674e531627482da5932bae5fb5cc9bc415e692b05cc5d",
+            "alg": "Ed25519",
+            "publicKey": "qeXRHch0j1tKFrSNNXmrNVven_sKfO_H7FWS_47Tzmo",
+            "epk": 3,
+            "validFrom": 1772000600,
+            "prev": "0cd265259d32bbcd6e4155760cc32e910eb7ce13cdeb6d49ecba06d1888ed98e"
+          }
+        ],
+        "epochs": [
+          {
+            "epoch": 1,
+            "validFrom": 1700000000,
+            "validTo": 1772000000,
+            "kids": [
+              "35013a6e000b8d5dca51c4bd5c1db9f2860283606c76aeeeea8ee72b72b5e15e"
+            ]
+          },
+          {
+            "epoch": 2,
+            "validFrom": 1772000000,
+            "validTo": 1772000600,
+            "kids": [
+              "b922e87846566b24b1f5c8933f54c64c6621c74a5c15d81e87b2d2592175afb2"
+            ]
+          },
+          {
+            "epoch": 3,
+            "validFrom": 1772000600,
+            "validTo": null,
+            "kids": [
+              "24e16e0b8447e96c8e1674e531627482da5932bae5fb5cc9bc415e692b05cc5d"
+            ]
+          }
+        ],
+        "models": [
+          {
+            "id": "mock-model-1",
+            "wts": "b23e1ec7e9554cc1b2449ff8f2f5a3000197dfe230fc64b3e06e64ddebf60879"
+          }
+        ],
+        "meas": {
+          "tee": "software",
+          "m": "2a7e0658e7389ba1a3bfaa5587d060fef373215feacd1c9554e9e919cf5ef3cb"
+        }
+      }
+    },
+    {
+      "name": "rotation-history-entry-digesting-another-predecessor",
+      "note": "The same three-entry history with the middle entry naming the digest of no entries at all, which is what a history looks like when an epoch was cut out of it rather than never recorded. Every other member is honest and the seal holds over the whole of it, so the only thing a reader can say is that these entries do not chain, and the only thing it may conclude from that is that this document is not the deployment's own account of its keys.",
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZBAt7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjMsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLCJwcmV2IjoiNGY1M2NkYTE4YzJiYWEwYzAzNTRiYjVmOWEzZWNiZTVlZDEyYWI0ZDhlMTFiYTg3M2MyZjExMTYxMjAyYjk0NSJ9LHsia2lkIjoiYjkyMmU4Nzg0NjU2NmIyNGIxZjVjODkzM2Y1NGM2NGM2NjIxYzc0YTVjMTVkODFlODdiMmQyNTkyMTc1YWZiMiIsImFsZyI6IkVkMjU1MTkiLCJwdWJsaWNLZXkiOiJjNHJ3Qkh1d1FPdGpfN2x1RXNkRWM4R0trYmtxZ2JLNGludm1LUk8wdmpRIiwiZXBrIjoyLCJ2YWxpZEZyb20iOjE3NzIwMDAwMDAsInByZXYiOiI0ZjUzY2RhMThjMmJhYTBjMDM1NGJiNWY5YTNlY2JlNWVkMTJhYjRkOGUxMWJhODczYzJmMTExNjEyMDJiOTQ1In0seyJraWQiOiIyNGUxNmUwYjg0NDdlOTZjOGUxNjc0ZTUzMTYyNzQ4MmRhNTkzMmJhZTVmYjVjYzliYzQxNWU2OTJiMDVjYzVkIiwiYWxnIjoiRWQyNTUxOSIsInB1YmxpY0tleSI6InFlWFJIY2gwajF0S0ZyU05OWG1yTlZ2ZW5fc0tmT19IN0ZXU180N1R6bW8iLCJlcGsiOjMsInZhbGlkRnJvbSI6MTc3MjAwMDYwMCwicHJldiI6ImEzOGQxNDBlY2JjZWE1MzIxNzMyZTgyMWExMDU0NjM0ZmRjNWVhNzM4MTg1ZGQ5ZTNmNDZiZTcwZjBlZmM1ZjYifV0sIm1vZGVscyI6W3siaWQiOiJtb2NrLW1vZGVsLTEiLCJ3dHMiOiJiMjNlMWVjN2U5NTU0Y2MxYjI0NDlmZjhmMmY1YTMwMDAxOTdkZmUyMzBmYzY0YjNlMDZlNjRkZGViZjYwODc5In1dLCJtZWFzIjp7InRlZSI6InNvZnR3YXJlIiwibSI6IjJhN2UwNjU4ZTczODliYTFhM2JmYWE1NTg3ZDA2MGZlZjM3MzIxNWZlYWNkMWM5NTU0ZTllOTE5Y2Y1ZWYzY2IifX1YQAnth_pDgmxr24GwTruNpqZ_ylGcVG69pFAPkYHMKYQtwRSir7CsMH57qjzlgo2m3wUuDWmdf6FPQ4VtUJwEwg4",
+      "documentByteLength": 1178,
+      "read": {
+        "designates": [
+          {
+            "kid": "8ee9681ee98d5bcf79e1b0b5914c92b625aa7395e9b76ffcfb99624a4af1b764",
+            "publicKeyBase64Url": "oXZwPF3W14CiPZkn2ebMTHO7aJDg4nOdO2yl8cD-sNE"
+          }
+        ]
+      },
+      "verdict": "BAD_MANIFEST",
+      "seal": "verify-ok",
+      "edited": "the middle entry's digest, moved back to the digest of no entries while its epoch and its start stay as the deployment wrote them"
+    },
+    {
+      "name": "rotation-history-first-entry-naming-another-beginning",
+      "note": "A two-entry history whose first entry states the digest the second would state, so the chain reads as though a row stood above it and does not: the shape a shortened history takes and a fresh volume never produces. The published constant is what lets a reader tell those two apart at the first position instead of guessing from a count of rows.",
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAw17InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjIsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLCJwcmV2IjoiYTM4ZDE0MGVjYmNlYTUzMjE3MzJlODIxYTEwNTQ2MzRmZGM1ZWE3MzgxODVkZDllM2Y0NmJlNzBmMGVmYzVmNiJ9LHsia2lkIjoiYjkyMmU4Nzg0NjU2NmIyNGIxZjVjODkzM2Y1NGM2NGM2NjIxYzc0YTVjMTVkODFlODdiMmQyNTkyMTc1YWZiMiIsImFsZyI6IkVkMjU1MTkiLCJwdWJsaWNLZXkiOiJjNHJ3Qkh1d1FPdGpfN2x1RXNkRWM4R0trYmtxZ2JLNGludm1LUk8wdmpRIiwiZXBrIjoyLCJ2YWxpZEZyb20iOjE3NzIwMDAwMDAsInByZXYiOiI0ZjUzY2RhMThjMmJhYTBjMDM1NGJiNWY5YTNlY2JlNWVkMTJhYjRkOGUxMWJhODczYzJmMTExNjEyMDJiOTQ1In1dLCJtb2RlbHMiOlt7ImlkIjoibW9jay1tb2RlbC0xIiwid3RzIjoiYjIzZTFlYzdlOTU1NGNjMWIyNDQ5ZmY4ZjJmNWEzMDAwMTk3ZGZlMjMwZmM2NGIzZTA2ZTY0ZGRlYmY2MDg3OSJ9XSwibWVhcyI6eyJ0ZWUiOiJzb2Z0d2FyZSIsIm0iOiIyYTdlMDY1OGU3Mzg5YmExYTNiZmFhNTU4N2QwNjBmZWYzNzMyMTVmZWFjZDFjOTU1NGU5ZTkxOWNmNWVmM2NiIn19WEDuz90IVlZiTA8BML8Z-xJ4edu9CzAYYrsZhdyrUzj8TPbwK6BedNjWHmg_DZUIU07fULhiDpcAevL6sZvP6QYB",
+      "documentByteLength": 924,
+      "read": {
+        "designates": [
+          {
+            "kid": "8ee9681ee98d5bcf79e1b0b5914c92b625aa7395e9b76ffcfb99624a4af1b764",
+            "publicKeyBase64Url": "oXZwPF3W14CiPZkn2ebMTHO7aJDg4nOdO2yl8cD-sNE"
+          }
+        ]
+      },
+      "verdict": "BAD_MANIFEST",
+      "seal": "verify-ok",
+      "edited": "the first entry's digest, from the digest of no entries to the digest of itself, which is where a cut history starts looking like a whole one"
+    },
+    {
+      "name": "rotation-history-entry-without-its-digest",
+      "note": "One entry of a declared history naming its epoch and its start and stating no digest. The three members travel together for the reason the two did before this one arrived: an entry with no digest is an entry no reader can place in a chain, and a document where one row chains and another does not states a history no walk answers.",
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAsN7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjIsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLCJwcmV2IjoiNGY1M2NkYTE4YzJiYWEwYzAzNTRiYjVmOWEzZWNiZTVlZDEyYWI0ZDhlMTFiYTg3M2MyZjExMTYxMjAyYjk0NSJ9LHsia2lkIjoiYjkyMmU4Nzg0NjU2NmIyNGIxZjVjODkzM2Y1NGM2NGM2NjIxYzc0YTVjMTVkODFlODdiMmQyNTkyMTc1YWZiMiIsImFsZyI6IkVkMjU1MTkiLCJwdWJsaWNLZXkiOiJjNHJ3Qkh1d1FPdGpfN2x1RXNkRWM4R0trYmtxZ2JLNGludm1LUk8wdmpRIiwiZXBrIjoyLCJ2YWxpZEZyb20iOjE3NzIwMDAwMDB9XSwibW9kZWxzIjpbeyJpZCI6Im1vY2stbW9kZWwtMSIsInd0cyI6ImIyM2UxZWM3ZTk1NTRjYzFiMjQ0OWZmOGYyZjVhMzAwMDE5N2RmZTIzMGZjNjRiM2UwNmU2NGRkZWJmNjA4NzkifV0sIm1lYXMiOnsidGVlIjoic29mdHdhcmUiLCJtIjoiMmE3ZTA2NThlNzM4OWJhMWEzYmZhYTU1ODdkMDYwZmVmMzczMjE1ZmVhY2QxYzk1NTRlOWU5MTljZjVlZjNjYiJ9fVhAQxF68NmtDEifiE6lngwjLMAulFfu7JOBWkkMLNACu-F4a7npHGlb6BSn3so-cjbn_HWtJKO9e3wBcWToHkybBA",
+      "documentByteLength": 850,
+      "read": {
+        "designates": [
+          {
+            "kid": "8ee9681ee98d5bcf79e1b0b5914c92b625aa7395e9b76ffcfb99624a4af1b764",
+            "publicKeyBase64Url": "oXZwPF3W14CiPZkn2ebMTHO7aJDg4nOdO2yl8cD-sNE"
+          }
+        ]
+      },
+      "verdict": "BAD_MANIFEST",
+      "seal": "verify-ok",
+      "edited": "the second entry's `prev`, left out while its epoch and its start stay"
+    },
+    {
+      "name": "rotation-history-digest-naming-no-epoch",
+      "note": "An entry stating a digest and neither an epoch nor a start, in a document whose other entries are windowless. A digest of entries that state no epochs digests nothing a reader can hold, so this is refused by the rule that the members travel together rather than by the chain walk, which never runs on a document that declares no history.",
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAfB7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjEsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsInByZXYiOiI0ZjUzY2RhMThjMmJhYTBjMDM1NGJiNWY5YTNlY2JlNWVkMTJhYjRkOGUxMWJhODczYzJmMTExNjEyMDJiOTQ1In1dLCJtb2RlbHMiOlt7ImlkIjoibW9jay1tb2RlbC0xIiwid3RzIjoiYjIzZTFlYzdlOTU1NGNjMWIyNDQ5ZmY4ZjJmNWEzMDAwMTk3ZGZlMjMwZmM2NGIzZTA2ZTY0ZGRlYmY2MDg3OSJ9XSwibWVhcyI6eyJ0ZWUiOiJzb2Z0d2FyZSIsIm0iOiIyYTdlMDY1OGU3Mzg5YmExYTNiZmFhNTU4N2QwNjBmZWYzNzMyMTVmZWFjZDFjOTU1NGU5ZTkxOWNmNWVmM2NiIn19WEA6-XTSOPyYw2An3V0XB4atu6Ejb07w131k3G2ncaS-TmI72QT2bXD6x7It__Oa3JkxX6ZfcUeugbU_JwzpUpoI",
+      "documentByteLength": 639,
+      "read": {
+        "designates": [
+          {
+            "kid": "8ee9681ee98d5bcf79e1b0b5914c92b625aa7395e9b76ffcfb99624a4af1b764",
+            "publicKeyBase64Url": "oXZwPF3W14CiPZkn2ebMTHO7aJDg4nOdO2yl8cD-sNE"
+          }
+        ]
+      },
+      "verdict": "BAD_MANIFEST",
+      "seal": "verify-ok",
+      "edited": "a windowless keys[] entry, given a `prev` and no epoch for it to chain"
+    },
+    {
+      "name": "rotation-history-digest-in-capital-hex",
+      "note": "The genesis digest spelled with capital letters. The same sixty-four nibbles and a different document, because a digest is compared as written and every byte string this format fixes a width for is lowercase on the wire, so a reader that folded case here would resolve one history out of two texts.",
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAg97InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjEsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLCJwcmV2IjoiNEY1M0NEQTE4QzJCQUEwQzAzNTRCQjVGOUEzRUNCRTVFRDEyQUI0RDhFMTFCQTg3M0MyRjExMTYxMjAyQjk0NSJ9XSwibW9kZWxzIjpbeyJpZCI6Im1vY2stbW9kZWwtMSIsInd0cyI6ImIyM2UxZWM3ZTk1NTRjYzFiMjQ0OWZmOGYyZjVhMzAwMDE5N2RmZTIzMGZjNjRiM2UwNmU2NGRkZWJmNjA4NzkifV0sIm1lYXMiOnsidGVlIjoic29mdHdhcmUiLCJtIjoiMmE3ZTA2NThlNzM4OWJhMWEzYmZhYTU1ODdkMDYwZmVmMzczMjE1ZmVhY2QxYzk1NTRlOWU5MTljZjVlZjNjYiJ9fVhAszmwzc8VpCqJ8lzkzvNOJH4ogs2Sl94Dz60fjDCXE0-9P-4MC0J1jh8iciWm-AXZrH7RdXq7kE2Muq-jndomCA",
+      "documentByteLength": 670,
+      "read": {
+        "designates": [
+          {
+            "kid": "8ee9681ee98d5bcf79e1b0b5914c92b625aa7395e9b76ffcfb99624a4af1b764",
+            "publicKeyBase64Url": "oXZwPF3W14CiPZkn2ebMTHO7aJDg4nOdO2yl8cD-sNE"
+          }
+        ]
+      },
+      "verdict": "BAD_MANIFEST",
+      "seal": "verify-ok",
+      "edited": "the case of the first entry's digest"
     },
     {
       "name": "document-member-unknown-to-version-one",
@@ -809,8 +1005,8 @@
     {
       "name": "rotation-history-half-declared",
       "note": "Two key entries where one names an epoch and a start and the other names neither. The array has one shape or the other, and a reader that let the mixed case through would be reporting the second key as belonging to no epoch at all, which is the state a manifest published before this rule had and is not the state of this document.",
-      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAlp7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjEsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwfSx7ImtpZCI6ImI5MjJlODc4NDY1NjZiMjRiMWY1Yzg5MzNmNTRjNjRjNjYyMWM3NGE1YzE1ZDgxZTg3YjJkMjU5MjE3NWFmYjIiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiYzRyd0JIdXdRT3RqXzdsdUVzZEVjOEdLa2JrcWdiSzRpbnZtS1JPMHZqUSJ9XSwibW9kZWxzIjpbeyJpZCI6Im1vY2stbW9kZWwtMSIsInd0cyI6ImIyM2UxZWM3ZTk1NTRjYzFiMjQ0OWZmOGYyZjVhMzAwMDE5N2RmZTIzMGZjNjRiM2UwNmU2NGRkZWJmNjA4NzkifV0sIm1lYXMiOnsidGVlIjoic29mdHdhcmUiLCJtIjoiMmE3ZTA2NThlNzM4OWJhMWEzYmZhYTU1ODdkMDYwZmVmMzczMjE1ZmVhY2QxYzk1NTRlOWU5MTljZjVlZjNjYiJ9fVhAZKCwRtfmj-b7UKqK9dNFs7vbiwSH4DtlYTng5gmsQPAOTLd9wnsGPF91jo2WbKaPIR6RKQv3H3ZYs88R5xouAw",
-      "documentByteLength": 745,
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAqR7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjEsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLCJwcmV2IjoiNGY1M2NkYTE4YzJiYWEwYzAzNTRiYjVmOWEzZWNiZTVlZDEyYWI0ZDhlMTFiYTg3M2MyZjExMTYxMjAyYjk0NSJ9LHsia2lkIjoiYjkyMmU4Nzg0NjU2NmIyNGIxZjVjODkzM2Y1NGM2NGM2NjIxYzc0YTVjMTVkODFlODdiMmQyNTkyMTc1YWZiMiIsImFsZyI6IkVkMjU1MTkiLCJwdWJsaWNLZXkiOiJjNHJ3Qkh1d1FPdGpfN2x1RXNkRWM4R0trYmtxZ2JLNGludm1LUk8wdmpRIn1dLCJtb2RlbHMiOlt7ImlkIjoibW9jay1tb2RlbC0xIiwid3RzIjoiYjIzZTFlYzdlOTU1NGNjMWIyNDQ5ZmY4ZjJmNWEzMDAwMTk3ZGZlMjMwZmM2NGIzZTA2ZTY0ZGRlYmY2MDg3OSJ9XSwibWVhcyI6eyJ0ZWUiOiJzb2Z0d2FyZSIsIm0iOiIyYTdlMDY1OGU3Mzg5YmExYTNiZmFhNTU4N2QwNjBmZWYzNzMyMTVmZWFjZDFjOTU1NGU5ZTkxOWNmNWVmM2NiIn19WEBJojewthWbKRL7awIW19zwZnID0xgwBSN3trca5JKpBpWIIAazpKLUPL9-I9kGHgga4EukbtKkulD1B62R2DcM",
+      "documentByteLength": 819,
       "read": {
         "designates": [
           {
@@ -826,8 +1022,8 @@
     {
       "name": "one-epoch-two-window-starts",
       "note": "The same epoch declared by two entries with two different starts. A reader holding two bounds for one epoch has to pick one and nothing in the document says which, so the disagreement is refused rather than resolved by the order the array happens to be in.",
-      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAnl7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjEsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwfSx7ImtpZCI6ImI5MjJlODc4NDY1NjZiMjRiMWY1Yzg5MzNmNTRjNjRjNjYyMWM3NGE1YzE1ZDgxZTg3YjJkMjU5MjE3NWFmYjIiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiYzRyd0JIdXdRT3RqXzdsdUVzZEVjOEdLa2JrcWdiSzRpbnZtS1JPMHZqUSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzcyMDAwMDAwfV0sIm1vZGVscyI6W3siaWQiOiJtb2NrLW1vZGVsLTEiLCJ3dHMiOiJiMjNlMWVjN2U5NTU0Y2MxYjI0NDlmZjhmMmY1YTMwMDAxOTdkZmUyMzBmYzY0YjNlMDZlNjRkZGViZjYwODc5In1dLCJtZWFzIjp7InRlZSI6InNvZnR3YXJlIiwibSI6IjJhN2UwNjU4ZTczODliYTFhM2JmYWE1NTg3ZDA2MGZlZjM3MzIxNWZlYWNkMWM5NTU0ZTllOTE5Y2Y1ZWYzY2IifX1YQMy9mNYUYGGFGezGZvY-P6AH62fb3QLRWcUl0u7kCaz704CrlJ8uYJeuv9ALYl72zv7kEjHh-mLQf0xZZiEoeAs",
-      "documentByteLength": 776,
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAw17InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjEsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLCJwcmV2IjoiNGY1M2NkYTE4YzJiYWEwYzAzNTRiYjVmOWEzZWNiZTVlZDEyYWI0ZDhlMTFiYTg3M2MyZjExMTYxMjAyYjk0NSJ9LHsia2lkIjoiYjkyMmU4Nzg0NjU2NmIyNGIxZjVjODkzM2Y1NGM2NGM2NjIxYzc0YTVjMTVkODFlODdiMmQyNTkyMTc1YWZiMiIsImFsZyI6IkVkMjU1MTkiLCJwdWJsaWNLZXkiOiJjNHJ3Qkh1d1FPdGpfN2x1RXNkRWM4R0trYmtxZ2JLNGludm1LUk8wdmpRIiwiZXBrIjoxLCJ2YWxpZEZyb20iOjE3NzIwMDAwMDAsInByZXYiOiJhMzhkMTQwZWNiY2VhNTMyMTczMmU4MjFhMTA1NDYzNGZkYzVlYTczODE4NWRkOWUzZjQ2YmU3MGYwZWZjNWY2In1dLCJtb2RlbHMiOlt7ImlkIjoibW9jay1tb2RlbC0xIiwid3RzIjoiYjIzZTFlYzdlOTU1NGNjMWIyNDQ5ZmY4ZjJmNWEzMDAwMTk3ZGZlMjMwZmM2NGIzZTA2ZTY0ZGRlYmY2MDg3OSJ9XSwibWVhcyI6eyJ0ZWUiOiJzb2Z0d2FyZSIsIm0iOiIyYTdlMDY1OGU3Mzg5YmExYTNiZmFhNTU4N2QwNjBmZWYzNzMyMTVmZWFjZDFjOTU1NGU5ZTkxOWNmNWVmM2NiIn19WEDEcKJoqXGpQW_LRz5mp7hzHD2d9A5UYaDjPvHV4IYWSblrDQ4aMlk6gmhq5LBmoVyVOxstiZIb7iIBg8xya4kD",
+      "documentByteLength": 924,
       "read": {
         "designates": [
           {
@@ -843,8 +1039,8 @@
     {
       "name": "window-starts-not-ascending-with-epochs",
       "note": "Epoch 4 published as starting before epoch 3. Without this rule the bound of a retained key comes out of the entry beside it and two windows contain the present moment, so which key a receipt verifies under depends on which of the two a reader reaches first. Refusing the pair is what keeps a window end a fact of the document rather than an artefact of a loop.",
-      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAnl7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjQsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6NCwidmFsaWRGcm9tIjoxNzAwMDAwMDAwfSx7ImtpZCI6ImI5MjJlODc4NDY1NjZiMjRiMWY1Yzg5MzNmNTRjNjRjNjYyMWM3NGE1YzE1ZDgxZTg3YjJkMjU5MjE3NWFmYjIiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiYzRyd0JIdXdRT3RqXzdsdUVzZEVjOEdLa2JrcWdiSzRpbnZtS1JPMHZqUSIsImVwayI6MywidmFsaWRGcm9tIjoxNzcyMDAwMDAwfV0sIm1vZGVscyI6W3siaWQiOiJtb2NrLW1vZGVsLTEiLCJ3dHMiOiJiMjNlMWVjN2U5NTU0Y2MxYjI0NDlmZjhmMmY1YTMwMDAxOTdkZmUyMzBmYzY0YjNlMDZlNjRkZGViZjYwODc5In1dLCJtZWFzIjp7InRlZSI6InNvZnR3YXJlIiwibSI6IjJhN2UwNjU4ZTczODliYTFhM2JmYWE1NTg3ZDA2MGZlZjM3MzIxNWZlYWNkMWM5NTU0ZTllOTE5Y2Y1ZWYzY2IifX1YQLZLw7joUKXcVW9rPacbgl5TgZe4NHlyZcGVh_TdjrF1prtinTvw13vaa-tHATHkMNLWsaOtME2hD0rS96ZJ4gA",
-      "documentByteLength": 776,
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAw17InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjQsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6NCwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLCJwcmV2IjoiNGY1M2NkYTE4YzJiYWEwYzAzNTRiYjVmOWEzZWNiZTVlZDEyYWI0ZDhlMTFiYTg3M2MyZjExMTYxMjAyYjk0NSJ9LHsia2lkIjoiYjkyMmU4Nzg0NjU2NmIyNGIxZjVjODkzM2Y1NGM2NGM2NjIxYzc0YTVjMTVkODFlODdiMmQyNTkyMTc1YWZiMiIsImFsZyI6IkVkMjU1MTkiLCJwdWJsaWNLZXkiOiJjNHJ3Qkh1d1FPdGpfN2x1RXNkRWM4R0trYmtxZ2JLNGludm1LUk8wdmpRIiwiZXBrIjozLCJ2YWxpZEZyb20iOjE3NzIwMDAwMDAsInByZXYiOiIzODYyMjczNTU5Y2JmODI1OGEwMTMwYTE2Y2FiMzIxYTJkN2U5MTY2YmQzZGI3NTFhNjYzZGQ1NjA0ZDNjOGMyIn1dLCJtb2RlbHMiOlt7ImlkIjoibW9jay1tb2RlbC0xIiwid3RzIjoiYjIzZTFlYzdlOTU1NGNjMWIyNDQ5ZmY4ZjJmNWEzMDAwMTk3ZGZlMjMwZmM2NGIzZTA2ZTY0ZGRlYmY2MDg3OSJ9XSwibWVhcyI6eyJ0ZWUiOiJzb2Z0d2FyZSIsIm0iOiIyYTdlMDY1OGU3Mzg5YmExYTNiZmFhNTU4N2QwNjBmZWYzNzMyMTVmZWFjZDFjOTU1NGU5ZTkxOWNmNWVmM2NiIn19WECt64Km1N10MsurLX9_UvJImhfQKlUtyyRsebSUYBH6N3Vn677M9L_UHfYELB7-OYHCShC8laJgr0Khp4h-KH4C",
+      "documentByteLength": 924,
       "read": {
         "designates": [
           {
@@ -877,8 +1073,8 @@
     {
       "name": "window-start-spelled-with-a-decimal-point",
       "note": "The same number written in JSON as `1700000000.0`, which is the case this container answers the opposite way to its CBOR header. A payload is JSON and a JSON number that is a whole one is that whole number by the time any reader looks at it, so this is the integer the format declares and the document is accepted. The rule about floats lives where the bytes carry a type, which is the envelope, and a port that went looking for it in the payload will refuse a deployment that is writing valid manifests.",
-      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAcd7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjEsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLjB9XSwibW9kZWxzIjpbeyJpZCI6Im1vY2stbW9kZWwtMSIsInd0cyI6ImIyM2UxZWM3ZTk1NTRjYzFiMjQ0OWZmOGYyZjVhMzAwMDE5N2RmZTIzMGZjNjRiM2UwNmU2NGRkZWJmNjA4NzkifV0sIm1lYXMiOnsidGVlIjoic29mdHdhcmUiLCJtIjoiMmE3ZTA2NThlNzM4OWJhMWEzYmZhYTU1ODdkMDYwZmVmMzczMjE1ZmVhY2QxYzk1NTRlOWU5MTljZjVlZjNjYiJ9fVhAVZIVo19ecb76QTpIaLzxNBdM3ozxrfDERZt_MlftGZ7K_nLIh6v-ih2gpIfDmIn_lQd6AKeqNpPkUjhmsYJvDQ",
-      "documentByteLength": 598,
+      "documentBase64Url": "0oRYRaMBJwN4HGFzaGF2ZXJpL2RlcGxveW1lbnQtbWFuaWZlc3QEWCCO6Wge6Y1bz3nhsLWRTJK2Japzlem3b_z7mWJKSvG3ZKBZAhF7InYiOjEsImlzcyI6ImFzaGF2ZXJpLW1vY2siLCJpbnMiOiJtb2NrLWluc3RhbmNlLTEiLCJlcGsiOjEsImtleXMiOlt7ImtpZCI6IjM1MDEzYTZlMDAwYjhkNWRjYTUxYzRiZDVjMWRiOWYyODYwMjgzNjA2Yzc2YWVlZWVhOGVlNzJiNzJiNWUxNWUiLCJhbGciOiJFZDI1NTE5IiwicHVibGljS2V5IjoiRTZ1TzBlZDNfem0tSXgzMmxMdThqNVo5VzNlZXQ4cTFXSFlzdFUtV0N3VSIsImVwayI6MSwidmFsaWRGcm9tIjoxNzAwMDAwMDAwLjAsInByZXYiOiI0ZjUzY2RhMThjMmJhYTBjMDM1NGJiNWY5YTNlY2JlNWVkMTJhYjRkOGUxMWJhODczYzJmMTExNjEyMDJiOTQ1In1dLCJtb2RlbHMiOlt7ImlkIjoibW9jay1tb2RlbC0xIiwid3RzIjoiYjIzZTFlYzdlOTU1NGNjMWIyNDQ5ZmY4ZjJmNWEzMDAwMTk3ZGZlMjMwZmM2NGIzZTA2ZTY0ZGRlYmY2MDg3OSJ9XSwibWVhcyI6eyJ0ZWUiOiJzb2Z0d2FyZSIsIm0iOiIyYTdlMDY1OGU3Mzg5YmExYTNiZmFhNTU4N2QwNjBmZWYzNzMyMTVmZWFjZDFjOTU1NGU5ZTkxOWNmNWVmM2NiIn19WECYuO7V86Jc5T-hqFkTW8iSji0gJZssaucZ38YjrfPGosO9gepmJkV7Szm_WIO2Fo00aib5WyP7FhJhYeDUlCAM",
+      "documentByteLength": 672,
       "read": {
         "designates": [
           {
@@ -907,7 +1103,8 @@
             "alg": "Ed25519",
             "publicKey": "E6uO0ed3_zm-Ix32lLu8j5Z9W3eet8q1WHYstU-WCwU",
             "epk": 1,
-            "validFrom": 1700000000
+            "validFrom": 1700000000,
+            "prev": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
           }
         ],
         "epochs": [

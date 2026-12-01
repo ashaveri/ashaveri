@@ -1,4 +1,11 @@
-import { MEASUREMENT_BYTES, isTeeKind, type TeeKind } from '@ashaveri/receipt';
+import {
+  MANIFEST_GENESIS_PREV,
+  manifestPrevDigest,
+  MEASUREMENT_BYTES,
+  isTeeKind,
+  type ManifestChainRow,
+  type TeeKind,
+} from '@ashaveri/receipt';
 
 export type { TeeKind };
 
@@ -8,15 +15,28 @@ export interface ManifestKey {
   readonly publicKey: string;
   /**
    * The signing-key epoch this key produced, and the first instant (unix seconds) at which the
-   * deployment accepts a signature from it. Both or neither: an entry naming one and not the other is
-   * a manifest that began declaring windows and stopped halfway, which reads as an epoch that never
-   * ends, so `parseManifest` refuses it rather than choosing a bound.
+   * deployment accepts a signature from it. All three travel together: an entry naming one and not the
+   * others is a manifest that began declaring windows and stopped halfway, which reads as an epoch that
+   * never ends, so `parseManifest` refuses it rather than choosing a bound.
    *
-   * Neither is what every manifest published before epochs were checked carries, and that state is
+   * None is what every manifest published before epochs were checked carries, and that state is
    * reported as `epochs: null` below rather than as a window with invented ends.
    */
   readonly epk?: number;
   readonly validFrom?: number;
+  /**
+   * The digest of the entries above this one, in published order, over the four members a reader holds:
+   * `kid`, `publicKey`, `epk`, `validFrom`. The first entry of a history states `MANIFEST_GENESIS_PREV`,
+   * the digest of no entries at all.
+   *
+   * This is the member that turns a list of epochs into a chain. Without it a document states which epochs
+   * it names and nothing about whether it named more before, so a deployment that stopped publishing a
+   * retired epoch reads exactly like a deployment that never had one. The value is computed by
+   * `manifestPrevDigest`, which the deployment's own writer calls too, and not by the epoch journal's
+   * internal digest: that one covers each entry's stamp declaration, which no manifest publishes, so a
+   * manifest carrying it would state a digest of bytes its reader cannot rebuild.
+   */
+  readonly prev?: string;
 }
 
 /**
@@ -85,6 +105,10 @@ export function parseManifest(value: unknown): DeploymentManifest {
   // rather than read as one whose undeclared keys are live forever.
   let declared: boolean | null = null;
   const windows = new Map<number, { validFrom: number; kids: string[] }>();
+  // The rows in published order, beside the digest each states, for the walk the chain check takes after the
+  // array has been read: an entry's digest is of the entries *above* it, so no single entry can be checked
+  // while it is still the only one the reader has seen.
+  const history: { row: ManifestChainRow; prev: string }[] = [];
   for (const entry of keysRaw) {
     if (typeof entry !== 'object' || entry === null) throw bad('each key must be an object');
     const raw = entry as Record<string, unknown>;
@@ -98,9 +122,12 @@ export function parseManifest(value: unknown): DeploymentManifest {
     }
     const entryEpoch = raw['epk'];
     const entryStart = raw['validFrom'];
-    if ((entryEpoch === undefined) !== (entryStart === undefined)) {
+    const entryPrev = raw['prev'];
+    const stated = ENTRY_MEMBERS.filter((member) => raw[member] !== undefined);
+    if (stated.length !== 0 && stated.length !== ENTRY_MEMBERS.length) {
+      const missing = ENTRY_MEMBERS.filter((member) => !stated.includes(member));
       throw bad(
-        `key ${kid} declares ${entryEpoch === undefined ? 'a validity start without an epoch' : 'an epoch without a validity start'}, and one member of the pair states nothing a reader can use`,
+        `key ${kid} declares ${phraseOf(stated)} without ${phraseOf(missing)}, and one member of a rotation entry states nothing a reader can use`,
       );
     }
     if (entryEpoch === undefined) {
@@ -115,6 +142,9 @@ export function parseManifest(value: unknown): DeploymentManifest {
     if (typeof entryStart !== 'number' || !Number.isSafeInteger(entryStart) || entryStart < 0) {
       throw bad(`key ${kid} validFrom must be a non-negative integer of unix seconds`);
     }
+    if (typeof entryPrev !== 'string' || !HEX_64.test(entryPrev)) {
+      throw bad(`key ${kid} prev must be 64 lowercase hex characters, which is the only spelling a digest has`);
+    }
     if (declared === false) throw bad(`key ${kid} names an epoch while another key in the same manifest names none`);
     declared = true;
     const held = windows.get(entryEpoch);
@@ -126,8 +156,11 @@ export function parseManifest(value: unknown): DeploymentManifest {
       }
       if (!held.kids.includes(kid)) held.kids.push(kid);
     }
-    keys.push({ kid, alg, publicKey, epk: entryEpoch, validFrom: entryStart });
+    const row: ManifestChainRow = { kid, publicKey, epk: entryEpoch, validFrom: entryStart };
+    history.push({ row, prev: entryPrev });
+    keys.push({ kid, alg, publicKey, epk: entryEpoch, validFrom: entryStart, prev: entryPrev });
   }
+  if (declared === true) requireReproducingChain(history, bad);
   const epochs = declared === true ? orderedWindows(windows) : null;
   const modelsRaw = raw['models'];
   if (!Array.isArray(modelsRaw)) throw bad('models must be an array');
@@ -152,6 +185,61 @@ export function parseManifest(value: unknown): DeploymentManifest {
     throw bad(`meas.m must be ${hexChars} hex characters for tee '${tee}'`);
   }
   return { v: 1, iss, ins, epk, keys, epochs, models, meas: { tee, m } };
+}
+
+/** The three members a rotation entry states, each named the way a refusal reads it aloud. */
+type EntryMember = 'epk' | 'validFrom' | 'prev';
+const MEMBER_NAMES: Record<EntryMember, string> = {
+  epk: 'an epoch',
+  validFrom: 'a validity start',
+  prev: 'a digest of the entries above it',
+};
+const ENTRY_MEMBERS: readonly EntryMember[] = ['epk', 'validFrom', 'prev'];
+
+function phraseOf(members: readonly EntryMember[]): string {
+  const named = members.map((member) => MEMBER_NAMES[member]);
+  const joined = named.join(', ');
+  const at = joined.lastIndexOf(', ');
+  return at < 0 ? joined : `${joined.slice(0, at)}, and ${joined.slice(at + 2)}`;
+}
+
+/**
+ * The walk that turns a list of epochs into a chain: each entry states the digest of the entries above it,
+ * and the first states the digest of none.
+ *
+ * This is where a reader learns whether the history in front of it is the history the deployment wrote. A
+ * document whose second entry digests something other than the first was assembled after the fact by whoever
+ * is holding it, and a client weighing such a document would be reporting somebody's edit as a rotation. So
+ * it is refused by name, and both digests are quoted in the sentence: whether a history stopped chaining
+ * because a row was cut or because a row was rewritten is an operator's question, and the answer they can act
+ * on has to be in the refusal.
+ *
+ * The walk runs over the published order and over nothing else. No clock, no member outside `keys[]`, and no
+ * second document is consulted, which is what keeps a refusal here a fact about these bytes rather than a
+ * verdict about what this client happened to read last.
+ */
+function requireReproducingChain(
+  history: readonly { row: ManifestChainRow; prev: string }[],
+  bad: (detail: string) => Error,
+): void {
+  const above: ManifestChainRow[] = [];
+  for (const entry of history) {
+    // The first entry is asked for the constant the specification writes out rather than for a value computed
+    // here. `manifestPrevDigest([])` is held equal to it by the receipt suite and the published layout holds
+    // both against the number in section 4.4, so a port that hashes the empty prefix differently is refused
+    // at the first position instead of parsing a history nothing else agrees begins there.
+    const expected = above.length === 0 ? MANIFEST_GENESIS_PREV : manifestPrevDigest(above);
+    if (entry.prev !== expected) {
+      const position =
+        above.length === 0
+          ? 'no entry above it'
+          : `the ${String(above.length)} ${above.length === 1 ? 'entry' : 'entries'} above it`;
+      throw bad(
+        `key ${entry.row.kid} states ${entry.prev} as the digest of ${position}, which digested to ${expected}: a rotation history whose entries do not chain is a history edited after it was recorded, and it is refused rather than read`,
+      );
+    }
+    above.push(entry.row);
+  }
 }
 
 /**
