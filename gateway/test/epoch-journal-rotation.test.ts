@@ -8,6 +8,7 @@ import {
   decodeReceipt,
   decodeSealedDeploymentManifest,
   hashRequest,
+  MANIFEST_GENESIS_PREV,
   signingKeyFromSeed,
   toBase64Url,
   toHex,
@@ -345,8 +346,8 @@ describe('a rotation a running gateway recorded for itself', () => {
       const rehearsal = await rehearse();
       const first = await rehearsal.boot(EPOCH_ONE_KEY, 1, EPOCH_ONE_OPENS, true);
       const served = await first.served();
-      // The entry is the process's own statement, and both members are on it: this is the document a client
-      // reads, not a history built beside it.
+      // The entry is the process's own statement, and all three members are on it: this is the document a
+      // client reads, not a history built beside it, and the first row chains over no rows at all.
       expect(served.document.keys).toEqual([
         {
           kid: toHex(EPOCH_ONE_KEY.kid),
@@ -354,6 +355,7 @@ describe('a rotation a running gateway recorded for itself', () => {
           publicKey: expect.any(String),
           epk: 1,
           validFrom: EPOCH_ONE_OPENS,
+          prev: MANIFEST_GENESIS_PREV,
         },
       ]);
       expect((await first.filed()).entries).toHaveLength(1);
