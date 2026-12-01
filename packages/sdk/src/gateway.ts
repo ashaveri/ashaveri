@@ -89,7 +89,8 @@ export class GatewaySession {
   }
 
   /**
-   * The deployment manifest, fetched once and cached.
+   * The deployment manifest, fetched once and cached: a read that failed is not an answer about the
+   * deployment, so the next call fetches again.
    *
    * The bytes arrive in either of two shapes and both are read here: a sealed document is verified
    * before its contents are handed over, and a document this client cannot authenticate is handed
@@ -113,19 +114,39 @@ export class GatewaySession {
   }
 
   private readManifest(): Promise<ReadManifestResult> {
-    this.manifestPromise ??= (async () => {
-      let response: Response;
-      try {
-        response = await this.fetchImpl(`${this.baseUrl}/deployment-manifest`);
-      } catch (err) {
-        throw new SdkError('GATEWAY_ERROR', `cannot fetch deployment manifest: ${(err as Error).message}`);
-      }
-      if (!response.ok) {
-        throw new SdkError('GATEWAY_ERROR', `deployment manifest request failed with status ${response.status}`);
-      }
-      return readDeploymentManifest(new Uint8Array(await response.arrayBuffer()), this.options.policy);
-    })();
-    return this.manifestPromise;
+    return this.manifestPromise ?? this.installManifestRead(this.fetchManifest());
+  }
+
+  /**
+   * Put one read in front of the session and take it back out if it fails.
+   *
+   * A read that rejected states nothing about the deployment, so keeping it would turn one dropped socket
+   * into a permanent verdict for a client that lives for days; a read that resolved is the deployment's own
+   * statement and is kept, because a manifest is not a per-request nonce. The identity test is what lets a
+   * refresh install a newer read while an older attempt is still in flight: the stale attempt's failure
+   * must not undo the read that replaced it.
+   */
+  private installManifestRead(read: Promise<ReadManifestResult>): Promise<ReadManifestResult> {
+    const guarded = read.catch((err: unknown) => {
+      if (this.manifestPromise === guarded) this.manifestPromise = undefined;
+      throw err;
+    });
+    this.manifestPromise = guarded;
+    return guarded;
+  }
+
+  /** One fetch of the manifest route, authenticated by the reader that states what a seal is worth. */
+  private async fetchManifest(): Promise<ReadManifestResult> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}/deployment-manifest`);
+    } catch (err) {
+      throw new SdkError('GATEWAY_ERROR', `cannot fetch deployment manifest: ${(err as Error).message}`);
+    }
+    if (!response.ok) {
+      throw new SdkError('GATEWAY_ERROR', `deployment manifest request failed with status ${response.status}`);
+    }
+    return readDeploymentManifest(new Uint8Array(await response.arrayBuffer()), this.options.policy);
   }
 
   async receiptBytes(id: string): Promise<Uint8Array> {
