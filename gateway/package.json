@@ -36,6 +36,7 @@
     "test": "vitest run",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "check:inventory-pairing": "node scripts/inventory-pairing-check.mjs",
     "measure:five-year-window": "node dist/measure/five-year-window.js"
   },
   "dependencies": {

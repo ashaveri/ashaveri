@@ -40,6 +40,12 @@ pnpm -w test
 pnpm -w lint
 ```
 
+One command turns on the local check that a new configured value arrives with its inventory row in the same commit:
+`git config core.hooksPath .githooks`. It is opt-in, and CI runs the same script over every commit of a pull request
+whether or not you installed it, so skipping that command moves the failure later rather than removing it. The reason
+the check reads the index rather than the working directory is in its own header, and
+`pnpm -C gateway check:inventory-pairing` runs it by hand.
+
 Run the build before the tests. Workspace packages resolve to built output, each package's gitignored `dist`,
 so a test run against a stale `dist` reports on code that is not the code in
 front of you. It can pass a change it never compiled and fail a change it did. `pnpm -w lint` has the
