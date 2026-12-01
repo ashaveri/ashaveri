@@ -536,13 +536,21 @@ The document is the same in both shapes, and the shape says what a client may co
   "ins": "mock-instance-1",
   "epk": 0,
   "keys": [
-    { "kid": "<64 hex chars>", "alg": "Ed25519", "publicKey": "<base64url, 32 bytes>" },
     {
       "kid": "<64 hex chars>",
       "alg": "Ed25519",
       "publicKey": "<base64url, 32 bytes>",
       "epk": 1,
-      "validFrom": 1772000000
+      "validFrom": 1772000000,
+      "prev": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "kid": "<64 hex chars>",
+      "alg": "Ed25519",
+      "publicKey": "<base64url, 32 bytes>",
+      "epk": 2,
+      "validFrom": 1772600000,
+      "prev": "<64 hex chars, the digest of the entry above>"
     }
   ],
   "models": [
@@ -561,17 +569,52 @@ from its kind: 96 hex characters for an SEV-SNP launch digest or a TDX MRTD, 64 
 deployment that has no hardware measurement to report. The example above is a mock deployment, so it
 reports `"software"`.
 
-The two optional members of a `keys[]` entry are the deployment's rotation history. An entry names the
+The three optional members of a `keys[]` entry are the deployment's rotation history and the chain that makes
+it readable one entry at a time. An entry names the
 epoch its key signed under (`epk`) and the first instant at which the deployment accepts a signature from
 that epoch (`validFrom`, unix seconds); the last instant is never written down, because two members that
 must agree with each other are two chances to publish a gap and an overlap. It is the `validFrom` of the
 epoch above, and no published end for the highest epoch. Windows are half-open in the same direction the
 pack's span is: a receipt stamped at exactly a successor's start belongs to the successor. An entry
-carries both members or neither, all entries of one manifest agree which shape they have, one epoch
-cannot be declared with two different starts, and epochs ascend in the order their starts do; a manifest
-that breaks any of those is refused rather than read. With neither member the deployment states no
-history at all, which is what every manifest published before this section's rule was written carries, and
-which is reported to a client as no declared windows rather than as an endless one.
+carries all three members named in this section and the next, or carries none of them, all entries of one
+manifest agree which shape they have, one epoch cannot be declared with two different starts, and epochs
+ascend in the order their starts do; a manifest that breaks any of those is refused rather than read. With
+neither member the deployment states no history at all, which is what every manifest published before this
+section's rule was written carries, and which is reported to a client as no declared windows rather than as
+an endless one.
+
+A declared entry carries a third member, `prev`: the digest of the entries above it, so that a reader can
+check the history it is handed one entry at a time instead of trusting a count of rows. Two spellings are
+fixed here because two implementations have to agree on them byte for byte.
+
+- **The rendering.** `JSON.stringify` of an array holding one object per declared entry above this one, in
+  published order, each object carrying exactly `kid`, `publicKey`, `epk` and `validFrom` in that order and
+  nothing else. `alg` is left out because the rule above pins it to the one suite this format signs with,
+  and `prev` is left out because it names the position rather than being an input to it. A member a later
+  version adds is left out for the same reason the manifest's parser is open: a chain that grew whenever
+  the document grew would turn every older entry's digest into a fault.
+- **The digest.** sha256 over the UTF-8 of that text, written as lowercase hex, sixty-four characters.
+- **The first entry.** The digest of no entries at all, which is the sha256 of the two characters `[]` and
+  is stated as one constant so that a fresh volume and a rotated one begin from the same text rather than
+  from whatever a first implementation hashed:
+
+```text
+4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+```
+
+`packages/fixtures/data/manifest-v1.json` publishes that number as `layout.genesisPrev`, pins it against
+every `prev` its rows carry, and `packages/receipt/src/manifest-chain.ts` ships the one function both the
+writer and the reader call. A reader recomputes the digest at each position and refuses the document where
+one differs, naming the entry and both numbers, because whether a history stopped chaining because a row was
+cut or because a row was rewritten is the question an operator can act on. Nothing in this rule asks a
+reader for a second document: the chain is a statement about the bytes in hand, and a document that declares
+no windows states no digests either.
+
+The epoch journal beside a deployment's volume chains its own entries too, and its digest is not the one
+published here: `gateway/src/epoch-journal.ts` covers each entry's `stamped` declaration as well, and a
+manifest serves no stamp declaration, so a manifest carrying the journal's value would state a digest of
+bytes its reader cannot rebuild. The two agree at the first entry, where both prefixes are empty, and part
+from the second.
 
 What a deployment that keeps its receipts on a volume answers at that route is the wider document, because its
 members fill themselves. A deployment that keeps its receipts on a volume keeps an epoch journal beside them: `gateway/src/epoch-journal.ts`
@@ -579,8 +622,9 @@ records one entry for every signing epoch this gateway has served under, taking 
 process that can state it, the key it signs with, the epoch it was started at, and the instant it first served
 there. A boot under an epoch the journal already names records nothing at all, so the history is what a
 deployment lived rather than a table somebody typed, and rotating a key means a new key path, a higher
-`--epk`, and a restart. `gateway/src/server.ts` publishes the entries that journal holds as the `keys[]` above,
-each row carrying both members, and the manifest route seals them with the rest of the document. A history is
+`--epk`, and a restart. `gateway/src/server.ts` publishes the entries that journal holds as the `keys[]` above, each row carrying the
+epoch, the instant that epoch's signatures became acceptable and the digest of the rows above it, and the
+manifest route seals them with the rest of the document. A history is
 never served unauthenticated: a journal naming more than one epoch behind a deployment that was handed no
 manifest signing key stops the run rather than publishing a statement about retired keys that signs nothing.
 An epoch the journal never recorded stays unrecorded, because there is no route to a window that no process
