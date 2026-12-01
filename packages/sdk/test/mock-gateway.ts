@@ -13,6 +13,7 @@ import {
   type SigningKey,
 } from '@ashaveri/receipt';
 import { sha256 } from '@noble/hashes/sha2.js';
+import type { StreamLimits } from '../src/client.js';
 
 export type ManifestKeyMode = 'real' | 'wrong' | 'none';
 
@@ -80,6 +81,12 @@ export interface FakeGateway {
 }
 
 export const FAKE_BASE_URL = 'https://gateway.test/v1';
+/**
+ * The bound every client in these suites is built with: wider than any body the doubles serve, so a test
+ * that is not about the bound never meets it, and stated at every call rather than defaulted, because an
+ * `AshaveriClient` refuses to be built without one.
+ */
+export const TEST_STREAM_LIMITS: StreamLimits = { maxBytes: 4_194_304, maxEvents: 8_192 };
 export const FAKE_RECEIPT_ID = 'chatcmpl-fake0001';
 export const FAKE_CONTENT = 'Fake completion for 1 message(s).';
 export const FAKE_PROMPT_TOKENS = 12;
@@ -190,6 +197,30 @@ function chunkedStream(text: string, sliceBytes: number): ReadableStream<Uint8Ar
       controller.close();
     },
   });
+}
+
+/**
+ * A transport that answers every request with `body` as an event stream, handed out in slices of the
+ * widths named. The widths are given so a test decides whether the response arrives whole, unevenly or one
+ * byte at a time, which is the difference a framing rule has to be indifferent to.
+ */
+export function eventStreamTransport(body: string, slices: readonly number[]): typeof fetch {
+  const bytes = utf8(body);
+  return async () => {
+    let at = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const width of slices) {
+          if (at >= bytes.length) break;
+          controller.enqueue(bytes.subarray(at, at + width));
+          at += width;
+        }
+        if (at < bytes.length) controller.enqueue(bytes.subarray(at));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
 }
 
 export function createFakeGateway(options: FakeGatewayOptions = {}): FakeGateway {

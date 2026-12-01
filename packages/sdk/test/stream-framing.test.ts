@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { frameResponse } from '@ashaveri/receipt';
 import { AshaveriClient } from '../src/client.js';
 import { SdkError } from '../src/errors.js';
-import { createFakeGateway, FAKE_BASE_URL, FAKE_CONTENT } from './mock-gateway.js';
+import { createFakeGateway, eventStreamTransport, FAKE_BASE_URL, FAKE_CONTENT, TEST_STREAM_LIMITS } from './mock-gateway.js';
 
 /**
  * The SDK and the published framing read one rule off one byte string.
@@ -81,35 +81,12 @@ function framedItems(body: string): unknown[] {
   return outcome.items.map((item) => JSON.parse(new TextDecoder().decode(item.bytes)) as unknown);
 }
 
-/** A transport that answers the completion route with `body`, handed out in slices of `width` bytes. */
-function delivering(body: string, slices: readonly number[]): typeof fetch {
-  return async (input, _init) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (!url.endsWith('/chat/completions')) {
-      return new Response('not found', { status: 404 });
-    }
-    const bytes = utf8(body);
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        let at = 0;
-        for (const width of slices) {
-          if (at >= bytes.length) break;
-          controller.enqueue(bytes.subarray(at, at + width));
-          at += width;
-        }
-        if (at < bytes.length) controller.enqueue(bytes.subarray(at));
-        controller.close();
-      },
-    });
-    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
-  };
-}
-
 function streamingClient(body: string, slices: readonly number[]): AshaveriClient {
   return new AshaveriClient({
     baseUrl: FAKE_BASE_URL,
     verify: 'off',
-    fetch: delivering(body, slices),
+    streamLimits: TEST_STREAM_LIMITS,
+    fetch: eventStreamTransport(body, slices),
   });
 }
 
@@ -186,6 +163,7 @@ describe('the framing one streamed completion is read with', () => {
     const client = new AshaveriClient({
       baseUrl: FAKE_BASE_URL,
       fetch: gateway.fetch,
+      streamLimits: TEST_STREAM_LIMITS,
       nowMillis: () => (CREATED + 5) * 1000,
     });
     const stream = await client.chat.completions.stream({ model: MODEL, messages: MESSAGES });

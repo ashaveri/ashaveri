@@ -21,6 +21,21 @@ export interface VerificationOutcome {
   readonly attestation: VerifiedEvidence | null;
 }
 
+/**
+ * What one streamed response may carry before this client refuses it.
+ *
+ * Both halves are required, because a streamed body arrives with no length the client is told in advance
+ * and a bound nobody stated is no bound at all. The client that states the number is the one that refuses
+ * on it, so the pair is declared when the client is built rather than per call, where one forgotten argument
+ * would put an uncapped response back on the table.
+ */
+export interface StreamLimits {
+  /** The most bytes of body one streamed completion may carry, counted as each read arrives. */
+  readonly maxBytes: number;
+  /** The most `data:` frames, and so the most chunks, one streamed completion may yield. */
+  readonly maxEvents: number;
+}
+
 export interface AshaveriClientOptions {
   /** Gateway base URL without a trailing slash, e.g. http://127.0.0.1:7173/v1 */
   readonly baseUrl: string;
@@ -28,6 +43,12 @@ export interface AshaveriClientOptions {
   readonly verify?: VerifyMode;
   readonly policy?: AshaveriPolicy;
   readonly fetch?: typeof fetch;
+  /**
+   * The bound every streamed completion from this client is read under. Required, with no default: an SDK
+   * that streamed uncapped by accident is the defect this closes. A value that is not a positive whole
+   * number is refused here rather than reaching a stream.
+   */
+  readonly streamLimits: StreamLimits;
   /**
    * Proof-of-possession or bearer credential. Every route a signerd gateway serves refuses a request
    * that names no credential, so omitting this only works against a server that asks for nothing.
@@ -88,6 +109,14 @@ export interface CompletionResult extends VerificationOutcome {
   readonly completion: ChatCompletion;
 }
 
+/**
+ * One streamed completion, read under the bounds the client was built with.
+ *
+ * `receipt` and `attestation` settle to what the bytes support once the body ends, and to null when the
+ * caller ends it first. A refusal of the framing, of the bounds or of the verification rejects the iterator
+ * and both promises with the same error, so no caller is left holding an unsettled promise over a response
+ * this client already refused.
+ */
 export interface ChunkStream extends AsyncIterable<ChatCompletionChunk> {
   readonly receipt: Promise<VerifiedReceipt | null>;
   /** The verified evidence in strict mode and nothing otherwise, or the verification failure. */
@@ -181,8 +210,45 @@ function parseFrame(data: string): ChatCompletionChunk {
   return parseChunk(value);
 }
 
+/**
+ * One bound of `StreamLimits`, refused at the client that was handed it rather than at a stream.
+ *
+ * A bound that is not a positive whole number states nothing: `bytes > NaN` is false forever, so a client
+ * that accepted one would stream uncapped while reading as capped. Refusing it where it is named is what
+ * keeps the type's promise in the running program.
+ */
+function statedLimit(name: 'maxBytes' | 'maxEvents', value: number): number {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new TypeError(
+      `streamLimits.${name} must be a positive whole number, and ${String(value)} is not one: this client ` +
+        'is the component that refuses a stream past its bound, so the bound has to be stated here',
+    );
+  }
+  return value;
+}
+
+function checkedStreamLimits(limits: StreamLimits | undefined): StreamLimits {
+  if (limits === undefined) {
+    throw new TypeError(
+      "AshaveriClient requires streamLimits: { maxBytes, maxEvents }, because a streamed response arrives " +
+        'with no length this client is told in advance and a bound nobody stated is no bound at all',
+    );
+  }
+  return { maxBytes: statedLimit('maxBytes', limits.maxBytes), maxEvents: statedLimit('maxEvents', limits.maxEvents) };
+}
+
+/** The refusal of a response that carried more than this client's stated bound allows. */
+function limitRefusal(name: 'maxBytes' | 'maxEvents', bound: number, seen: number, unit: string): SdkError {
+  return new SdkError(
+    'STREAM_LIMIT_EXCEEDED',
+    `a streamed response carried ${seen} ${unit} past this client's streamLimits.${name} bound of ${bound}`,
+  );
+}
+
 export class AshaveriClient {
   private readonly mode: VerifyMode;
+  private readonly maxBytes: number;
+  private readonly maxEvents: number;
   private readonly session: GatewaySession;
   private readonly fetchImpl: typeof fetch;
   private readonly nowMillis?: () => number;
@@ -195,6 +261,9 @@ export class AshaveriClient {
 
   constructor(options: AshaveriClientOptions) {
     const baseUrl = stripTrailingSlashes(options.baseUrl);
+    const limits = checkedStreamLimits(options.streamLimits);
+    this.maxBytes = limits.maxBytes;
+    this.maxEvents = limits.maxEvents;
     this.mode = options.verify ?? 'receipt';
     if (this.mode === 'strict' && options.policy === undefined) {
       throw new SdkError('NO_POLICY', "verify: 'strict' requires a policy pinning keys and measurements");
@@ -332,6 +401,12 @@ export class AshaveriClient {
     const decoder = new TextDecoder();
     /** The text of the frames one `feed` closed, read into chunks by the iterator and then dropped. */
     const frames: string[] = [];
+    let bytesRead = 0;
+    let framesRead = 0;
+    const maxBytes = this.maxBytes;
+    const maxEvents = this.maxEvents;
+    /** Set once a bound is passed, and thrown by the iterator after the frames within the bound went out. */
+    let breach: SdkError | null = null;
     // One framing rule for both sides of a receipt. The walk this client feeds is the walk
     // `@ashaveri/receipt` frames a response's items with, ending a line at a carriage return, a line feed or
     // that pair together and reading the sentinel as a terminator, so a body a gateway wrote in carriage
@@ -340,8 +415,16 @@ export class AshaveriClient {
     //
     // The frame is kept as text and read into a chunk by the iterator rather than here, so that a frame the
     // parser refuses lands after the frames before it were handed out and not during the read that carried
-    // them.
+    // them. The event bound is taken here rather than at the yield for the same reason in the other
+    // direction: the response is refused the moment it states one frame more than the bound, and the frames
+    // inside the bound are still handed out.
     const walk = new ResponseItemWalk(true, 'AshaveriClient.stream', (bytes) => {
+      if (breach !== null) return;
+      framesRead += 1;
+      if (framesRead > maxEvents) {
+        breach = limitRefusal('maxEvents', maxEvents, framesRead, 'data frames');
+        return;
+      }
       frames.push(decoder.decode(bytes));
     });
     let settleVerification: (outcome: VerificationOutcome) => void = () => {};
@@ -397,13 +480,23 @@ export class AshaveriClient {
             break;
           }
           if (wasCancelled()) return;
-          parts.push(value);
-          frames.length = 0;
-          walk.feed(value);
-          for (const frame of frames) {
-            if (wasCancelled()) return;
-            yield parseFrame(frame);
+          bytesRead += value.length;
+          // The read that passes the byte bound is refused before it is framed: what a caller is owed of
+          // this response is what arrived inside the bound, and the bytes past it are never buffered,
+          // never framed and never part of the digest a verification would be asked to agree with.
+          if (bytesRead > maxBytes) {
+            breach = limitRefusal('maxBytes', maxBytes, bytesRead, 'bytes');
+          } else {
+            parts.push(value);
+            frames.length = 0;
+            walk.feed(value);
+            for (const frame of frames) {
+              if (wasCancelled()) return;
+              yield parseFrame(frame);
+            }
+            frames.length = 0;
           }
+          if (breach !== null) throw breach;
         }
         // Whatever the walk still holds is the last line the response sent, read by the same rule that read
         // every closed one, which is what `res` covers and what a verifier of these bytes frames too.
@@ -414,6 +507,7 @@ export class AshaveriClient {
           yield parseFrame(frame);
         }
         frames.length = 0;
+        if (breach !== null) throw breach;
         if (wasCancelled()) return;
         if (nonce === null) {
           settleOnce({ receipt: null, attestation: null });
