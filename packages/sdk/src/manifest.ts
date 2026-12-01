@@ -187,6 +187,41 @@ export function parseManifest(value: unknown): DeploymentManifest {
   return { v: 1, iss, ins, epk, keys, epochs, models, meas: { tee, m } };
 }
 
+/**
+ * One entry of a declared history, in the order the document chains it, with the digest that order gave it.
+ *
+ * `ManifestChainRow` is the four members the digest is taken over; this adds the fifth member the entry
+ * *states*, because a reader comparing two documents needs both: the row says which key held which epoch from
+ * when, and the `prev` says what the document claims was above it. A caller that had to recompute the digests
+ * to make that comparison would be a second writer of the chain rather than a reader of it.
+ */
+export interface ChainedEntry extends ManifestChainRow {
+  readonly prev: string;
+}
+
+/**
+ * The epoch-shaped entries of a parsed manifest, in the order their digests chain.
+ *
+ * `epochs` collapses this list into windows, which is what a receipt needs and what a comparison cannot use: two
+ * keys that signed under one epoch are two rows of a chain and one window, and a row is what a document either
+ * carried forward or dropped. The order is the published order and no other, because the chain is defined over
+ * it: `prev` at each position digests the entries *above*, so sorting by epoch or by start would produce rows
+ * whose stated digest belongs to a different sequence, which is exactly the mistake `requireReproducingChain`
+ * refuses inside one document and a cross-document comparison must not make between two.
+ *
+ * A windowless manifest yields the empty list, which is a statement about the document rather than about the
+ * deployment: it names no epoch-shaped entry, so it drops none and extends none. A caller weighing two documents
+ * has to be able to say which of the two it is holding nothing about, and reading the windows out of `keys[]`
+ * entry by entry is how it finds out.
+ */
+export function chainEntries(manifest: DeploymentManifest): readonly ChainedEntry[] {
+  return manifest.keys.flatMap((key) =>
+    key.epk === undefined || key.validFrom === undefined || key.prev === undefined
+      ? []
+      : [{ kid: key.kid, publicKey: key.publicKey, epk: key.epk, validFrom: key.validFrom, prev: key.prev }],
+  );
+}
+
 /** The three members a rotation entry states, each named the way a refusal reads it aloud. */
 type EntryMember = 'epk' | 'validFrom' | 'prev';
 const MEMBER_NAMES: Record<EntryMember, string> = {

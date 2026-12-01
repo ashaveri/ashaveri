@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { hashRequest, signingKeyFromSeed, toHex, type SigningKey } from '@ashaveri/receipt';
+import { hashRequest, MANIFEST_GENESIS_PREV, signingKeyFromSeed, toHex, type SigningKey } from '@ashaveri/receipt';
+import { SdkError } from '../src/errors.js';
 import { GatewaySession } from '../src/gateway.js';
 import type { AshaveriPolicy } from '../src/policy.js';
 import {
@@ -29,12 +30,22 @@ import {
  * is today's document: one key, no epoch member on it, and so `epochs` read as null. The two documents below are
  * those two shapes, and the sequence between them is what a rotation looks like from the client's side.
  *
- * One limit runs through these cases and is asserted rather than assumed, because the format states no promise
- * on the point: the ordering rule compares epochs, so a higher epoch is adopted whatever its `keys[]` holds. A
- * document at a higher epoch naming fewer windows therefore replaces a longer history, and a client cannot tell
- * a deployment that retired an epoch from one whose journal starts later. The last case holds that open, in the
- * words of what the code does today, so the question reaches the owner as a measured behaviour rather than as a
- * hypothesis.
+ * One limit runs through these cases, and it is now the rule rather than the open question it was when this file
+ * was written: the ordering member compares epochs, so a higher epoch used to be adopted whatever its `keys[]` held,
+ * and a document naming one window at a higher epoch therefore replaced a longer history. That is measured here in
+ * both directions. A client holding a history refuses a document whose chain does not extend it, naming the epoch
+ * that stopped being declared, and a client holding nothing adopts the same bytes, because a genuinely fresh volume
+ * states a one-entry history beginning at the digest of no entries and there is no document that can tell a
+ * deployment that retired an epoch from a deployment that started after it. What the client's own history decides is
+ * whether the second document is a continuation, which is the one question a reader is entitled to ask of a chain.
+ *
+ * One arm these cases do not have, and the reason is worth the sentence rather than a silent gap: a served row
+ * carrying the same `kid`, `publicKey`, `epk` and `validFrom` as the held row at its position while stating a
+ * different `prev` is no document any caller can build. Both rows arrive through `parseManifest`, which demands
+ * that each document chain from the digest of no entries, so two documents agreeing about the rows above a
+ * position agree about their digest, and the only document stating otherwise is one whose own chain does not
+ * reproduce. The member is compared anyway, and the reason that comparison can never be the only thing failing
+ * is written beside the code that runs it.
  */
 
 /** The instant the first process began accepting signatures from its key, which opens its window. */
@@ -71,6 +82,29 @@ const JOURNALED_TWO = sealedManifest({
 function journaledFrom(epoch: number, key: SigningKey, validFrom: number): Uint8Array {
   return sealedManifest({ epoch, keys: [keyEntry(key, { epk: epoch, validFrom })] });
 }
+/** The same journal two rotations on, which is what a held history looks like from the client's side. */
+const JOURNALED_THREE = sealedManifest({
+  epoch: 3,
+  keys: [
+    keyEntry(RECEIPT_KEY, { epk: 1, validFrom: EPOCH_ONE_OPENS }),
+    keyEntry(ROTATED_KEY, { epk: 2, validFrom: ROTATION_OPENS }),
+    keyEntry(THIRD_EPOCH_KEY, { epk: 3, validFrom: ROTATION_OPENS + 600 }),
+  ],
+});
+/**
+ * One row at epoch 3, digesting the empty prefix. A deployment on a fresh volume whose journal recorded nothing
+ * before its own boot serves exactly these bytes, and they chain perfectly: the only thing they lack is the
+ * history another volume wrote.
+ */
+const FRESH_VOLUME_AT_THREE = journaledFrom(3, THIRD_EPOCH_KEY, ROTATION_OPENS + 600);
+/** Epoch 2 of the held history, declared under a key the held history does not name. */
+const REPLACED_SECOND_ROW = sealedManifest({
+  epoch: 2,
+  keys: [
+    keyEntry(RECEIPT_KEY, { epk: 1, validFrom: EPOCH_ONE_OPENS }),
+    keyEntry(THIRD_EPOCH_KEY, { epk: 2, validFrom: ROTATION_OPENS }),
+  ],
+});
 
 /**
  * A transport answering the manifest route from a list of documents, one per read.
@@ -129,6 +163,17 @@ function presented(key: SigningKey, epoch: number, issuedAt: number) {
 
 function claim(key: SigningKey, epoch: number, issuedAt: number) {
   return { kid: toHex(key.kid), epoch, issuedAt };
+}
+
+/** The refusal a refresh answers with, so a case can name the sentence it refused on rather than a stack trace. */
+async function refusal(promise: Promise<unknown>): Promise<SdkError> {
+  try {
+    await promise;
+  } catch (err) {
+    if (err instanceof SdkError) return err;
+    throw err;
+  }
+  throw new Error('the client accepted a refresh this case expects it to refuse');
 }
 
 describe('a rotation history a long-lived client can still resolve', () => {
@@ -215,34 +260,156 @@ describe('a rotation history a long-lived client can still resolve', () => {
     expect([journalled.validFrom, journalled.validTo]).toEqual([EPOCH_ONE_OPENS, ROTATION_OPENS]);
   });
 
-  it('adopts a higher epoch that names a shorter history, because no member promises a declared history stays declared', async () => {
-    // The boundary of what the document can state, held open on purpose. Nothing in a manifest says that a
-    // journal naming epoch 1 will go on naming it, so this client has no way to tell "the deployment retired
-    // that epoch from its record" from "this answer came from a volume whose journal starts later", and the
-    // ordering rule adopts the document in both readings because its epoch is higher. The consequence is
-    // asserted here rather than argued in prose: after this adoption the receipts of both superseded epochs
-    // answer the same refusal an undeclared epoch earns everywhere else in this suite.
-    const { session, calls } = sessionAcross([
-      JOURNALED_ONE,
-      JOURNALED_TWO,
-      journaledFrom(3, THIRD_EPOCH_KEY, ROTATION_OPENS + 600),
-    ]);
+  it('refuses a higher epoch whose chain drops one it holds, and keeps the longer history', async () => {
+    // The measured case this rule exists for. The served document chains perfectly over its own single row and
+    // states the genesis digest beside it, so nothing about it is malformed: it simply names neither of the two
+    // epochs this client was given, and adopting it would turn every receipt of both into an epoch this
+    // deployment never had. That is the identical refusal a forged document would produce, which is why the
+    // client's own history, not the document's shape, is what decides.
+    const { session, calls } = sessionAcross([JOURNALED_ONE, JOURNALED_TWO, FRESH_VOLUME_AT_THREE]);
     await session.manifest();
     expect((await session.refreshManifest()).epk).toBe(2);
-    const settled = await session.verifyReceipted(presented(RECEIPT_KEY, 1, ISSUED_BEFORE));
-    expect(toHex(settled.header.kid)).toBe(toHex(RECEIPT_KEY.kid));
+    const before = await session.verifyReceipted(presented(RECEIPT_KEY, 1, ISSUED_BEFORE));
+    expect(toHex(before.header.kid)).toBe(toHex(RECEIPT_KEY.kid));
 
-    const shortened = await session.refreshManifest();
-    expect(shortened.epk).toBe(3);
-    expect(shortened.epochs).toEqual([
+    const err = await refusal(session.refreshManifest());
+    expect(err.code).toBe('MANIFEST_EPOCH_DISAGREES');
+    expect(err.message).toContain('does not extend');
+    expect(err.message).toContain('position 0 of that history is epoch 1');
+    expect(err.message).toContain('names epoch 3 there');
+    expect(err.message).toContain('epochs 1 and 2');
+
+    // The refused document is never installed, so both held epochs go on answering as they did before it.
+    expect((await session.manifest()).epk).toBe(2);
+    expect((await session.manifest()).epochs).toEqual([
+      { epoch: 1, validFrom: EPOCH_ONE_OPENS, validTo: ROTATION_OPENS, kids: [toHex(RECEIPT_KEY.kid)] },
+      { epoch: 2, validFrom: ROTATION_OPENS, validTo: null, kids: [toHex(ROTATED_KEY.kid)] },
+    ]);
+    const kept = await session.verifyReceipted(presented(RECEIPT_KEY, 1, ISSUED_BEFORE));
+    expect(toHex(kept.header.kid)).toBe(toHex(RECEIPT_KEY.kid));
+    expect(await session.adjudicateEpoch(claim(ROTATED_KEY, 2, ISSUED_AFTER))).toMatchObject({ ok: true });
+    // The epoch the refused document named is still the one this client has never been told about, which is the
+    // honest answer: the refusal kept the history rather than replacing it with a shorter one.
+    expect(await session.adjudicateEpoch(claim(THIRD_EPOCH_KEY, 3, ROTATION_OPENS + 660))).toMatchObject({
+      ok: false,
+      code: 'MANIFEST_EPOCH_UNDECLARED',
+    });
+    expect(calls()).toBe(3);
+  });
+
+  it('adopts a higher epoch whose chain carries the whole history and adds to it', async () => {
+    // The other side of one comparison: nothing is dropped, so the document extends what the client holds and is
+    // adopted, and all three epochs place afterwards. A rule that refused a longer chain as readily as a shorter
+    // one would make a rotation unadoptable, which is the failure this arm holds open.
+    const { session, calls } = sessionAcross([JOURNALED_TWO, JOURNALED_THREE]);
+    expect((await session.manifest()).epk).toBe(2);
+    const extended = await session.refreshManifest();
+    expect(extended.epk).toBe(3);
+    expect(extended.epochs).toEqual([
+      { epoch: 1, validFrom: EPOCH_ONE_OPENS, validTo: ROTATION_OPENS, kids: [toHex(RECEIPT_KEY.kid)] },
+      { epoch: 2, validFrom: ROTATION_OPENS, validTo: ROTATION_OPENS + 600, kids: [toHex(ROTATED_KEY.kid)] },
       { epoch: 3, validFrom: ROTATION_OPENS + 600, validTo: null, kids: [toHex(THIRD_EPOCH_KEY.kid)] },
     ]);
-    for (const retired of [claim(RECEIPT_KEY, 1, ISSUED_BEFORE), claim(ROTATED_KEY, 2, ISSUED_AFTER)]) {
-      const verdict = await session.adjudicateEpoch(retired);
-      expect(verdict).toMatchObject({ ok: false, code: 'MANIFEST_EPOCH_UNDECLARED', epoch: retired.epoch });
-      if (verdict.ok) throw new Error('an epoch this document stopped naming was admitted');
-      expect(verdict.detail).toContain('which publishes 3');
+    for (const [key, epoch, issuedAt] of [
+      [RECEIPT_KEY, 1, ISSUED_BEFORE],
+      [ROTATED_KEY, 2, ISSUED_AFTER],
+      [THIRD_EPOCH_KEY, 3, ROTATION_OPENS + 660],
+    ] as const) {
+      const verdict = await session.adjudicateEpoch(claim(key, epoch, issuedAt));
+      expect(verdict).toMatchObject({ ok: true, basis: 'windows', epoch });
+      if (!verdict.ok) throw new Error('an epoch of an adopted chain refused a receipt signed inside it');
+      const verified = await session.verifyReceipted(presented(key, epoch, issuedAt));
+      expect(toHex(verified.header.kid)).toBe(toHex(key.kid));
     }
-    expect(calls()).toBe(3);
+    expect(calls()).toBe(2);
+  });
+
+  it('adopts a one-entry history at the digest of no entries on a client that holds nothing', async () => {
+    // The same bytes the first case refuses, reached the other way round. A session with no adopted history has
+    // no chain to extend, and refusing for it would make a fresh volume unadoptable at the moment it is started,
+    // which is the state every deployment is in once. That the document states the constant rather than merely
+    // parsing is part of the claim, so the constant is read back off the adopted rows.
+    const { session, calls } = sessionAcross([FRESH_VOLUME_AT_THREE]);
+    const adopted = await session.refreshManifest();
+    expect(adopted.epk).toBe(3);
+    expect(adopted.keys.map((key) => key.prev)).toEqual([MANIFEST_GENESIS_PREV]);
+    expect(adopted.epochs).toEqual([
+      { epoch: 3, validFrom: ROTATION_OPENS + 600, validTo: null, kids: [toHex(THIRD_EPOCH_KEY.kid)] },
+    ]);
+    expect(await session.adjudicateEpoch(claim(THIRD_EPOCH_KEY, 3, ROTATION_OPENS + 660))).toMatchObject({
+      ok: true,
+      basis: 'windows',
+      superseded: false,
+    });
+    expect(calls()).toBe(1);
+  });
+
+  it('refuses a served chain that is the held history with its newest row gone', async () => {
+    // The pure drop, with nothing foreign about it: the served rows are the held rows, truncated, at the epoch
+    // the client already holds. A comparison that walked the served chain instead of the held one would call
+    // this a continuation, because every row it does read is a row the client has, and the epoch that stopped
+    // being declared is the one that is simply absent.
+    const { session, calls } = sessionAcross([
+      JOURNALED_TWO,
+      sealedManifest({ epoch: 2, keys: [keyEntry(RECEIPT_KEY, { epk: 1, validFrom: EPOCH_ONE_OPENS })] }),
+    ]);
+    await session.manifest();
+    const err = await refusal(session.refreshManifest());
+    expect(err.code).toBe('MANIFEST_EPOCH_DISAGREES');
+    expect(err.message).toContain('does not extend');
+    expect(err.message).toContain('position 1 of that history is epoch 2');
+    expect(err.message).toContain('names nothing there');
+    expect(err.message).toContain('stop declaring epoch 2');
+    // The superseded epoch keeps answering, which is the whole point of refusing.
+    const kept = await session.verifyReceipted(presented(RECEIPT_KEY, 1, ISSUED_BEFORE));
+    expect(toHex(kept.header.kid)).toBe(toHex(RECEIPT_KEY.kid));
+    expect(await session.adjudicateEpoch(claim(ROTATED_KEY, 2, ISSUED_AFTER))).toMatchObject({ ok: true });
+    expect(calls()).toBe(2);
+  });
+
+  it('refuses a document that declares no epochs at all to a client holding a history', async () => {
+    // Two arms, because a no-epoch document reaches this client under two different epochs and only one of the
+    // two sentences the client says is new. Below the epoch held, the ordering rule already answered and answers
+    // first: the served `epk` is lower, so the document is a stale answer at the route whatever its rows hold.
+    const stale = sessionAcross([JOURNALED_TWO, sealedManifest({ epoch: 1 })]);
+    expect((await stale.session.manifest()).epk).toBe(2);
+    const staleErr = await refusal(stale.session.refreshManifest());
+    expect(staleErr.code).toBe('MANIFEST_EPOCH_DISAGREES');
+    expect(staleErr.message).toContain('below the epoch');
+    expect(staleErr.message).not.toContain('does not extend');
+    expect((await stale.session.manifest()).epochs).toHaveLength(2);
+    expect(stale.calls()).toBe(2);
+
+    // At the epoch held the ordering rule has nothing to say, and the chain rule does: a document naming no
+    // epoch-shaped entry extends a two-entry history by nothing, so it drops both. This is the same refusal
+    // stated as the rule, not a second rule about the windowless shape, which is what a manifest that stopped
+    // declaring windows would otherwise need to be answered at all.
+    const silent = sessionAcross([JOURNALED_TWO, sealedManifest({ epoch: 2 })]);
+    expect((await silent.session.manifest()).epk).toBe(2);
+    const silentErr = await refusal(silent.session.refreshManifest());
+    expect(silentErr.code).toBe('MANIFEST_EPOCH_DISAGREES');
+    expect(silentErr.message).toContain('does not extend');
+    expect(silentErr.message).toContain('epoch 1');
+    expect(silentErr.message).toContain('names nothing');
+    expect((await silent.session.manifest()).epk).toBe(2);
+    expect(silent.calls()).toBe(2);
+  });
+
+  it('refuses a chain that keeps the epochs it holds and declares one of them under another key', async () => {
+    // Not a dropped row but a replaced one, which the rule names in the same breath: two statements of epoch 2
+    // that disagree about which key signed it are the disagreement `MANIFEST_EPOCH_DISAGREES` already means, and
+    // a client that adopted the second would verify a retired key's receipts against a stranger's public half.
+    const { session, calls } = sessionAcross([JOURNALED_TWO, REPLACED_SECOND_ROW]);
+    await session.manifest();
+    const err = await refusal(session.refreshManifest());
+    expect(err.code).toBe('MANIFEST_EPOCH_DISAGREES');
+    expect(err.message).toContain('does not extend');
+    expect(err.message).toContain('another key or start');
+    expect(err.message).toContain('epoch 2');
+    expect((await session.manifest()).keys.map((key) => key.kid)).toEqual([
+      toHex(RECEIPT_KEY.kid),
+      toHex(ROTATED_KEY.kid),
+    ]);
+    expect(calls()).toBe(2);
   });
 });

@@ -711,12 +711,34 @@ epoch is a stale answer at this route rather than a rotation, and adopting it wo
 windows the client has already been given. The refusal is `MANIFEST_EPOCH_DISAGREES` and the held document
 stays in place.
 
-Two limits come with the rule. No clock is ordered against: a reader's clock can be set back, and a
+**A refresh cannot shorten the history a client holds either.** The ordering member compares one number, and a
+deployment started on a fresh volume raises that number while its journal remembers nothing of the epochs before
+it. The document such a volume serves is well formed on its own terms: each row digests the rows above it *in
+that document*, the first states the digest of no entries, and the chain check above passes over it. So
+`refreshManifest` weighs the served chain against the chain held as well, and adopts the document only when every
+epoch-shaped entry the client has adopted appears in it at the same position of the chain, carrying the same
+`kid`, `publicKey`, `epk`, `validFrom` and `prev`. The served chain may add entries above those; it may not drop
+one, move one, or re-declare one under another key. The refusal is again `MANIFEST_EPOCH_DISAGREES`, and it
+names the epochs that stopped being declared, because two statements of one rotation that disagree is the
+refusal that code already carries. A client that has adopted no history enforces nothing here, which is the case
+a deployment meets the first time anyone reads it: a fresh volume's one-entry history states the genesis digest
+and a fresh client adopts it, because a client that refused it would be a client no new deployment could ever
+use.
+
+What no document states is whether an epoch it omits was retired or never existed. Section 4.7 records that a
+retired seed re-namespaces every receipt id at once, so a deployment drops a retired epoch from its served
+history because the volume it runs on recorded no such entry, while a client refuses the same disappearance
+because it holds receipts signed inside that epoch's window: two different reasons, and a reader can tell
+neither from the document alone, since the chain says only that the rows in hand agree with each other. That is
+why the rule is written against the history the client holds rather than as a judgement about the deployment,
+and why a client with no history stays silent instead of guessing.
+
+Two limits come with the rules. No clock is ordered against: a reader's clock can be set back, and a
 deployment's `validFrom` values are its own choice of instant, so neither says which of two documents a client
 may adopt. And no member orders two manifests inside one epoch, which is why a served document at the epoch
-held is adopted: both state the same current epoch, and the document carries nothing that says which the
-deployment wrote first. A client holding no document, because it never read or because its read failed, has no
-floor to compare against and adopts what arrives.
+held that carries the held history forward is adopted: both state the same current epoch, and the document
+carries nothing that says which the deployment wrote first. A client holding no document, because it never read
+or because its read failed, has no floor to compare against and no history to extend, and adopts what arrives.
 
 ### 4.5 Attestation evidence
 
