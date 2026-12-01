@@ -61,6 +61,10 @@ describe('the intake guard, as arithmetic', () => {
     const refusal = intakeGuardRefusal(atTheBound, held(BOUND));
     expect(refusal).toEqual({
       retained: 4,
+      // No claim was handed to this reading either, which is the state a caller that asks about a
+      // stored set on a quiet process is in: the threshold, the count and the sentence all weigh the
+      // retained set alone.
+      reserved: 0,
       refusesAt: 4,
       bound: 4,
       spanSeconds: 0,
