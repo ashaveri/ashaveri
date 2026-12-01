@@ -69,7 +69,8 @@ export interface VerifiedCompletion {
 }
 
 /**
- * Tracks one gateway endpoint: caches its deployment manifest, resolves the
+ * Tracks one gateway endpoint: caches its deployment manifest, which `refreshManifest` re-reads under an
+ * ordering rule that refuses an older document, resolves the
  * receipt signing key (pinned through the policy when one is set), and fetches
  * receipts and attestation documents with a short retry window for gateways
  * that publish them just after the response body finishes.
@@ -111,6 +112,41 @@ export class GatewaySession {
    */
   manifestAuthentication(): Promise<ManifestAuthentication> {
     return this.readManifest().then((read) => read.authentication);
+  }
+
+  /**
+   * Read the manifest route again, and adopt the answer only if it cannot be older than the one held.
+   *
+   * The rule, stated where it runs: a served manifest whose `epk` is below the `epk` of a read that
+   * succeeded here is refused, because a gateway publishes the epoch it was started with and never lowers
+   * it, so such a document is a stale answer at that route rather than a rotation, and adopting it would
+   * retire keys and epoch windows this client has already been given.
+   *
+   * Two things the rule does not claim, both of them limits of the document rather than of this method. The
+   * served epoch is read by the same reader a first read uses, so a seal is authenticated before any
+   * ordering is weighed, and a document this policy cannot attribute never reaches the comparison. And no
+   * member orders two manifests inside one epoch, so a served document at the epoch held is adopted: the
+   * deployment stamps both under that epoch, and the client cannot be told which the deployment wrote first.
+   */
+  async refreshManifest(): Promise<DeploymentManifest> {
+    const held = await this.heldManifest();
+    const read = await this.fetchManifest();
+    if (held !== undefined && read.manifest.epk < held.epk) {
+      throw new SdkError(
+        'MANIFEST_EPOCH_DISAGREES',
+        `the deployment manifest served now declares epoch ${read.manifest.epk}, below the epoch ${held.epk} this session already holds, so adopting it would move the deployment's stated rotation backwards`,
+      );
+    }
+    const installed = await this.installManifestRead(Promise.resolve(read));
+    return installed.manifest;
+  }
+
+  /** The manifest held by a read that answered, which is the floor a refresh is measured against. */
+  private heldManifest(): Promise<DeploymentManifest | undefined> {
+    const cached = this.manifestPromise;
+    return cached === undefined
+      ? Promise.resolve(undefined)
+      : cached.then((read) => read.manifest, () => undefined);
   }
 
   private readManifest(): Promise<ReadManifestResult> {
