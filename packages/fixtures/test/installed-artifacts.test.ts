@@ -26,6 +26,13 @@ import {
  * module the script resolved, resolved under that prefix rather than under this checkout. A pass therefore
  * attests to the bytes a stranger receives, which is the only artifact a publish cannot take back.
  *
+ * This file also rebuilds the workspace it tests, and that is a constraint on how it runs. Each `pnpm pack`
+ * executes that package's `prepack`, which is `pnpm run build`, and no `tsconfig` here sets `incremental`, so
+ * one pack truncates and rewrites every module under `dist/`. Other files in this package spawn children that
+ * import those modules, so a child started beside a pack can instantiate `dist/index.js` while the module it
+ * re-exports from is empty, and Node reports the missing names rather than a timeout. The package's `test`
+ * script runs this file in its own invocation so the two never share a moment.
+ *
  * Four things a consumer needs and a workspace link hides are checked here: that `pnpm pack` rewrote every
  * `workspace:` sibling range into a version an installer can act on, since npm implements no such protocol;
  * that the tarball carries the built entry points and the normative CDDL and JSON twins its own `files` list

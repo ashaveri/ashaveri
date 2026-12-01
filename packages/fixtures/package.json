@@ -34,7 +34,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepack": "pnpm run build",
-    "test": "vitest run",
+    "test": "vitest run test/installed-artifacts.test.ts && vitest run --exclude test/installed-artifacts.test.ts",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
     "generate": "node scripts/generate.ts",
