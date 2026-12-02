@@ -2,9 +2,11 @@ import {
   generateSigningKey,
   hashRequest,
   issueReceipt,
+  manifestPrevDigest,
   sealDeploymentManifest,
   signingKeyFromSeed,
   toHex,
+  type ManifestChainRow,
   type ReceiptPayload,
   type SigningKey,
 } from '@ashaveri/receipt';
@@ -40,6 +42,10 @@ export const MANIFEST_KEY: SigningKey = signingKeyFromSeed(
 export const ROTATED_KEY: SigningKey = signingKeyFromSeed(
   hashRequest(new TextEncoder().encode('ashaveri-test-rotated-receipt-key')),
 );
+/** A third key, live in a later rotation: the third epoch's receipt signer. */
+export const THIRD_RECEIPT_KEY: SigningKey = signingKeyFromSeed(
+  hashRequest(new TextEncoder().encode('ashaveri-test-third-rotated-receipt-key')),
+);
 /** A stranger's key, generated rather than derived, for the cases where somebody else's seal must not pass. */
 export const STRANGER_KEY: SigningKey = generateSigningKey();
 
@@ -62,17 +68,45 @@ export interface ManifestShape {
   readonly iss?: string;
 }
 
-/** The document, with the members a case moves. An absent `keys` is the one key this deployment signs with. */
+/**
+ * The document, with the members a case moves. An absent `keys` is the one key this deployment signs with.
+ *
+ * A `keys[]` entry that names an epoch and a start is handed the digest of the entries above it here, because
+ * that is what a deployment does: `gateway/src/server.ts` fills the member as it maps its journal, and a suite
+ * that retyped it entry by entry would be a second writer whose typos the reader would then be refusing. A
+ * case that means to state its own digest, wrong or missing, says so by carrying a `prev` of its own, and this
+ * leaves it alone: an explicit `prev: undefined` is the absence a shape case is asking about, because
+ * `JSON.stringify` writes no member for it.
+ */
 export function manifestDocument(shape: ManifestShape = {}): Record<string, unknown> {
   return {
     v: 1,
     iss: shape.iss ?? ISSUER,
     ins: INSTANCE,
     epk: shape.epoch ?? 0,
-    keys: shape.keys ?? [keyEntry(RECEIPT_KEY)],
+    keys: chainedKeys(shape.keys ?? [keyEntry(RECEIPT_KEY)]),
     models: [{ id: MODEL, wts: WEIGHTS }],
     meas: { tee: 'software', m: MEASUREMENT },
   };
+}
+
+/** The rows as a deployment publishes them: every declared entry digesting the declared entries above it. */
+function chainedKeys(entries: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  const above: ManifestChainRow[] = [];
+  return entries.map((entry) => {
+    const epk = entry['epk'];
+    const validFrom = entry['validFrom'];
+    if (typeof epk !== 'number' || typeof validFrom !== 'number') return { ...entry };
+    const row: ManifestChainRow = {
+      kid: String(entry['kid']),
+      publicKey: String(entry['publicKey']),
+      epk,
+      validFrom,
+    };
+    const prev = manifestPrevDigest(above);
+    above.push(row);
+    return Object.prototype.hasOwnProperty.call(entry, 'prev') ? { ...entry } : { ...entry, prev };
+  });
 }
 
 /** The bytes of a plain manifest, as this deployment has always served them. */

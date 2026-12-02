@@ -806,6 +806,13 @@ export interface SealedManifestVectorFile {
     contentType: string;
     reader: string;
     envelopeReader: string;
+    /** The digest a declared history states beside its first entry, written out so a port holds one number. */
+    genesisPrev: string;
+    /** The text that digest is taken over, and the members every row contributes to a digest, in order. */
+    genesisRendering: string;
+    chainMembers: string[];
+    chainRendering: string;
+    chainWriter: string;
     codes: string[];
     verdictFields: string[];
     authenticationFields: string[];

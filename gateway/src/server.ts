@@ -7,9 +7,11 @@ import {
   hashRequest,
   isEventStream,
   issueReceipt,
+  manifestPrevDigest,
   randomNonce,
   sealDeploymentManifest,
   type CollateralValidityAnchor,
+  type ManifestChainRow,
   type Marking,
   type MarkingScheme,
   type ReceiptPayload,
@@ -418,9 +420,13 @@ export interface ManifestJson {
   readonly epk: number;
   /**
    * The keys this deployment signs receipts with, and for a deployment that keeps an epoch journal the whole
-   * history of them. The two optional members travel together, as section 4.4 of `docs/receipt-spec.md`
-   * states, and a row that carries one without the other is a manifest that began declaring windows and
+   * history of them. The three optional members travel together, as section 4.4 of `docs/receipt-spec.md`
+   * states, and a row that carries one without the others is a manifest that began declaring windows and
    * stopped halfway: `parseManifest` refuses that document, and this build never writes one.
+   *
+   * `prev` is the digest of the rows above this one, over the four members a reader is handed. It is not the
+   * journal's own `prev`, which covers each entry's `stamped` declaration and so digests bytes this document
+   * does not serve.
    */
   readonly keys: readonly {
     kid: string;
@@ -428,9 +434,35 @@ export interface ManifestJson {
     publicKey: string;
     epk?: number;
     validFrom?: number;
+    prev?: string;
   }[];
   readonly models: readonly { id: string; wts: string }[];
   readonly meas: { tee: TeeKind; m: string };
+}
+
+/**
+ * The `keys[]` a journal publishes: every epoch this deployment served under, in the order it recorded them,
+ * each row stating the digest of the rows above it.
+ *
+ * The digest is taken over the four members a client is handed and nothing else, so a reader holding this
+ * document alone can walk it entry by entry: the first row states `manifestPrevDigest([])`, the constant
+ * section 4.4 writes out, and every later row states the rendering of the rows before it. A deployment that
+ * published a head instead would publish a number no reader could extend from what it already holds.
+ */
+function journaledKeys(entries: readonly EpochJournalEntry[]): ManifestJson['keys'] {
+  const above: ManifestChainRow[] = [];
+  return entries.map((entry) => {
+    const prev = manifestPrevDigest(above);
+    above.push({ kid: entry.kid, publicKey: entry.publicKey, epk: entry.epk, validFrom: entry.validFrom });
+    return {
+      kid: entry.kid,
+      alg: 'Ed25519',
+      publicKey: entry.publicKey,
+      epk: entry.epk,
+      validFrom: entry.validFrom,
+      prev,
+    };
+  });
 }
 
 function errorMessage(error: unknown): string {
@@ -1889,7 +1921,8 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
   // The document this deployment publishes about its own keys, in one of the two shapes a deployment can be
   // in. With a journal beside its store, the history in that journal is the document's `keys[]`: every epoch
   // this deployment has signed under, the key it held then, and the instant it began accepting signatures
-  // from that key. Without one, the manifest carries the single key this process stands on and states no
+  // from that key, each row digesting the rows above it so a reader can check the history entry by entry.
+  // Without one, the manifest carries the single key this process stands on and states no
   // window at all, which is what every deployment before the journal served and what a reader answers as
   // "this document declares no epochs" rather than as a key that has always been the key.
   //
@@ -1910,13 +1943,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
     keys:
       journal === undefined
         ? [{ kid: toHex(deployment.key.kid), alg: 'Ed25519', publicKey: toBase64Url(deployment.key.publicKey) }]
-        : journal.entries.map((entry: EpochJournalEntry) => ({
-            kid: entry.kid,
-            alg: 'Ed25519',
-            publicKey: entry.publicKey,
-            epk: entry.epk,
-            validFrom: entry.validFrom,
-          })),
+        : journaledKeys(journal.entries),
     models: deployment.models.map((model) => ({ id: model.id, wts: toHex(model.wts) })),
     meas: { tee: deployment.tee, m: toHex(deployment.measurement) },
   };

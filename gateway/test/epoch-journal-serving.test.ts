@@ -6,8 +6,11 @@ import {
   decodeSealedDeploymentManifest,
   generateSigningKey,
   hashRequest,
+  MANIFEST_GENESIS_PREV,
+  manifestPrevDigest,
   signingKeyFromSeed,
   toHex,
+  type ManifestChainRow,
   type SigningKey,
 } from '@ashaveri/receipt';
 import { mockDeployment, type Deployment } from '../src/deployment.js';
@@ -62,6 +65,27 @@ interface ServedRow {
   publicKey: string;
   epk?: number;
   validFrom?: number;
+  prev?: string;
+}
+
+/** The chain row of one key, stated from the key rather than from a served document. */
+function chainRowOf(key: SigningKey, epk: number, validFrom: number): ManifestChainRow {
+  return { kid: toHex(key.kid), publicKey: Buffer.from(key.publicKey).toString('base64url'), epk, validFrom };
+}
+
+/**
+ * The served rows as the chain takes them: the four members a reader holds, in published order.
+ *
+ * A row that states none of them is refused here rather than read as an empty field, because the absence is
+ * the fault the case is looking for and an `undefined` folded into a digest would be a digest of nothing.
+ */
+function chainRows(rows: readonly ServedRow[]): ManifestChainRow[] {
+  return rows.map((one) => {
+    if (one.epk === undefined || one.validFrom === undefined) {
+      throw new Error(`the served row ${one.kid.slice(0, 8)} states no epoch and no start, so it chains over nothing`);
+    }
+    return { kid: one.kid, publicKey: one.publicKey, epk: one.epk, validFrom: one.validFrom };
+  });
 }
 
 /** The client package's reader, reached from its build rather than copied into this package. */
@@ -175,6 +199,7 @@ describe('a served manifest that publishes the journal beside it', () => {
         publicKey: Buffer.from(key.publicKey).toString('base64url'),
         epk: 1,
         validFrom: FIRST_INSTANT,
+        prev: MANIFEST_GENESIS_PREV,
       },
     ]);
     // Read by the rules the client reads by: one declared window, and no end published for the highest epoch.
@@ -197,6 +222,7 @@ describe('a served manifest that publishes the journal beside it', () => {
         publicKey: Buffer.from(first.publicKey).toString('base64url'),
         epk: 1,
         validFrom: FIRST_INSTANT,
+        prev: MANIFEST_GENESIS_PREV,
       },
       {
         kid: toHex(second.kid),
@@ -204,6 +230,9 @@ describe('a served manifest that publishes the journal beside it', () => {
         publicKey: Buffer.from(second.publicKey).toString('base64url'),
         epk: 2,
         validFrom: SECOND_INSTANT,
+        // Stated over the key this deployment recorded first, not over the row this response carried: a
+        // position checked against the document it is checking would be the document agreeing with itself.
+        prev: manifestPrevDigest([chainRowOf(first, 1, FIRST_INSTANT)]),
       },
     ]);
     // The published window closes where the successor opens, and the successor has no end published: the upper
@@ -214,6 +243,45 @@ describe('a served manifest that publishes the journal beside it', () => {
       { epoch: 1, validFrom: FIRST_INSTANT, validTo: SECOND_INSTANT, kids: [toHex(first.kid)] },
       { epoch: 2, validFrom: SECOND_INSTANT, validTo: null, kids: [toHex(second.kid)] },
     ]);
+  });
+
+  it('chains every served entry to the rows above it, position by position, over three epochs', async () => {
+    const dir = await volume();
+    const first = signingKeyFromSeed(utf8('ashaveri-epoch-journal-chained-a'));
+    const second = signingKeyFromSeed(utf8('ashaveri-epoch-journal-chained-b'));
+    const third = signingKeyFromSeed(utf8('ashaveri-epoch-journal-chained-c'));
+    await boot(dir, first, 1, FIRST_INSTANT, true);
+    await boot(dir, second, 2, SECOND_INSTANT, true);
+    const rotated = await boot(dir, third, 3, THIRD_INSTANT, true);
+    const rows = servedKeys(await rotated.served());
+    expect(rows).toHaveLength(3);
+    const published = chainRows(rows);
+    // Each row digests the rows above it and nothing else, which is the whole of what a reader can recompute
+    // from the document in its hand: no second artifact, no journal, no ordering member outside `keys[]`.
+    expect(rows.map((one) => one.prev)).toEqual([
+      MANIFEST_GENESIS_PREV,
+      manifestPrevDigest(published.slice(0, 1)),
+      manifestPrevDigest(published.slice(0, 2)),
+    ]);
+  });
+
+  it('publishes a chain of its own, because a manifest serves no stamp declaration to digest', async () => {
+    const dir = await volume();
+    const first = signingKeyFromSeed(utf8('ashaveri-epoch-journal-chained-d'));
+    const second = signingKeyFromSeed(utf8('ashaveri-epoch-journal-chained-e'));
+    await boot(dir, first, 1, FIRST_INSTANT, true);
+    const rotated = await boot(dir, second, 2, SECOND_INSTANT, true);
+    const rows = servedKeys(await rotated.served());
+    expect(rotated.journal.entries).toHaveLength(2);
+    // Both chains start at the digest of an empty prefix, which is the same two characters whichever
+    // rendering is asked to write them, so the genesis position proves nothing about which of the two a row
+    // carries. The parting is at the second entry, where the journal's prefix is no longer empty: it digests
+    // the first entry's `stamped` declaration, a member this document does not serve, so a manifest that
+    // carried the file's value would state a digest of bytes no client was ever handed.
+    expect(rotated.journal.entries[0]!.prev).toBe(MANIFEST_GENESIS_PREV);
+    expect(rows[0]!.prev).toBe(MANIFEST_GENESIS_PREV);
+    expect(rows[1]!.prev).not.toBe(rotated.journal.entries[1]!.prev);
+    expect(rows[1]!.prev).toBe(manifestPrevDigest([chainRowOf(first, 1, FIRST_INSTANT)]));
   });
 
   it('admits a receipt of the superseded epoch through its window and answers one outside it', async () => {
@@ -311,6 +379,8 @@ describe('a served manifest that publishes the journal beside it', () => {
     });
     const document = response.json() as { keys: ServedRow[] };
     expect(document.keys).toHaveLength(1);
+    // Three members and no fourth: a row that names no epoch states no digest either, which is what keeps
+    // this the same document a reader met before the chain existed, parsed by the same rules.
     expect(Object.keys(document.keys[0]!).sort()).toEqual(['alg', 'kid', 'publicKey']);
     // No window is stated, so a reader falls to the weaker rule and says which one it used. This is the
     // document a deployment serves when it keeps no volume, and the state the journal replaces.

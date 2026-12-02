@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -11,6 +12,16 @@ import {
 } from '@ashaveri/receipt';
 import { MANIFEST_SIGNER_ROLE, loadSealedManifestVectors } from '../src/index.js';
 import { assertRowRoster, ROW_NAMING_FIELDS, unionMembers } from './doc-contract.js';
+
+/** One entry of a published manifest's `keys`, read as text so the digest below is over what a port holds. */
+type PublishedKey = {
+  kid?: string;
+  publicKey?: string;
+  epk?: number;
+  validFrom?: number;
+  prev?: string;
+  [member: string]: unknown;
+};
 
 /**
  * The published sealed-manifest suite, read back against the artifacts it names.
@@ -180,6 +191,94 @@ describe('the sealed deployment manifest vectors', () => {
     const open = file.vectors.find((one) => one.name === 'document-member-unknown-to-version-one');
     expect(open?.dropped?.length).toBeGreaterThan(0);
     expect(open?.verdict).toBe('verify-ok');
+  });
+
+  it('chains every published history from the rows alone, hashed outside this repository', () => {
+    /**
+     * The re-derivation a port owes its own implementation.
+     *
+     * Every `prev` in this file was written by `manifestPrevDigest` in `@ashaveri/receipt`, so checking the
+     * published digests against that function would be asking the writer to witness its own arithmetic. This
+     * rebuilds each one from the rendering the layout states, over the rows the row publishes, with Node's own
+     * hasher, and nothing imported: an agreement here is an agreement between two implementations of the
+     * sentence, which is the only thing a chain of digests is worth.
+     */
+    const render = (rows: readonly PublishedKey[]): string =>
+      JSON.stringify(rows.map((row) => Object.fromEntries(file.layout.chainMembers.map((member) => [member, row[member]]))));
+    const digest = (rows: readonly PublishedKey[]): string =>
+      createHash('sha256').update(render(rows), 'utf8').digest('hex');
+
+    const declared = file.vectors.filter((one) => one.parsed !== undefined);
+    let chainsRead = 0;
+    for (const one of declared) {
+      const keys = (one.parsed as { keys?: PublishedKey[] } | undefined)?.keys ?? [];
+      const history = keys.filter((row) => typeof row['epk'] === 'number' && typeof row['validFrom'] === 'number');
+      // A row that names no epoch states no digest either, and a document that mixes the two shapes never
+      // reaches a reading, so an accepted row's parsed keys are all one shape or the other.
+      if (history.length === 0) {
+        expect(keys.every((row) => row['prev'] === undefined), `${one.name} digests entries that name no epoch`).toBe(true);
+        continue;
+      }
+      expect(history.length, `${one.name} states a digest beside an entry that names no epoch`).toBe(keys.length);
+      chainsRead += 1;
+      const above: PublishedKey[] = [];
+      for (const row of history) {
+        const expected = above.length === 0 ? file.layout.genesisPrev : digest(above);
+        expect(row['prev'], `${one.name} digests ${String(above.length)} rows above an entry stating ${String(row['prev'])}`).toBe(expected);
+        above.push(row);
+      }
+    }
+    // The suite's whole reason for carrying a chain is that at least one published history has more than one
+    // entry to walk, so a regeneration that lost them all would leave this cell weighing nothing.
+    expect(chainsRead).toBeGreaterThanOrEqual(2);
+  });
+
+  it('names the chain, its rendering and its constant in all three places one rule is stated', () => {
+    /**
+     * The guard the brief's "all three move together" leaves behind.
+     *
+     * `manifest.cddl`, its JSON twin and section 4.4 of the specification state one rule in three documents,
+     * and two of the three are prose no code reads. A port that follows the prose rather than the parser
+     * inherits whatever the prose forgot to say, so each site is held here to name the member, to name the
+     * four members the rendering carries in the order the layout states them, and to state the constant the
+     * vectors pin. This is the check that turns "the three sites moved" from an assertion in a commit note
+     * into a gate.
+     */
+    const section = (markdown: string, heading: string): string => {
+      const lines = markdown.split('\n');
+      const start = lines.indexOf(heading);
+      if (start < 0) throw new Error(`${heading} is not a heading in the document`);
+      const rest = lines.slice(start + 1);
+      const end = rest.findIndex((line) => line.startsWith('### '));
+      return (end < 0 ? rest : rest.slice(0, end)).join('\n');
+    };
+    const read = (path: string): string => readFileSync(fileURLToPath(new URL(`../../../${path}`, import.meta.url)), 'utf8');
+    const sites: Record<string, string> = {
+      [file.layout.format]: read(file.layout.format),
+      [file.layout.twin]: read(file.layout.twin),
+      'docs/receipt-spec.md section 4.4': section(read('docs/receipt-spec.md'), '### 4.4 Deployment manifest'),
+    };
+    const members = file.layout.chainMembers;
+    // The four members, in the order the rendering fixes them, with whatever punctuation and whichever
+    // "and" a site's prose happens to use between them. Matching the sequence rather than a sentence is the
+    // point: a site that swaps two members states a different digest, and prose that only says "the four
+    // members" says nothing a port can act on.
+    const sequence = new RegExp(
+      members.map((member) => member.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('[^A-Za-z0-9]{1,6}(?:and[^A-Za-z0-9]{1,6})?'),
+      'u',
+    );
+    for (const [name, text] of Object.entries(sites)) {
+      expect(text, `${name} states no \`prev\` member`).toContain('prev');
+      expect(text, `${name} names no rendering for the digest above an entry`).toContain('JSON.stringify');
+      expect(text, `${name} does not render the members in the order the layout states: ${members.join(', ')}`).toMatch(sequence);
+    }
+    // The constant is one number, and every site that lets a history begin states the same one the layout
+    // publishes, so an implementation reading any of the three begins where the vectors say it does.
+    expect(file.layout.genesisPrev).toBe(createHash('sha256').update('[]', 'utf8').digest('hex'));
+    expect(file.layout.genesisRendering).toContain('[]');
+    for (const [name, text] of Object.entries(sites)) {
+      expect(text, `${name} states no genesis digest for the first entry of a history`).toContain(file.layout.genesisPrev);
+    }
   });
 
   /**

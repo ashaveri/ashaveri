@@ -8,12 +8,14 @@ import {
   decodeReceipt,
   decodeSealedDeploymentManifest,
   hashRequest,
+  manifestPrevDigest,
   sealDeploymentManifest,
   signingKeyFromSeed,
   toBase64Url,
   toHex,
   verifyReceipt,
   verifySealedDeploymentManifest,
+  type ManifestChainRow,
   type ReceiptPayload,
   type SigningKey,
 } from '@ashaveri/receipt';
@@ -260,7 +262,7 @@ async function rehearse(): Promise<Rehearsal> {
       return { path: await write(dir, `${name}-manifest.cbor`, Buffer.from(bytes)), bytes };
     },
     async publishHistory(base, rows, epk, name) {
-      const document = JSON.stringify({ ...base, epk, keys: rows });
+      const document = JSON.stringify({ ...base, epk, keys: chainedRows(rows) });
       const bytes = new Uint8Array(sealDeploymentManifest(utf8(document), SEAL_KEY));
       return { path: await write(dir, `${name}-manifest.cbor`, Buffer.from(bytes)), bytes };
     },
@@ -340,6 +342,32 @@ function servedDocument(bytes: Uint8Array): ServedDocument {
 /** One published row: the served row whole, beside the epoch it signed under and when that opened. */
 function windowedRow(row: ServedRow, epoch: number, validFrom: number): Record<string, unknown> {
   return { kid: row.kid, alg: row.alg, publicKey: row.publicKey, epk: epoch, validFrom };
+}
+
+/**
+ * The history as a deployment would publish it: each entry naming an epoch also naming the digest of the
+ * declared entries above it, and an entry naming no epoch carrying no digest either.
+ *
+ * `gateway/src/server.ts` fills this member as it maps its journal, so a rehearsal that published epochs with
+ * no digests was publishing a document no deployment serves, which the reader refuses. The case that means to
+ * publish a broken chain says so by stating a `prev` of its own, and this leaves a row it was handed alone: an
+ * explicit absence is a claim about the document, and quietly completing it would be the rehearsal deciding
+ * what its own case meant.
+ */
+function chainedRows(rows: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  const above: ManifestChainRow[] = [];
+  return rows.map((entry) => {
+    const epk = entry['epk'];
+    const validFrom = entry['validFrom'];
+    const kid = entry['kid'];
+    const publicKey = entry['publicKey'];
+    if (typeof epk !== 'number' || typeof validFrom !== 'number') return { ...entry };
+    if (typeof kid !== 'string' || typeof publicKey !== 'string') return { ...entry };
+    if (Object.prototype.hasOwnProperty.call(entry, 'prev')) return { ...entry };
+    const prev = manifestPrevDigest(above);
+    above.push({ kid, publicKey, epk, validFrom });
+    return { ...entry, prev };
+  });
 }
 
 /**
