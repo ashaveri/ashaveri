@@ -1306,6 +1306,38 @@ who names nothing gets the default set, which admits every version the package p
 means to read fewer narrows that set, and `ashaveri verify-receipt --accept-version` carries the same
 choice to the command edge.
 
+#### What a streamed response holds, and when it is proven
+
+A completion read from a socket arrives before any digest of it can exist, because `res` is a hash of the
+whole body and section 3.1's line rule is what says where one item of that body ended. So text handed to
+the caller during iteration is text this client has read and not yet proven: it stays provisional until
+iteration ends and `receipt` settles, and under `strict` until `attestation` settles with it. A caller
+that breaks out of iteration cancels the response, and both promises answer null, because nothing
+complete was verified and a null is that statement rather than a silence.
+
+The frames the client yields come off the same walk that issues the receipt's item digests, so the
+client, the gateway and an offline reader of the same bytes name the same items. A body framed in
+carriage returns, in line feeds, or in that pair together is one response to all three readers, and a
+narrower split at the client is a refusal of bytes the receipt attests, which is the disagreement this
+rule closes.
+
+Two bounds are stated when the client is built and refused when a response passes them:
+`streamLimits.maxBytes` on the bytes of the body, counted as each read arrives, and
+`streamLimits.maxEvents` on the `data:` frames yielded. Both are required and neither has a shipped
+default, since a bound nobody stated is no bound, and a client built without one is refused at
+construction rather than streaming uncapped. Passing either raises `SdkError` code
+`STREAM_LIMIT_EXCEEDED`, which [error-codes.md](error-codes.md) carries: it rejects the iterator and
+settles both promises to the same refusal, so a refusal never leaves a caller holding an unsettled
+verification, and the frames inside the bound are handed out before it lands.
+
+A response's bytes are kept only where a digest of them is going to be taken over them. Under `off` the
+client mints no nonce of its own and hashes nothing, and a response that arrives with no receipt header
+names nothing to verify against, so in both cases the chunks are framed, handed out and dropped: what a
+stream proving nothing retains is the one frame section 3.1 leaves an open line to, not the body it was
+read after. A mode that does mean to verify keeps every byte inside its bound, because steps 1 through 8
+recompute `res` over those bytes rather than over a count of them, and a body dropped as it was read
+could be attested but not checked.
+
 ### 5.2 Record framing and chain recomputation
 
 Everything above verifies one receipt at a time. A reader holding a pack, many receipts gathered

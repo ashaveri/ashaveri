@@ -90,6 +90,13 @@ export type SdkErrorCode =
   // gateway's connect, first-byte or idle bounds. The message names the bound that fired.
   | 'UPSTREAM_TIMEOUT'
   | 'NOT_RECEIPTED'
+  // A streamed response that carried more than the bound this client was built with, stated as
+  // `streamLimits`. Beside `NOT_RECEIPTED` rather than under `GATEWAY_ERROR`, because the caller's act
+  // differs: an unreceipted response is a deployment that issued nothing to retry, and this is a response
+  // that may be perfectly receipted and is still more than this caller agreed to read. One code covers
+  // both bounds because the act around either is the same one, and the message names which bound fired,
+  // the number it names and how much arrived.
+  | 'STREAM_LIMIT_EXCEEDED'
   // A request this wrapper cannot put a receipt on before it goes out. `NOT_RECEIPTED` is the gateway's
   // answer about a response; this one is the client's answer about its own bytes, and the two are not one
   // code because the acts differ: that is a deployment that issued nothing, this is a request that was

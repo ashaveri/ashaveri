@@ -11,6 +11,7 @@ import { SdkError } from '../src/errors.js';
 import { CREDENTIAL_ENV, authorizedFetch, credentialFromEnv, type AshaveriCredential } from '../src/auth.js';
 import { AshaveriClient } from '../src/client.js';
 import { buildGateway, CredentialStore, newPopCredential, openMemoryAccessLog } from '@ashaveri/signerd';
+import { TEST_STREAM_LIMITS } from './mock-gateway.js';
 
 const SEED = new Uint8Array(32).fill(11);
 const CREDENTIAL: AshaveriCredential = { kind: 'pop', id: 'sdk-test-1', privateKey: SEED };
@@ -319,6 +320,7 @@ describe('AshaveriClient transport', () => {
       return new Response(JSON.stringify({ error: { message: 'the transport stops here' } }), { status: 500 });
     };
     const client = new AshaveriClient({
+      streamLimits: TEST_STREAM_LIMITS,
       baseUrl: 'https://gw.example/v1',
       fetch: capture,
       credential: { kind: 'pop', id: 'svc-1', privateKey: CLIENT_SEED },
@@ -334,7 +336,7 @@ describe('AshaveriClient transport', () => {
       seen = new Headers(init?.headers);
       return new Response(JSON.stringify({ error: { message: 'the transport stops here' } }), { status: 500 });
     };
-    const client = new AshaveriClient({ baseUrl: 'https://gw.example/v1', fetch: capture });
+    const client = new AshaveriClient({ streamLimits: TEST_STREAM_LIMITS, baseUrl: 'https://gw.example/v1', fetch: capture });
     await expect(client.chat.completions.create({ messages: [{ role: 'user', content: 'hi' }] })).rejects.toThrow();
     expect(captured(seen).get('authorization')).toBeNull();
   });
@@ -353,6 +355,7 @@ describe('AshaveriClient against a credentialed gateway', () => {
     if (address === null || typeof address === 'string') throw new Error('the gateway did not bind a port');
     const base = `http://127.0.0.1:${String(address.port)}/v1`;
     const client = new AshaveriClient({
+      streamLimits: TEST_STREAM_LIMITS,
       baseUrl: base,
       credential: { kind: 'pop', id: 'client-test', privateKey: credential.privateKey },
     });
@@ -374,6 +377,7 @@ describe('AshaveriClient against a credentialed gateway', () => {
     const address = app.server.address();
     if (address === null || typeof address === 'string') throw new Error('the gateway did not bind a port');
     const client = new AshaveriClient({
+      streamLimits: TEST_STREAM_LIMITS,
       baseUrl: `http://127.0.0.1:${String(address.port)}/v1`,
       credential: { kind: 'pop', id: 'client-test', privateKey: credential.privateKey },
     });

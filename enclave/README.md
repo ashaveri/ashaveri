@@ -215,6 +215,7 @@ const client = new AshaveriClient({
   baseUrl: `${BASE}/v1`,
   verify: 'strict',
   policy: { issuers: ['dstack-<12 hex>'], measurements: { tdx: ['<96 hex>'] } },
+  streamLimits: { maxBytes: 1_048_576, maxEvents: 4_096 },
 });
 ```
 

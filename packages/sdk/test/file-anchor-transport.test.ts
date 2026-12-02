@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import OpenAI from 'openai';
 import { toHex, type VerifiedReceipt } from '@ashaveri/receipt';
 import { AshaveriClient, wrapOpenAI, type ChatCompletionParams } from '../src/index.js';
-import { createFakeGateway, FAKE_BASE_URL, FAKE_RECEIPT_ID, type FakeGateway } from './mock-gateway.js';
+import { createFakeGateway, FAKE_BASE_URL, FAKE_RECEIPT_ID, type FakeGateway, TEST_STREAM_LIMITS,
+} from './mock-gateway.js';
 
 /**
  * What a request body carries on its way to the receipt, measured rather than assumed.
@@ -150,7 +151,7 @@ describe('an unknown top-level member of the request body', () => {
 
   it('is written into the body this package builds, and the deployment reads past it', async () => {
     const gateway = createFakeGateway();
-    const client = new AshaveriClient({ baseUrl: FAKE_BASE_URL, fetch: gateway.fetch });
+    const client = new AshaveriClient({ streamLimits: TEST_STREAM_LIMITS, baseUrl: FAKE_BASE_URL, fetch: gateway.fetch });
     const result = await client.chat.completions.create(anchorParam());
     const arrived = receivedBody(gateway);
     expect(arrived).toBe(ANCHORED_BODY_TEXT);
@@ -165,7 +166,7 @@ describe('an unknown top-level member of the request body', () => {
 
   it('moves the request digest on its own, every other member of the body untouched', async () => {
     const gateway = createFakeGateway();
-    const anchored = new AshaveriClient({ baseUrl: FAKE_BASE_URL, fetch: gateway.fetch });
+    const anchored = new AshaveriClient({ streamLimits: TEST_STREAM_LIMITS, baseUrl: FAKE_BASE_URL, fetch: gateway.fetch });
     const withAnchor = await anchored.chat.completions.create(anchorParam());
     const bodyWithAnchor = receivedBody(gateway, 0);
     const withoutAnchor = await anchored.chat.completions.create({ model: 'fake-model', messages: MESSAGES });

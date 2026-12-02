@@ -19,6 +19,7 @@ import {
   FAKE_IAT,
   FAKE_PROMPT_TOKENS,
   FAKE_RECEIPT_ID,
+  TEST_STREAM_LIMITS,
 } from './mock-gateway.js';
 
 const MESSAGES = [{ role: 'user', content: 'hi' }];
@@ -33,6 +34,7 @@ function clientWith(gatewayOptions?: Parameters<typeof createFakeGateway>[0], bu
   const gateway = createFakeGateway(gatewayOptions);
   const policy = policyFromManifest(parseManifest(gateway.manifestJson));
   const client = new AshaveriClient({
+    streamLimits: TEST_STREAM_LIMITS,
     baseUrl: FAKE_BASE_URL,
     fetch: gateway.fetch,
     // The fake gateway stamps every receipt it signs at one fixed second, and a policy now brings
@@ -61,6 +63,7 @@ function clientWithStreamBody(
     return new Response(makeBody(completionSignal), response);
   };
   const client = new AshaveriClient({
+    streamLimits: TEST_STREAM_LIMITS,
     baseUrl: FAKE_BASE_URL,
     fetch: fetchImpl,
     nowMillis: () => (FAKE_IAT + 5) * 1000,
@@ -167,6 +170,7 @@ describe('AshaveriClient.create', () => {
 
   it('names an upstream timeout returned as a JSON refusal', async () => {
     const client = new AshaveriClient({
+      streamLimits: TEST_STREAM_LIMITS,
       baseUrl: FAKE_BASE_URL,
       fetch: async () => Response.json({
         error: { code: 'UPSTREAM_TIMEOUT', bound: 'connect', type: 'upstream_error', message: 'connect bound reached' },
@@ -428,6 +432,7 @@ describe('AshaveriClient.stream', () => {
 
   it('names an upstream timeout carried by a terminal stream event', async () => {
     const client = new AshaveriClient({
+      streamLimits: TEST_STREAM_LIMITS,
       baseUrl: FAKE_BASE_URL,
       fetch: async () => new Response(
         'data: {"error":{"code":"UPSTREAM_TIMEOUT","bound":"idle","type":"upstream_error","message":"idle bound reached"}}\n\n',
@@ -458,7 +463,7 @@ describe('AshaveriClient.stream', () => {
 describe('strict mode', () => {
   it('requires a policy', () => {
     const gateway = createFakeGateway();
-    expect(() => new AshaveriClient({ baseUrl: FAKE_BASE_URL, fetch: gateway.fetch, verify: 'strict' })).toThrow(
+    expect(() => new AshaveriClient({ streamLimits: TEST_STREAM_LIMITS, baseUrl: FAKE_BASE_URL, fetch: gateway.fetch, verify: 'strict' })).toThrow(
       SdkError,
     );
   });

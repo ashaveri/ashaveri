@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { FILE_ANCHOR_MEMBER_NAME, toHex, verifyFileAnchor } from '@ashaveri/receipt';
 import { AshaveriClient, fileAnchor } from '../src/index.js';
-import { createFakeGateway, FAKE_BASE_URL } from './mock-gateway.js';
+import { createFakeGateway, FAKE_BASE_URL, TEST_STREAM_LIMITS,
+} from './mock-gateway.js';
 
 /**
  * The claim a client writes about a file, and the body it writes it into.
@@ -130,7 +131,7 @@ describe('the two halves of one claim', () => {
 describe('a claim carried by a real request', () => {
   it('is inside the digest the receipt signs, while the file itself never reaches the wire', async () => {
     const gateway = createFakeGateway();
-    const client = new AshaveriClient({ baseUrl: FAKE_BASE_URL, fetch: gateway.fetch });
+    const client = new AshaveriClient({ streamLimits: TEST_STREAM_LIMITS, baseUrl: FAKE_BASE_URL, fetch: gateway.fetch });
     const member = fileAnchor(FILE, 'audio/wav');
     const result = await client.chat.completions.create({
       model: 'fake-model',
