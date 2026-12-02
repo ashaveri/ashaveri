@@ -69,7 +69,8 @@ export interface VerifiedCompletion {
 }
 
 /**
- * Tracks one gateway endpoint: caches its deployment manifest, resolves the
+ * Tracks one gateway endpoint: caches its deployment manifest, which `refreshManifest` re-reads under an
+ * ordering rule that refuses an older document, resolves the
  * receipt signing key (pinned through the policy when one is set), and fetches
  * receipts and attestation documents with a short retry window for gateways
  * that publish them just after the response body finishes.
@@ -89,7 +90,8 @@ export class GatewaySession {
   }
 
   /**
-   * The deployment manifest, fetched once and cached.
+   * The deployment manifest, fetched once and cached: a read that failed is not an answer about the
+   * deployment, so the next call fetches again.
    *
    * The bytes arrive in either of two shapes and both are read here: a sealed document is verified
    * before its contents are handed over, and a document this client cannot authenticate is handed
@@ -112,20 +114,75 @@ export class GatewaySession {
     return this.readManifest().then((read) => read.authentication);
   }
 
+  /**
+   * Read the manifest route again, and adopt the answer only if it cannot be older than the one held.
+   *
+   * The rule, stated where it runs: a served manifest whose `epk` is below the `epk` of a read that
+   * succeeded here is refused, because a gateway publishes the epoch it was started with and never lowers
+   * it, so such a document is a stale answer at that route rather than a rotation, and adopting it would
+   * retire keys and epoch windows this client has already been given.
+   *
+   * Two things the rule does not claim, both of them limits of the document rather than of this method. The
+   * served epoch is read by the same reader a first read uses, so a seal is authenticated before any
+   * ordering is weighed, and a document this policy cannot attribute never reaches the comparison. And no
+   * member orders two manifests inside one epoch, so a served document at the epoch held is adopted: the
+   * deployment stamps both under that epoch, and the client cannot be told which the deployment wrote first.
+   */
+  async refreshManifest(): Promise<DeploymentManifest> {
+    const held = await this.heldManifest();
+    const read = await this.fetchManifest();
+    if (held !== undefined && read.manifest.epk < held.epk) {
+      throw new SdkError(
+        'MANIFEST_EPOCH_DISAGREES',
+        `the deployment manifest served now declares epoch ${read.manifest.epk}, below the epoch ${held.epk} this session already holds, so adopting it would move the deployment's stated rotation backwards`,
+      );
+    }
+    const installed = await this.installManifestRead(Promise.resolve(read));
+    return installed.manifest;
+  }
+
+  /** The manifest held by a read that answered, which is the floor a refresh is measured against. */
+  private heldManifest(): Promise<DeploymentManifest | undefined> {
+    const cached = this.manifestPromise;
+    return cached === undefined
+      ? Promise.resolve(undefined)
+      : cached.then((read) => read.manifest, () => undefined);
+  }
+
   private readManifest(): Promise<ReadManifestResult> {
-    this.manifestPromise ??= (async () => {
-      let response: Response;
-      try {
-        response = await this.fetchImpl(`${this.baseUrl}/deployment-manifest`);
-      } catch (err) {
-        throw new SdkError('GATEWAY_ERROR', `cannot fetch deployment manifest: ${(err as Error).message}`);
-      }
-      if (!response.ok) {
-        throw new SdkError('GATEWAY_ERROR', `deployment manifest request failed with status ${response.status}`);
-      }
-      return readDeploymentManifest(new Uint8Array(await response.arrayBuffer()), this.options.policy);
-    })();
-    return this.manifestPromise;
+    return this.manifestPromise ?? this.installManifestRead(this.fetchManifest());
+  }
+
+  /**
+   * Put one read in front of the session and take it back out if it fails.
+   *
+   * A read that rejected states nothing about the deployment, so keeping it would turn one dropped socket
+   * into a permanent verdict for a client that lives for days; a read that resolved is the deployment's own
+   * statement and is kept, because a manifest is not a per-request nonce. The identity test is what lets a
+   * refresh install a newer read while an older attempt is still in flight: the stale attempt's failure
+   * must not undo the read that replaced it.
+   */
+  private installManifestRead(read: Promise<ReadManifestResult>): Promise<ReadManifestResult> {
+    const guarded = read.catch((err: unknown) => {
+      if (this.manifestPromise === guarded) this.manifestPromise = undefined;
+      throw err;
+    });
+    this.manifestPromise = guarded;
+    return guarded;
+  }
+
+  /** One fetch of the manifest route, authenticated by the reader that states what a seal is worth. */
+  private async fetchManifest(): Promise<ReadManifestResult> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}/deployment-manifest`);
+    } catch (err) {
+      throw new SdkError('GATEWAY_ERROR', `cannot fetch deployment manifest: ${(err as Error).message}`);
+    }
+    if (!response.ok) {
+      throw new SdkError('GATEWAY_ERROR', `deployment manifest request failed with status ${response.status}`);
+    }
+    return readDeploymentManifest(new Uint8Array(await response.arrayBuffer()), this.options.policy);
   }
 
   async receiptBytes(id: string): Promise<Uint8Array> {

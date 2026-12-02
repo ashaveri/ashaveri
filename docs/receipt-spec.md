@@ -646,6 +646,34 @@ unverified manifest can fail a check and cannot open one. A deployment that has 
 signing identity is therefore still verifiable by a client that pinned its receipt keys out of band, and a
 client that pinned nothing says so out loud instead of quietly believing what it read.
 
+#### Re-reading this document
+
+A client caches the answer at this route, because a manifest is a deployment's statement about itself rather
+than a per-request value. Two things can then go wrong at the cache, and they need opposite answers: a read
+that failed must not be kept, and a read that succeeds must not be replaced by an older one.
+
+**A failed read states nothing, so it is not kept.** A transport error and a non-2xx status at this route say
+only that this fetch did not reach the deployment, and either one is answered by the next call fetching again;
+a client that held onto the failure would be holding a verdict it was never given, for as long as it lives. A
+read that resolved is kept, and one fetch answers every use of the document by that client, including a caller
+that asks what the seal was worth after asking what the document said. Callers waiting on an attempt in flight
+share that attempt and are refused with it, so the retry rule costs no extra request.
+
+**A refresh cannot move a client to an older document.** `GatewaySession.refreshManifest` re-reads this route
+through the reader above, so a served document is authenticated before it is ordered, and adopts it only when
+its `epk` is not below the `epk` of the document the client holds. That is the ordering rule and the member it
+uses: a gateway publishes the epoch it was started with and never lowers it, so a document naming a lower
+epoch is a stale answer at this route rather than a rotation, and adopting it would retire keys and epoch
+windows the client has already been given. The refusal is `MANIFEST_EPOCH_DISAGREES` and the held document
+stays in place.
+
+Two limits come with the rule. No clock is ordered against: a reader's clock can be set back, and a
+deployment's `validFrom` values are its own choice of instant, so neither says which of two documents a client
+may adopt. And no member orders two manifests inside one epoch, which is why a served document at the epoch
+held is adopted: both state the same current epoch, and the document carries nothing that says which the
+deployment wrote first. A client holding no document, because it never read or because its read failed, has no
+floor to compare against and adopts what arrives.
+
 ### 4.5 Attestation evidence
 
 ```text
@@ -739,6 +767,41 @@ so the route discloses nothing about whether bytes exist for someone else. It an
 caller's credential could have minted the id, not whether the id exists. What the tag prefix reveals
 to a holder of the id, and what erasing the access log can and cannot undo around it, is treated in
 `docs/access-control.md`.
+
+#### When the signing seed retires
+
+The namespace key is an HKDF over the Ed25519 seed this process signs receipts with, derived once at
+start-up. A rotation hands the deployment a different seed, so the successor derives a different key, and
+from that moment every credential of the file has a different tag. Every id minted under the retired seed
+therefore carries a prefix this deployment can no longer reproduce for the credential that minted it: the
+fetch route refuses it at the tag check, before the store is asked, and the record behind it is left
+where it is.
+
+Three things follow, and a holder of an old receipt needs all three stated.
+
+- Which ids stop resolving: every id of the retired seed, for every credential, because one seed namespaces
+  the whole deployment. There is no partial retirement available at this route, and no id of the retired seed
+  resolves for any caller, including the credential that was given it.
+- What the holder is told: the refusal above, status 404 and the message `no receipt for id <id>`, the words
+  an id nobody ever minted earns. The route does not say that a rotation happened, that the bytes still
+  exist, or that their prefix came from a key this process no longer holds, because each of those sentences
+  would confirm something about an address the presenting credential cannot claim.
+- What does not stop working: the receipt itself. A holder who kept the bytes verifies them without this
+  deployment, against the key the manifest declares for the epoch they were signed in and inside the window
+  that epoch opens (section 4.4), so a retired seed costs the handle and not the proof. That is the reading
+  section 4.3 already asks of an id, "a handle rather than a proof", and the rotation is where it is paid.
+
+A restart under the seed the deployment already had changes nothing: the namespace is a function of the
+seed rather than of the process, so ids minted before a restart keep resolving. What re-namespaces is a
+different seed, and the two versioned constants the derivation mixes in, `RECEIPT_NAMESPACE_SALT` and
+`RECEIPT_NAMESPACE_INFO` in `gateway/src/access.ts`, carry the same consequence: changing either moves
+every id to a fresh namespace, which is a retirement arriving without a key having been rotated. An
+operator who needs a receipt to remain readable after a rotation takes the bytes before it, or takes the
+chain's own digests and recomputes, and does not count on the id.
+
+Nothing here makes a retired id resolve again, and that is deliberate: the alternative would be for a
+successor to keep deriving the tags of a seed it gave up, which is the retention of a retired private
+value the rotation was performed to end.
 
 ### 4.8 Weights manifest
 
