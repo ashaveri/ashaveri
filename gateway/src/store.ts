@@ -1718,9 +1718,51 @@ function keptBySuspension(
 }
 
 /**
+ * The records a read must not serve at `now`, which are the ones `prune` would take out of the index
+ * at that instant: the same walk over the same policy, run as a question rather than as an act.
+ *
+ * This serves an expiry and erases nothing. It deletes no byte, moves no tally and leaves the index
+ * standing, so a store that has taken no write since its period passed answers for its clock instead
+ * of for its last append, and the retirement figures keep reporting only the retirements the store
+ * actually performed. That separation is the point: the trim record a compaction writes attests an
+ * act on the file, and a reader cannot earn one by asking a question.
+ *
+ * The walk is cheap where it agrees with the index. `retire` stops at the first record the policy
+ * keeps, so a store inside its period asks once and gets an empty set back, and the cost of the
+ * reading is the size of what has aged out rather than the size of the retained set.
+ */
+function unservedIds(
+  entries: ReadonlyMap<string, { iat: number }>,
+  retention: ReceiptRetention | undefined,
+  now: number,
+  hold: HoldSuspension | undefined,
+): ReadonlySet<string> {
+  const { byAge, byCount } = retire(entries, retention, now, hold);
+  if (byAge.length === 0 && byCount.length === 0) {
+    return NOTHING_UNSERVED;
+  }
+  return new Set([...byAge, ...byCount]);
+}
+
+const NOTHING_UNSERVED: ReadonlySet<string> = new Set();
+
+/** The index less everything a reading of the policy at one instant gives up. */
+function* kept<T extends { iat: number }>(
+  entries: ReadonlyMap<string, T>,
+  unserved: ReadonlySet<string>,
+): Generator<T> {
+  for (const [id, where] of entries) {
+    if (!unserved.has(id)) yield where;
+  }
+}
+
+/**
  * Applies the policy, and the suspension a hold hands it, to the index and tallies what fell out of it.
  * Dropping from the index is what makes a receipt unserved; the bytes stay in the file until a
  * compaction takes them, which is the only rewrite this store ever performs.
+ *
+ * Retires, which is a different act from the reading above: this is where a receipt is given up, where
+ * the tally a trim record attests moves, and where the bytes become reachable by a compaction.
  *
  * The tally is held here rather than left to the trim run because retirement and compaction are not
  * the same moment: a reader asking what the store retired has to get an answer in between.
@@ -3130,9 +3172,15 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
       return serialized(async () => {
         try {
           const found = state.records.get(id);
+          // Asked at the read, because the index only moves on a write and a receipt past its period
+          // is not served while it waits there. Serving it is the reading's whole duty: the record
+          // keeps its bytes, its place in the index and its absence from the retirement tally.
+          if (found === undefined || unservedIds(state.records, retention, now(), hold).has(id)) {
+            return null;
+          }
           // The handle this read goes through is the store's own and outlives the read, so a caller
           // asking for one receipt pays a stat and a positioned read rather than an open and a close.
-          return found === undefined ? null : await readHeld(reader, state, path, scratch, found, id);
+          return await readHeld(reader, state, path, scratch, found, id);
         } finally {
           // Armed whether or not the record answered, because a refusal still leaves the handle open.
           readerGoesDownWhenIdle();
@@ -3147,6 +3195,10 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
       // keeping more receipts than one query may hold answers a walk over all of them regardless.
       const snapshot = state.records;
       const through = state.nextSeq;
+      // Fixed at the same instant as the snapshot, so a walk over an idle store serves the set its
+      // own clock states and a receipt that ages partway through the walk is not cut out from under a
+      // caller that was admitted the set before it left.
+      const unserved = unservedIds(snapshot, retention, now(), hold);
       return {
         async *[Symbol.asyncIterator](): AsyncIterator<StoredReceipt> {
           // One handle for the walk and nothing longer: opened by the first record this walk reads and
@@ -3170,6 +3222,9 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
                   const live: (readonly [string, Location])[] = [];
                   const slots: number[] = [];
                   for (const [at, [id]] of chunk.entries()) {
+                    // Given up by the policy at the instant this walk fixed its membership, so it is
+                    // skipped the way a record missing from the index is: no read, no yield, no byte.
+                    if (unserved.has(id)) continue;
                     const still = state.records.get(id);
                     if (still !== undefined) {
                       live.push([id, still]);
@@ -3194,7 +3249,8 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
                 });
                 for (const [at, [id, where]] of chunk.entries()) {
                   const receipt = read.bytes[at];
-                  // Retired by retention while this walk ran, which the window has already said it kept.
+                  // Either retired by retention while this walk ran or given up by the reading that
+                  // fixed its membership, and in both cases answered as the set the walk never held.
                   if (receipt !== null && receipt !== undefined) {
                     yield { id, iat: where.iat, receipt, claim: windowClaim(source, where.iat, from, to) };
                   }
@@ -3215,7 +3271,11 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
     },
 
     async window(): Promise<RetainedWindow> {
-      return windowOf(state.records.values());
+      // The set as this instant states it rather than as the last write left it. Two callers weigh
+      // this figure and neither of them writes: a retention manifest states what it reports as held,
+      // and the intake guard decides a completion on it, so an idle store has to answer for its clock
+      // or both of them report a duty that is no longer being honoured.
+      return windowOf(kept(state.records, unservedIds(state.records, retention, now(), hold)));
     },
 
     async retainedBySuspension(): Promise<number> {
@@ -3304,7 +3364,11 @@ export function openMemoryReceiptStore(options: {
     },
 
     async get(id) {
-      return entries.get(id)?.receipt ?? null;
+      // The same reading the file engine gives: a record past its period is not served while it is
+      // still held, and holding it is this engine's whole form of keeping.
+      const where = entries.get(id);
+      if (where === undefined || unservedIds(entries, retention, now(), hold).has(id)) return null;
+      return where.receipt;
     },
 
     range(from, to) {
@@ -3312,10 +3376,12 @@ export function openMemoryReceiptStore(options: {
       // serving bound sizes what the walk holds rather than what it serves.
       const snapshot = entries;
       const through = chainSeq;
+      const unserved = unservedIds(snapshot, retention, now(), hold);
       return {
         async *[Symbol.asyncIterator](): AsyncIterator<StoredReceipt> {
           for (const batch of servedBatches(snapshot.entries(), from, to, through, serving?.maxServedReceipts)) {
             for (const [id, where] of batch) {
+              if (unserved.has(id)) continue;
               yield {
                 id,
                 iat: where.iat,
@@ -3329,7 +3395,9 @@ export function openMemoryReceiptStore(options: {
     },
 
     async window() {
-      return windowOf(entries.values());
+      // The same reading the file engine gives, so a mock run rehearses the durable one instead of
+      // ageing on a different rule.
+      return windowOf(kept(entries, unservedIds(entries, retention, now(), hold)));
     },
 
     async retainedBySuspension() {
