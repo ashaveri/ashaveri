@@ -2,6 +2,7 @@ import { appendFile, open, readFile, rename, rm, truncate, type FileHandle } fro
 import type { Stats } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { decodeReceipt } from '@ashaveri/receipt';
 import { sha256 } from './digest.js';
 
 /**
@@ -556,9 +557,11 @@ export interface StoredReceipt {
 }
 
 /**
- * The source a store reads, as the store states it: a name, and how far its readings can be from the
- * instants they name. Null is not a small bound. It says nobody measured, and every report that carries
- * it has to say so rather than let the absence read as accuracy.
+ * A stamp's source, as that source is stated: a name, and how far its readings can be from the instants
+ * they name. A live store states the one it reads; a walk over a carried copy states the one each
+ * record's payload discloses, which is the same two fields read from a different witness. Null is not a
+ * small bound. It says nobody measured, and every report that carries it has to say so rather than let
+ * the absence read as accuracy.
  */
 export interface StampDeclaration {
   readonly name: string;
@@ -577,8 +580,11 @@ export interface StampDeclaration {
  * for": the stamp is further from both edges than the source's own resolution, so no reading of that
  * source could have put the record elsewhere. `at-edge` says the nearest edge is inside what the source
  * can resolve, so the record may or may not belong to the span and nothing in the store can say which.
- * `bound-unknown` says the source was never measured, which is neither of the two and is never reported
- * as a satisfied claim.
+ * `bound-unknown` says no bound of the source stands behind an edge verdict here: the source was never
+ * measured, which is the shipped case, or the record reached the reader inside a carried copy whose
+ * walk names the stamping source off the payload and holds no live reading of it to weigh an edge
+ * against. Either way this is neither of the two states above, and it is never reported as a satisfied
+ * claim.
  */
 export type WindowClaim =
   | { readonly state: 'inside-window'; readonly stamped: StampDeclaration }
@@ -3446,6 +3452,38 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
 }
 
 /**
+ * The source one record states it was stamped from, read off the bytes the caller is about to hold.
+ *
+ * `sd` is the issuance's own disclosure of where its `iat` came from, and a carried copy keeps that
+ * answer inside each record while it keeps none of the reading deployment's configuration, so the
+ * source beside a stamp on this path is the stamp's own. The view reaches `windowClaim` with a null
+ * bound: the disclosure states what the source said of itself where it was read, which is not a bound
+ * this inspection can weigh a window edge against, so the walk answers `bound-unknown` and the reading
+ * function is never reached. A payload this build's decoder refuses stops the walk at the record that
+ * carries it, naming it, rather than answering for it with a clock the record never saw: `get` still
+ * hands a caller those bytes, and the scan that settled the held set reads frames rather than payloads.
+ */
+function stampedSourceOf(receipt: Uint8Array, id: string): TimeSource {
+  let name: string;
+  try {
+    name = decodeReceipt(receipt).payload.sd.name;
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(
+      `record ${id} carries bytes this build cannot read a stamp source from, so an inspection of this ` +
+        `copy can state no claim for it rather than borrow one: ${reason}`,
+    );
+  }
+  return {
+    name,
+    uncertaintySeconds: null,
+    nowSeconds: () => {
+      throw new Error(`record ${id} states the source it was stamped from: an inspection reads no clock beside it`);
+    },
+  };
+}
+
+/**
  * Reads a receipt store directory as one, without becoming a store over it.
  *
  * An opening answers what a directory holds by writing to it: it takes the claim in
@@ -3558,13 +3596,14 @@ export async function inspectFileReceiptStore(options: {
             for (const batch of servedBatches(snapshot, from, to, through, undefined)) {
               for (const [id, where] of batch) {
                 walk ??= await open(path, 'r');
+                const receipt = await readReceipt(walk, where, id);
                 yield {
                   id,
                   iat: where.iat,
-                  receipt: await readReceipt(walk, where, id),
-                  // `windowClaim` reads no clock and no record: `bound-unknown` follows from the source
-                  // it is handed declaring no bound, so the name beside it is this reading's own.
-                  claim: windowClaim(HOST_CLOCK_SOURCE, where.iat, from, to),
+                  receipt,
+                  // The disclosure inside these bytes names the source that stamped them; this machine's
+                  // clock qualifies nothing about a record that travelled here from another deployment.
+                  claim: windowClaim(stampedSourceOf(receipt, id), where.iat, from, to),
                 };
               }
             }

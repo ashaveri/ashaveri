@@ -4,7 +4,9 @@ import { appendFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'nod
 import type { FileHandle } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { hashRequest, issueReceipt, signingKeyFromSeed, type ReceiptPayloadV1 } from '@ashaveri/receipt';
 import {
+  HOST_CLOCK_SOURCE,
   inspectFileReceiptStore,
   openFileReceiptStore,
   RECEIPT_OWNER_FILE,
@@ -13,6 +15,7 @@ import {
   RECEIPT_STORE_FILE,
   type ReceiptRecordKind,
   type ReceiptStoreReader,
+  type StoredReceipt,
 } from '../src/store.js';
 import { noteSpawn, spawnCeilingForCalls } from './support/spawn-budget.js';
 
@@ -102,9 +105,39 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return wrapped;
 });
 
-const RECEIPT = Uint8Array.from(Array.from({ length: 64 }, (_, i) => (i * 7) % 256));
-const OTHER_RECEIPT = Uint8Array.from(Array.from({ length: 48 }, (_, i) => (i * 11) % 256));
+/**
+ * One synthetic issuer, and the receipts it signs. Every record these cases carry is a document this
+ * build's decoder reads, because a walk over a copy states each record's own disclosure and reads it
+ * off the payload; bytes no decoder admits are their own case below, not an accident of the fixture.
+ * The disclosure names a source that is not this machine's clock, which is the pair a carried copy
+ * has to keep apart: the stamping source travelled inside the record, the reading machine is here.
+ */
+const fixtureKey = signingKeyFromSeed(hashRequest(Buffer.from('store-inspect:fixture')));
+const STAMPING_SOURCE = 'stratum clock';
 const STAMP = 1_780_000_000;
+
+function issuedReceipt(iat: number): Uint8Array {
+  const digest = hashRequest(Buffer.from(`store-inspect:${String(iat)}`));
+  const payload: ReceiptPayloadV1 = {
+    v: 1, iss: 'inspect-fixture', ins: 'copy-under-test', epk: 0, iat,
+    nce: new Uint8Array(16), req: digest, res: digest, mdl: 'inspect-model', wts: digest,
+    meas: { tee: 'software', m: digest },
+    att: { d: digest, ts: iat, url: 'mock://inspect-fixture' }, tok: { p: 1, c: 1 },
+    mk: { sch: 'none', d: hashRequest(new Uint8Array()) },
+    sd: { name: STAMPING_SOURCE, uncertaintySeconds: 3 },
+    cva: {
+      collateral: { presence: 'not-taken-in', reason: 'synthetic fixture' },
+      validity: { presence: 'not-taken-in', reason: 'synthetic fixture' },
+    },
+    itm: [{ t: iat, d: digest }],
+  };
+  return issueReceipt(payload, fixtureKey);
+}
+
+const RECEIPT = issuedReceipt(STAMP);
+const OTHER_RECEIPT = issuedReceipt(STAMP + 60);
+/** Bytes that chain, seal and serve, yet are no receipt this build's decoder admits. */
+const UNDECODABLE = Uint8Array.from(Array.from({ length: 64 }, (_, i) => (i * 7) % 256));
 /** Two durable appends and one child are the cost of these cases; none of them is a deadline. */
 const CASE_TIMEOUT = 15_000;
 const PROBE_DEADLINE_MS = 8_000;
@@ -384,6 +417,71 @@ describe('an inspection that cannot write', () => {
     }
     expect(walked, 'the walk stops where the bytes stop being whole').toEqual(['rcpt_01', 'rcpt_02']);
     expect(await readFile(file), 'reading the records left the tail behind').toEqual(bytes);
+  });
+
+  it('a copy\'s record states the clock that stamped it', { timeout: CASE_TIMEOUT }, async () => {
+    // A store opened on a source this process does not read, holding one record whose signed payload
+    // discloses that source. The copy travelled without the deployment's configuration, so the only
+    // place the stamping source still lives is the record's own disclosure, and that is the name the
+    // walk owes beside it: the machine reading the copy has its own clock and no say in this record's.
+    const source = await emptyDir();
+    const store = await openFileReceiptStore({
+      dir: source,
+      retention: { time: { name: STAMPING_SOURCE, uncertaintySeconds: 3, nowSeconds: () => STAMP } },
+    });
+    await store.put('rcpt_stratum', RECEIPT, STAMP);
+    const log = await readFile(join(source, RECEIPT_STORE_FILE));
+    const copy = await emptyDir();
+    await writeFile(join(copy, RECEIPT_STORE_FILE), log);
+
+    const reader = await inspected(copy);
+    const walked: StoredReceipt[] = [];
+    for await (const one of reader.range(STAMP - 10, STAMP + 10)) {
+      walked.push(one);
+    }
+
+    expect(walked.map((one) => one.id), 'the copy serves its one record').toEqual(['rcpt_stratum']);
+    expect(writeAttempts(), `the inspection asked for: ${probe.calls.join(', ')}`).toEqual([]);
+    const claim = walked[0]!.claim;
+    expect(claim.stamped.name, 'the name is the one the record states, not the reader\'s own clock').toBe(STAMPING_SOURCE);
+    expect(claim.stamped.name, 'the reading machine is not the stamping source').not.toBe(HOST_CLOCK_SOURCE.name);
+    expect(claim.state, 'an inspection weighs no edge against a source it cannot reach').toBe('bound-unknown');
+    expect(claim.stamped.uncertaintySeconds, 'the payload\'s bound is the source\'s claim there, not this walk\'s').toBeNull();
+  });
+
+  it('an unreadable record stops the walk naming it', { timeout: CASE_TIMEOUT }, async () => {
+    // A log holding bytes this build's decoder refuses: the record before it is still handed over with
+    // its own disclosure, the unreadable one refuses by name where the walk reaches it, and the
+    // inspection itself stands, because the bytes of every record remain reachable one at a time and
+    // the held set was settled by the scan rather than by any decode.
+    const source = await emptyDir();
+    const store = await openFileReceiptStore({ dir: source });
+    await store.put('rcpt_read', RECEIPT, STAMP);
+    await store.put('rcpt_blind', UNDECODABLE, STAMP + 1);
+    const log = await readFile(join(source, RECEIPT_STORE_FILE));
+    const copy = await emptyDir();
+    await writeFile(join(copy, RECEIPT_STORE_FILE), log);
+
+    const reader = await inspected(copy);
+    const walked: string[] = [];
+    let refusal: unknown = null;
+    try {
+      for await (const one of reader.range(STAMP - 10, STAMP + 10)) {
+        walked.push(one.id);
+      }
+    } catch (error) {
+      refusal = error;
+    }
+
+    expect(walked, 'the record proved before the unreadable one is still handed over').toEqual(['rcpt_read']);
+    expect(refusal, 'a record that cannot state its source is served with a borrowed one').toBeInstanceOf(Error);
+    expect((refusal as Error).message, 'the refusal names the record an operator has to go and read').toContain('rcpt_blind');
+    expect(Array.from((await reader.get('rcpt_blind'))!), 'the unreadable record keeps its own bytes').toEqual(Array.from(UNDECODABLE));
+    expect(await reader.window(), 'the held set is what the scan found, unreadable or not').toEqual({
+      from: STAMP,
+      to: STAMP + 1,
+      count: 2,
+    });
   });
 
   it(
