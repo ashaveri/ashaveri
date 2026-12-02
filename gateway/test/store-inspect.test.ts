@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { hashRequest, issueReceipt, signingKeyFromSeed, type ReceiptPayloadV1 } from '@ashaveri/receipt';
 import {
   HOST_CLOCK_SOURCE,
@@ -13,9 +14,12 @@ import {
   RECEIPT_OWNER_STALE_FILE,
   RECEIPT_SIDECAR_FILE,
   RECEIPT_STORE_FILE,
+  type ChainState,
   type ReceiptRecordKind,
   type ReceiptStoreReader,
+  type RetainedWindow,
   type StoredReceipt,
+  type StoreOpenReport,
 } from '../src/store.js';
 import { noteSpawn, spawnCeilingForCalls } from './support/spawn-budget.js';
 
@@ -29,11 +33,13 @@ import { noteSpawn, spawnCeilingForCalls } from './support/spawn-budget.js';
  *
  * A directory listing proves a write did not land; it cannot prove one was not attempted. A claim that
  * already names this process is answered by the claim helper without touching the volume at all, so a
- * reader that reached it and a reader that never looked leave the same listing. The wrapper below records
- * every call that could move a byte, including a create the volume refuses with `EEXIST` and a write on a
- * handle opened for writing, so reaching a writing primitive is a fact about this case's own record.
+ * reader that reached it and a reader that never looked leave the same listing. And an index written back
+ * as the bytes it already holds changes nothing a listing can see at all. The wrapper below therefore
+ * records every call that could move a byte, with the file each one was aimed at, from before a reader is
+ * constructed until after the case has stopped asking it questions: reaching a writing primitive is a
+ * fact about this case's own record, and a member of a reader is as much the reader as its construction.
  */
-const probe = vi.hoisted(() => ({ on: false, calls: [] as string[] }));
+const probe = vi.hoisted(() => ({ on: false, writes: [] as string[], reads: [] as string[] }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -47,11 +53,17 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     'write',
     'writeFile',
   ]);
+  /**
+   * The module-level calls that could change the volume. `lchmod` sits beside `chmod` because the two
+   * answer one question about two files, and a recorder missing one of them would let a reader that
+   * settled permissions on a copy report as a reader that only read it.
+   */
   const WRITE_FUNCTIONS = new Set([
     'appendFile',
     'chmod',
     'chown',
     'copyFile',
+    'lchmod',
     'lutimes',
     'mkdir',
     'rename',
@@ -63,42 +75,65 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     'utimes',
     'writeFile',
   ]);
-  const note = (call: string): void => {
+  /** Which file a call was aimed at: a name alone says something was asked, not what it was asked for. */
+  const target = (path: unknown): string => {
+    if (typeof path === 'string') {
+      return path;
+    }
+    if (path instanceof URL) {
+      return path.pathname;
+    }
+    return 'a handle';
+  };
+  const noteRead = (call: string): void => {
     if (probe.on) {
-      probe.calls.push(call);
+      probe.reads.push(call);
+    }
+  };
+  const noteWrite = (call: string): void => {
+    if (probe.on) {
+      probe.writes.push(call);
     }
   };
   const readFile = (async (path: Parameters<typeof actual.readFile>[0], options?: unknown) => {
-    note('readFile');
+    noteRead(`readFile(${target(path)})`);
     return actual.readFile(path, options as never);
   }) as typeof actual.readFile;
-  /** A handle that reports each write it is asked for and passes every read straight through. */
-  function watching(handle: FileHandle): FileHandle {
+  /** A handle that reports each write it is asked for, naming the file it was opened on, and passes every read through. */
+  function watching(handle: FileHandle, where: string): FileHandle {
     return new Proxy(handle, {
-      get(target, property, receiver) {
-        const value = Reflect.get(target, property, receiver);
+      get(holder, property) {
+        const value = Reflect.get(holder, property, holder);
         if (typeof value !== 'function') {
           return value;
         }
         if (WRITE_HANDLE_METHODS.has(String(property))) {
           return (...args: unknown[]) => {
-            note(`handle.${String(property)}`);
-            return (value as (...inner: unknown[]) => unknown).apply(target, args);
+            noteWrite(`handle.${String(property)}(${where})`);
+            return (value as (...inner: unknown[]) => unknown).apply(holder, args);
           };
         }
-        return value.bind(target);
+        return value.bind(holder);
       },
     });
   }
   const open = (async (path: Parameters<typeof actual.open>[0], flags?: string | number, mode?: string | number) => {
-    note(`open(${String(flags ?? 'r')})`);
-    return watching(await actual.open(path, flags, mode));
+    // `'r'` is the one flag that cannot move a byte. A flag this wrapper cannot read as `'r'` is counted
+    // as a write, which is the wrong side only about a reader that has already asked for one.
+    const flag = String(flags ?? 'r');
+    const call = `open(${flag}, ${target(path)})`;
+    if (flag === 'r') {
+      noteRead(call);
+    } else {
+      noteWrite(call);
+    }
+    return watching(await actual.open(path, flags, mode), target(path));
   }) as typeof actual.open;
   const wrapped = { ...actual, open, readFile } as typeof actual & Record<string, unknown>;
   for (const name of WRITE_FUNCTIONS) {
     const original = wrapped[name] as (...args: unknown[]) => unknown;
     wrapped[name] = (...args: unknown[]) => {
-      note(name);
+      noteWrite(`${name}(${target(args[0])})`);
       return original(...args);
     };
   }
@@ -115,6 +150,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const fixtureKey = signingKeyFromSeed(hashRequest(Buffer.from('store-inspect:fixture')));
 const STAMPING_SOURCE = 'stratum clock';
 const STAMP = 1_780_000_000;
+/** The bound the fixture's payloads disclose, wide enough that weighing it would move an edge verdict. */
+const DISCLOSED_BOUND = 3;
 
 function issuedReceipt(iat: number): Uint8Array {
   const digest = hashRequest(Buffer.from(`store-inspect:${String(iat)}`));
@@ -124,7 +161,7 @@ function issuedReceipt(iat: number): Uint8Array {
     meas: { tee: 'software', m: digest },
     att: { d: digest, ts: iat, url: 'mock://inspect-fixture' }, tok: { p: 1, c: 1 },
     mk: { sch: 'none', d: hashRequest(new Uint8Array()) },
-    sd: { name: STAMPING_SOURCE, uncertaintySeconds: 3 },
+    sd: { name: STAMPING_SOURCE, uncertaintySeconds: DISCLOSED_BOUND },
     cva: {
       collateral: { presence: 'not-taken-in', reason: 'synthetic fixture' },
       validity: { presence: 'not-taken-in', reason: 'synthetic fixture' },
@@ -143,6 +180,11 @@ const CASE_TIMEOUT = 15_000;
 const PROBE_DEADLINE_MS = 8_000;
 /** The unfinished record appended to a sealed log, long enough to carry a frame header and no body. */
 const TAIL_BYTES = 30;
+/** The period a bounded record states, and the kind those cases ask a copy under. */
+const BOUND_SECONDS = 90;
+const BOUNDED_KIND: ReceiptRecordKind = { kind: 'bounded', boundSeconds: BOUND_SECONDS };
+/** The child that writes a claim and goes, shared with the store suite's own gone-holder fixture. */
+const OWNER_PROBE = fileURLToPath(new URL('./support/store-owner-probe.mjs', import.meta.url));
 
 let created: string[] = [];
 let children: ReturnType<typeof spawn>[] = [];
@@ -154,35 +196,129 @@ async function emptyDir(): Promise<string> {
 }
 
 /**
- * What an inspection is held to: no call that could move a byte. `open(r)` and `readFile` are the only
- * readings this reader has a use for, since a handle opened to read cannot write.
+ * One inspection's worth of the attempt record, taken when the case has stopped asking it questions.
  *
- * The count is checked first on purpose. A recorder that was never reached by the module under test would
- * report no attempts and answer a clean case, so silence here is only evidence when the same run shows the
- * reads the inspection made.
+ * `writes` is what an inspection is held to: the set of calls that could have moved a byte, which a clean
+ * case answers empty and a dirty one fills in call by call, file by file. `open(r, ...)` and
+ * `readFile(...)` are the only readings this reader has a use for, since a handle opened to read cannot
+ * write, so `reads` is what makes an empty `writes` mean anything: a recorder holding none of the readings
+ * this inspection owes has watched nothing.
  */
-function writeAttempts(): string[] {
-  if (probe.calls.length === 0) {
-    throw new Error('the write recorder saw no call at all, so its silence is not evidence that none wrote');
+interface Watched {
+  readonly writes: string[];
+  readonly reads: string[];
+}
+
+/**
+ * Starts the watch on one inspection and leaves it open.
+ *
+ * Cleared here rather than at the end of the construction, because the fixture that built the directory
+ * writes on purpose, and everything this file is about happens after the reader is handed back.
+ */
+function startWatching(): void {
+  probe.writes = [];
+  probe.reads = [];
+  probe.on = true;
+}
+
+/** The record as it stands now, so a case that inspects twice holds each inspection to its own calls. */
+function watched(): Watched {
+  return { writes: [...probe.writes], reads: [...probe.reads] };
+}
+
+/**
+ * The two halves of a non-writing witness, in the order they have to be read.
+ *
+ * The write half is a set compared against the empty one. The read half is what makes it mean anything:
+ * `reached` names the reading this inspection owes, and a recorder holding none of it has not watched the
+ * reader at all, so an empty write set would then be the recorder's silence rather than the reader's
+ * doing. `'nothing'` is the honest answer for a refusal raised before the directory is touched, and the
+ * listing assertions beside it are what carry that case.
+ */
+function expectNoWrites(seen: Watched, dir: string, reached: 'the log' | 'the claim' | 'nothing'): void {
+  if (reached !== 'nothing') {
+    const owed = reached === 'the log'
+      ? `open(r, ${join(dir, RECEIPT_STORE_FILE)})`
+      : `readFile(${join(dir, RECEIPT_OWNER_FILE)})`;
+    expect(
+      seen.reads,
+      `the recorder holds none of the readings this inspection owes (${owed}), so its silence on writes is ` +
+        `not evidence: ${seen.reads.length === 0 ? 'nothing at all' : seen.reads.join(', ')}`,
+    ).toContain(owed);
   }
-  return probe.calls.filter((call) => call !== 'open(r)' && call !== 'readFile');
+  expect(seen.writes, `the reader attempted a write: ${seen.writes.join(', ')}`).toEqual([]);
+}
+
+/** Runs one inspection, watched from before it is built until the case stops reading from it. */
+async function inspected(dir: string, receiptKind?: ReceiptRecordKind): Promise<ReceiptStoreReader> {
+  startWatching();
+  return await inspectFileReceiptStore(receiptKind === undefined ? { dir } : { dir, receiptKind });
+}
+
+/**
+ * One inspection expected to refuse: the same watch, and the error handed back rather than thrown, so the
+ * case can read the code, the message and the attempt record of one and the same act.
+ */
+async function refusedInspection(dir: string, receiptKind?: ReceiptRecordKind): Promise<unknown> {
+  startWatching();
+  try {
+    await inspectFileReceiptStore(receiptKind === undefined ? { dir } : { dir, receiptKind });
+  } catch (error) {
+    return error;
+  }
+  return null;
+}
+
+/** What one reader answered, member by member, in the order an operator asks them. */
+interface MemberAnswers {
+  readonly got: (Uint8Array | null)[];
+  readonly window: RetainedWindow;
+  readonly head: Uint8Array;
+  readonly chain: ChainState;
+  readonly walked: StoredReceipt[];
+  readonly refusal: unknown;
+  readonly report: StoreOpenReport;
+}
+
+/**
+ * One call to every member of the reader, made while the watch is open.
+ *
+ * An interface is non-writing member by member or not at all. A case that stops at the construction has
+ * proved the entry point and nothing else: `get` and `range` read the file again after it, and `window`,
+ * `head`, `chainState` and `openReport` answer from what that reading left, so any of the six could ask
+ * for a byte to be moved and only this walk would show it. A refused walk keeps its error in `refusal`
+ * rather than losing the other five answers with it.
+ */
+async function driveMembers(
+  reader: ReceiptStoreReader,
+  ids: string[],
+  from: number,
+  to: number,
+): Promise<MemberAnswers> {
+  const got: (Uint8Array | null)[] = [];
+  for (const id of ids) {
+    got.push(await reader.get(id));
+  }
+  const window = await reader.window();
+  const head = await reader.head();
+  const chain = await reader.chainState();
+  const walked: StoredReceipt[] = [];
+  let refusal: unknown = null;
+  try {
+    for await (const one of reader.range(from, to)) {
+      walked.push(one);
+    }
+  } catch (error) {
+    refusal = error;
+  }
+  const report = await reader.openReport();
+  return { got, window, head, chain, walked, refusal, report };
 }
 
 /** The directory as an operator sees it: one entry per file, with the length that entry holds. */
 async function listing(dir: string): Promise<string[]> {
   const names = (await readdir(dir)).sort();
   return Promise.all(names.map(async (name) => `${name}=${String((await stat(join(dir, name))).size)}`));
-}
-
-/** Runs one inspection with the write recorder switched on for exactly its own calls. */
-async function inspected(dir: string, receiptKind?: ReceiptRecordKind): Promise<ReceiptStoreReader> {
-  probe.calls = [];
-  probe.on = true;
-  try {
-    return await inspectFileReceiptStore(receiptKind === undefined ? { dir } : { dir, receiptKind });
-  } finally {
-    probe.on = false;
-  }
 }
 
 /**
@@ -198,6 +334,34 @@ async function tornTailDir(dir: string): Promise<{ file: string; bytes: Buffer; 
   await appendFile(file, Buffer.alloc(TAIL_BYTES, 0xa5));
   const bytes = await readFile(file);
   return { file, bytes, length: bytes.length };
+}
+
+/**
+ * One synthetic store holding these ids under this kind, sealed by a real opening, and the log it wrote.
+ *
+ * A copy arrives with records an append sealed, so the fixture opens a directory to make them rather than
+ * writing frames by hand; the log is then carried to the directory a case reads, which is the state an
+ * operator is in. `stratum` opens the store on a source this process does not read, which is the pair the
+ * copy cases keep apart: the stamp's source lives in the payload, the clock here does not.
+ */
+async function sealedLog(
+  ids: string[],
+  options: { readonly receiptKind?: ReceiptRecordKind; readonly stratum?: boolean } = {},
+): Promise<{ log: Buffer; length: number }> {
+  const source = await emptyDir();
+  const stratum = { name: STAMPING_SOURCE, uncertaintySeconds: DISCLOSED_BOUND, nowSeconds: () => STAMP };
+  const store = await openFileReceiptStore(
+    options.receiptKind === undefined
+      ? options.stratum === true ? { dir: source, retention: { time: stratum } } : { dir: source }
+      : options.stratum === true
+        ? { dir: source, receiptKind: options.receiptKind, retention: { time: stratum } }
+        : { dir: source, receiptKind: options.receiptKind },
+  );
+  for (const [at, id] of ids.entries()) {
+    await store.put(id, at === 0 ? RECEIPT : OTHER_RECEIPT, STAMP + at * 60);
+  }
+  const log = await readFile(join(source, RECEIPT_STORE_FILE));
+  return { log, length: log.length };
 }
 
 /**
@@ -233,6 +397,34 @@ async function liveHolderPid(): Promise<number> {
   return pid;
 }
 
+/**
+ * The claim a dead process wrote, in its own bytes.
+ *
+ * The support probe opens a directory, files one record and exits, and `spawnSync` reaps it before this
+ * returns, so the pid the claim names is one this process can say has exited rather than one it has to
+ * hope has. The claim is handed over unedited: what a gateway left behind is the fixture, not a sentence
+ * this file writes about it.
+ */
+async function goneHolderClaim(): Promise<{ text: string; pid: number }> {
+  const dir = await emptyDir();
+  noteSpawn(PROBE_DEADLINE_MS);
+  const run = spawnSync(process.execPath, [OWNER_PROBE, dir, 'claim', 'rcpt_child'], {
+    encoding: 'utf8',
+    timeout: PROBE_DEADLINE_MS,
+    killSignal: 'SIGKILL',
+  });
+  const line = (run.stdout ?? '').trim();
+  expect(line, `the gone holder exited with ${String(run.status)}: stdout ${line}, stderr ${run.stderr}`).not.toBe('');
+  const answer = JSON.parse(line) as { pid: number; opened: boolean };
+  expect(answer.opened, 'the gone holder could not open its directory').toBe(true);
+  expect(answer.pid, 'a holder naming this process id says nothing about a gone writer').not.toBe(process.pid);
+  const text = await readFile(join(dir, RECEIPT_OWNER_FILE), 'utf8');
+  const fields = JSON.parse(text) as Record<string, unknown>;
+  expect(fields.pid, 'the probe left no claim naming itself').toBe(answer.pid);
+  expect(fields.host, 'a claim from another host is a different answer, and not this one').toBe(hostname());
+  return { text, pid: answer.pid };
+}
+
 /** One holder's claim, in the three fields the claim file carries. */
 function claimText(pid: number): string {
   return `${JSON.stringify({ pid, host: hostname(), claimedAt: new Date().toISOString() })}\n`;
@@ -252,7 +444,8 @@ function stopChild(child: ReturnType<typeof spawn>): Promise<void> {
 
 afterEach(async () => {
   probe.on = false;
-  probe.calls = [];
+  probe.writes = [];
+  probe.reads = [];
   const stopping = children;
   children = [];
   await Promise.all(stopping.map(stopChild));
@@ -267,26 +460,24 @@ describe('an inspection that cannot write', () => {
     const before = await listing(dir);
 
     const reader = await inspected(dir);
+    const seen = await driveMembers(reader, ['rcpt_absent'], 0, STAMP + 1_000);
+    const record = watched();
 
-    expect(writeAttempts(), `the inspection asked for: ${probe.calls.join(', ')}`).toEqual([]);
+    expectNoWrites(record, dir, 'the log');
     expect(await listing(dir), 'an inspection leaves an empty directory empty').toEqual(before);
     expect(await readdir(dir), 'no receipts.log was created').toEqual([]);
 
     // A missing log is answered with an empty log's figures, and none of them is a length this reader
-    // invented: it found no bytes and reports no bytes.
-    expect(await reader.window()).toEqual({ from: 0, to: 0, count: 0 });
-    expect(await reader.get('rcpt_absent')).toBeNull();
-    const head = await reader.head();
-    expect(Array.from(head)).toEqual(Array.from(new Uint8Array(32)));
-    const chain = await reader.chainState();
-    expect(Array.from(chain.anchor)).toEqual(Array.from(new Uint8Array(32)));
-    expect(chain.retired).toEqual({ byAge: 0, byCount: 0, trims: [] });
-    const walked: string[] = [];
-    for await (const one of reader.range(0, STAMP + 1_000)) {
-      walked.push(one.id);
-    }
-    expect(walked).toEqual([]);
-    expect(await reader.openReport()).toEqual({
+    // invented: it found no bytes and reports no bytes. Every one of the six members answered above, so
+    // the empty write set covers the reads as well as the opening.
+    expect(seen.window).toEqual({ from: 0, to: 0, count: 0 });
+    expect(seen.got[0], 'a record no log holds is not served from anywhere').toBeNull();
+    expect(Array.from(seen.head)).toEqual(Array.from(new Uint8Array(32)));
+    expect(Array.from(seen.chain.anchor)).toEqual(Array.from(new Uint8Array(32)));
+    expect(seen.chain.retired).toEqual({ byAge: 0, byCount: 0, trims: [] });
+    expect(seen.walked.map((one) => one.id), 'a walk over nothing is an empty walk, not a refusal').toEqual([]);
+    expect(seen.refusal).toBeNull();
+    expect(seen.report).toEqual({
       bytesBefore: 0,
       bytesAfter: 0,
       partialTailBytes: 0,
@@ -304,33 +495,33 @@ describe('an inspection that cannot write', () => {
     await writeFile(join(bare, RECEIPT_STORE_FILE), Buffer.alloc(0));
 
     const missing = await inspected(absent);
-    const missingAttempts = writeAttempts();
-    const missingReport = await missing.openReport();
-    const missingWindow = await missing.window();
+    const missingSeen = await driveMembers(missing, ['rcpt_absent'], 0, STAMP + 1_000);
+    const missingRecord = watched();
 
     const empty = await inspected(bare);
-    const emptyAttempts = writeAttempts();
-    const emptyReport = await empty.openReport();
-    const emptyWindow = await empty.window();
+    const emptySeen = await driveMembers(empty, ['rcpt_absent'], 0, STAMP + 1_000);
+    const emptyRecord = watched();
 
-    expect(missingAttempts, 'the inspection of an absent log asked to write').toEqual([]);
-    expect(emptyAttempts, 'the inspection of an empty log asked to write').toEqual([]);
-    expect(missingWindow, 'a log that is not there holds nothing').toEqual({ from: 0, to: 0, count: 0 });
-    expect(missingReport, 'a log that is not there moved no bytes and took no claim').toEqual({
+    expectNoWrites(missingRecord, absent, 'the log');
+    expectNoWrites(emptyRecord, bare, 'the log');
+    expect(missingSeen.window, 'a log that is not there holds nothing').toEqual({ from: 0, to: 0, count: 0 });
+    expect(missingSeen.report, 'a log that is not there moved no bytes and took no claim').toEqual({
       bytesBefore: 0,
       bytesAfter: 0,
       partialTailBytes: 0,
       claim: 'not-taken',
     });
-    expect(emptyWindow, 'a log that is there and empty holds nothing').toEqual({ from: 0, to: 0, count: 0 });
-    expect(emptyReport, 'a log that is there and empty moved no bytes and took no claim').toEqual({
+    expect(emptySeen.window, 'a log that is there and empty holds nothing').toEqual({ from: 0, to: 0, count: 0 });
+    expect(emptySeen.report, 'a log that is there and empty moved no bytes and took no claim').toEqual({
       bytesBefore: 0,
       bytesAfter: 0,
       partialTailBytes: 0,
       claim: 'not-taken',
     });
-    expect(missingReport, 'the absent log is answered as the empty one, not apart from it').toEqual(emptyReport);
-    expect(missingWindow, 'the absent log answers the window the empty one answers').toEqual(emptyWindow);
+    expect(missingSeen.report, 'the absent log is answered as the empty one, not apart from it').toEqual(
+      emptySeen.report,
+    );
+    expect(missingSeen.window, 'the absent log answers the window the empty one answers').toEqual(emptySeen.window);
     expect(await readdir(absent), 'answering a directory that holds nothing created a file').toEqual([]);
     expect(await readdir(bare), 'answering an empty log left the log and no claim beside it').toEqual([
       RECEIPT_STORE_FILE,
@@ -338,7 +529,9 @@ describe('an inspection that cannot write', () => {
   });
 
   it('an inspect takes no claim', { timeout: CASE_TIMEOUT }, async () => {
-    // Real record bytes, sealed by an opening that has nothing to do with the directories below.
+    // Real record bytes, sealed by an opening that has nothing to do with the directories below, and torn
+    // at the end the way an interrupted gateway leaves one: a claim helper that reached this directory
+    // would have both written a claim and had a repair to make.
     const source = await emptyDir();
     await tornTailDir(source);
     const log = await readFile(join(source, RECEIPT_STORE_FILE));
@@ -350,16 +543,22 @@ describe('an inspection that cannot write', () => {
     const unheldBefore = await listing(unheld);
 
     const first = await inspected(unheld);
+    const unheldSeen = await driveMembers(first, ['rcpt_01', 'rcpt_missing'], STAMP - 1, STAMP + 600);
+    const unheldRecord = watched();
 
-    expect(writeAttempts(), `the inspection asked for: ${probe.calls.join(', ')}`).toEqual([]);
+    expectNoWrites(unheldRecord, unheld, 'the log');
     expect(
       await readdir(unheld),
       'a directory no one holds is still unheld after an inspection of it',
     ).toEqual([RECEIPT_STORE_FILE]);
     expect(await readFile(join(unheld, RECEIPT_STORE_FILE)), 'the log kept its bytes').toEqual(log);
-    expect((await first.openReport()).claim, 'an inspection reports the claim it did not take').toBe('not-taken');
-    expect(Array.from((await first.get('rcpt_01'))!)).toEqual(Array.from(RECEIPT));
-    expect(await listing(unheld), 'answering a question about the log claimed the directory instead').toEqual(unheldBefore);
+    expect(unheldSeen.report.claim, 'an inspection reports the claim it did not take').toBe('not-taken');
+    expect(Array.from(unheldSeen.got[0]!)).toEqual(Array.from(RECEIPT));
+    expect(unheldSeen.got[1], 'a record nobody filed is not answered from the configuration').toBeNull();
+    expect(unheldSeen.walked.map((one) => one.id)).toEqual(['rcpt_01', 'rcpt_02']);
+    expect(await listing(unheld), 'answering a question about the log claimed the directory instead').toEqual(
+      unheldBefore,
+    );
 
     // Then the case a listing cannot answer: the claim already names this process, so a reader that
     // reached the claim helper is answered `already-held` and moves no byte at all. Only the record of
@@ -371,15 +570,25 @@ describe('an inspection that cannot write', () => {
     const claimBefore = await readFile(join(held, RECEIPT_OWNER_FILE), 'utf8');
 
     const second = await inspected(held);
+    const heldSeen = await driveMembers(second, ['rcpt_02', 'rcpt_missing'], STAMP - 1, STAMP + 600);
+    const heldRecord = watched();
 
-    expect(writeAttempts(), `the inspection reached a writing primitive: ${probe.calls.join(', ')}`).toEqual([]);
+    expectNoWrites(heldRecord, held, 'the log');
+    expect(
+      heldRecord.reads,
+      'the reader that was refused a claim never read it, so its answer is not about the holder',
+    ).toContain(`readFile(${join(held, RECEIPT_OWNER_FILE)})`);
     expect(
       await readdir(held),
       `the takeover wrote ${RECEIPT_OWNER_STALE_FILE}`,
     ).toEqual(heldBefore.map((entry) => entry.split('=')[0]!));
-    expect(await readFile(join(held, RECEIPT_OWNER_FILE), 'utf8'), 'the holder was left named as it was').toBe(claimBefore);
-    expect((await second.openReport()).claim).toBe('not-taken');
-    expect(Array.from((await second.get('rcpt_02'))!)).toEqual(Array.from(OTHER_RECEIPT));
+    expect(await readFile(join(held, RECEIPT_OWNER_FILE), 'utf8'), 'the holder was left named as it was').toBe(
+      claimBefore,
+    );
+    expect(heldSeen.report.claim, 'a claim naming this process is still not one an inspection takes').toBe(
+      'not-taken',
+    );
+    expect(Array.from(heldSeen.got[0]!)).toEqual(Array.from(OTHER_RECEIPT));
   });
 
   it('an inspect leaves a partial tail in the file', { timeout: CASE_TIMEOUT }, async () => {
@@ -389,8 +598,10 @@ describe('an inspection that cannot write', () => {
     const indexBefore = await readFile(join(dir, RECEIPT_SIDECAR_FILE)).catch(() => null);
 
     const reader = await inspected(dir);
+    const seen = await driveMembers(reader, ['rcpt_01', 'rcpt_02'], STAMP - 1, STAMP + 600);
+    const record = watched();
 
-    expect(writeAttempts(), `the inspection asked for: ${probe.calls.join(', ')}`).toEqual([]);
+    expectNoWrites(record, dir, 'the log');
     expect(await readFile(file), 'the unfinished record is where the interrupted append left it').toEqual(bytes);
     expect((await stat(file)).size, 'no byte was cut from the end').toBe(length);
     expect(await listing(dir), 'the directory holds exactly the files it held before').toEqual(before);
@@ -401,7 +612,7 @@ describe('an inspection that cannot write', () => {
 
     // The account of a reader that cannot cut: the length it found is the length it left, and a tail it
     // read past and left in place is not a tail it moved.
-    expect(await reader.openReport()).toEqual({
+    expect(seen.report).toEqual({
       bytesBefore: length,
       bytesAfter: length,
       partialTailBytes: 0,
@@ -409,13 +620,14 @@ describe('an inspection that cannot write', () => {
     });
 
     // The sealed records are still answered, and the torn one is neither served nor counted.
-    expect(await reader.window()).toEqual({ from: STAMP, to: STAMP + 60, count: 2 });
-    expect(Array.from((await reader.get('rcpt_02'))!)).toEqual(Array.from(OTHER_RECEIPT));
-    const walked: string[] = [];
-    for await (const one of reader.range(STAMP - 1, STAMP + 600)) {
-      walked.push(one.id);
-    }
-    expect(walked, 'the walk stops where the bytes stop being whole').toEqual(['rcpt_01', 'rcpt_02']);
+    expect(seen.window).toEqual({ from: STAMP, to: STAMP + 60, count: 2 });
+    expect(Array.from(seen.got[1]!)).toEqual(Array.from(OTHER_RECEIPT));
+    expect(seen.walked.map((one) => one.id), 'the walk stops where the bytes stop being whole').toEqual([
+      'rcpt_01',
+      'rcpt_02',
+    ]);
+    expect(seen.head.length, 'the head is a digest, however the tail ended').toBe(32);
+    expect(seen.chain.retired.trims, 'a reader that retires nothing reports no retirements').toEqual([]);
     expect(await readFile(file), 'reading the records left the tail behind').toEqual(bytes);
   });
 
@@ -424,26 +636,20 @@ describe('an inspection that cannot write', () => {
     // discloses that source. The copy travelled without the deployment's configuration, so the only
     // place the stamping source still lives is the record's own disclosure, and that is the name the
     // walk owes beside it: the machine reading the copy has its own clock and no say in this record's.
-    const source = await emptyDir();
-    const store = await openFileReceiptStore({
-      dir: source,
-      retention: { time: { name: STAMPING_SOURCE, uncertaintySeconds: 3, nowSeconds: () => STAMP } },
-    });
-    await store.put('rcpt_stratum', RECEIPT, STAMP);
-    const log = await readFile(join(source, RECEIPT_STORE_FILE));
+    const { log } = await sealedLog(['rcpt_stratum'], { stratum: true });
     const copy = await emptyDir();
     await writeFile(join(copy, RECEIPT_STORE_FILE), log);
 
     const reader = await inspected(copy);
-    const walked: StoredReceipt[] = [];
-    for await (const one of reader.range(STAMP - 10, STAMP + 10)) {
-      walked.push(one);
-    }
+    const seen = await driveMembers(reader, ['rcpt_stratum'], STAMP - 10, STAMP + 10);
+    const record = watched();
 
-    expect(walked.map((one) => one.id), 'the copy serves its one record').toEqual(['rcpt_stratum']);
-    expect(writeAttempts(), `the inspection asked for: ${probe.calls.join(', ')}`).toEqual([]);
-    const claim = walked[0]!.claim;
-    expect(claim.stamped.name, 'the name is the one the record states, not the reader\'s own clock').toBe(STAMPING_SOURCE);
+    expectNoWrites(record, copy, 'the log');
+    expect(seen.walked.map((one) => one.id), 'the copy serves its one record').toEqual(['rcpt_stratum']);
+    const claim = seen.walked[0]!.claim;
+    expect(claim.stamped.name, 'the name is the one the record states, not the reader\'s own clock').toBe(
+      STAMPING_SOURCE,
+    );
     expect(claim.stamped.name, 'the reading machine is not the stamping source').not.toBe(HOST_CLOCK_SOURCE.name);
     expect(claim.state, 'an inspection weighs no edge against a source it cannot reach').toBe('bound-unknown');
     expect(claim.stamped.uncertaintySeconds, 'the payload\'s bound is the source\'s claim there, not this walk\'s').toBeNull();
@@ -463,25 +669,24 @@ describe('an inspection that cannot write', () => {
     await writeFile(join(copy, RECEIPT_STORE_FILE), log);
 
     const reader = await inspected(copy);
-    const walked: string[] = [];
-    let refusal: unknown = null;
-    try {
-      for await (const one of reader.range(STAMP - 10, STAMP + 10)) {
-        walked.push(one.id);
-      }
-    } catch (error) {
-      refusal = error;
-    }
+    const seen = await driveMembers(reader, ['rcpt_read', 'rcpt_blind'], STAMP - 10, STAMP + 10);
+    const record = watched();
 
-    expect(walked, 'the record proved before the unreadable one is still handed over').toEqual(['rcpt_read']);
-    expect(refusal, 'a record that cannot state its source is served with a borrowed one').toBeInstanceOf(Error);
-    expect((refusal as Error).message, 'the refusal names the record an operator has to go and read').toContain('rcpt_blind');
-    expect(Array.from((await reader.get('rcpt_blind'))!), 'the unreadable record keeps its own bytes').toEqual(Array.from(UNDECODABLE));
-    expect(await reader.window(), 'the held set is what the scan found, unreadable or not').toEqual({
+    expectNoWrites(record, copy, 'the log');
+    expect(seen.walked.map((one) => one.id), 'the record proved before the unreadable one is still handed over').toEqual(
+      ['rcpt_read'],
+    );
+    expect(seen.refusal, 'a record that cannot state its source is served with a borrowed one').toBeInstanceOf(Error);
+    expect((seen.refusal as Error).message, 'the refusal names the record an operator has to go and read').toContain(
+      'rcpt_blind',
+    );
+    expect(Array.from(seen.got[1]!), 'the unreadable record keeps its own bytes').toEqual(Array.from(UNDECODABLE));
+    expect(seen.window, 'the held set is what the scan found, unreadable or not').toEqual({
       from: STAMP,
       to: STAMP + 1,
       count: 2,
     });
+    expect(seen.report.claim, 'a record no decoder reads is still not a claim to take').toBe('not-taken');
   });
 
   it(
@@ -497,17 +702,10 @@ describe('an inspection that cannot write', () => {
       await writeFile(join(dir, RECEIPT_STORE_FILE), log);
       await writeFile(join(dir, RECEIPT_OWNER_FILE), claimText(pid));
       const before = await listing(dir);
+      const claimBefore = await readFile(join(dir, RECEIPT_OWNER_FILE), 'utf8');
 
-      let answer: unknown;
-      probe.calls = [];
-      probe.on = true;
-      try {
-        await inspectFileReceiptStore({ dir });
-      } catch (error) {
-        answer = error;
-      } finally {
-        probe.on = false;
-      }
+      const answer = await refusedInspection(dir);
+      const record = watched();
 
       expect(answer, 'the inspection served a directory another process is appending to').toBeInstanceOf(Error);
       expect((answer as { code?: string }).code, 'a live holder is refused by the code that names one').toBe(
@@ -518,9 +716,246 @@ describe('an inspection that cannot write', () => {
       expect(message, 'the holder is named by its process id').toContain(`process ${String(pid)}`);
       expect(message, 'a process id is a fact about one machine, so the refusal says which').toContain(hostname());
 
-      expect(writeAttempts(), `the refused inspection asked for: ${probe.calls.join(', ')}`).toEqual([]);
+      // The row for this code says the refusal is answered before the log is opened, and an attempt record
+      // is the only place that claim can be read: after this call there is no listing that differs.
+      expect(
+        record.reads,
+        'the refusal opened the log it says it refused before opening',
+      ).not.toContain(`open(r, ${join(dir, RECEIPT_STORE_FILE)})`);
+      expectNoWrites(record, dir, 'the claim');
       expect(await listing(dir), 'a refusal is the inspector stopping, not the holder being stopped').toEqual(before);
       expect(await readFile(join(dir, RECEIPT_STORE_FILE)), 'the log kept its bytes').toEqual(log);
+      expect(await readFile(join(dir, RECEIPT_OWNER_FILE), 'utf8'), 'the refusal rewrote the holder it refuses').toBe(
+        claimBefore,
+      );
+      expect(await readdir(dir), `the refusal moved the holder's claim aside anyway`).toEqual([
+        RECEIPT_STORE_FILE,
+        RECEIPT_OWNER_FILE,
+      ]);
     },
   );
+
+  it(
+    'a claim whose holder has exited is read as a copy',
+    { timeout: spawnCeilingForCalls(1, PROBE_DEADLINE_MS) + CASE_TIMEOUT },
+    async () => {
+      // The stale lock an operator actually meets: a gateway started, filed receipts, and died. A holder
+      // this process can see is a refusal; a holder that is gone leaves bytes nobody is appending to,
+      // which is the whole of what a copy is. The claim is one a real process wrote and the runner reaped,
+      // so the answer is `exited` rather than a pid this file hopes nobody has taken.
+      const gone = await goneHolderClaim();
+      const source = await emptyDir();
+      const { bytes: log, length } = await tornTailDir(source);
+
+      const dir = await emptyDir();
+      await writeFile(join(dir, RECEIPT_STORE_FILE), log);
+      await writeFile(join(dir, RECEIPT_OWNER_FILE), gone.text);
+      const before = await listing(dir);
+
+      const reader = await inspected(dir);
+      const seen = await driveMembers(reader, ['rcpt_01', 'rcpt_gone'], STAMP - 1, STAMP + 600);
+      const record = watched();
+
+      expectNoWrites(record, dir, 'the log');
+      expect(seen.report.claim, 'an inspection took the dead holder\'s claim').toBe('not-taken');
+      expect(seen.window, 'the copy answers with its own records').toEqual({ from: STAMP, to: STAMP + 60, count: 2 });
+      expect(Array.from(seen.got[0]!)).toEqual(Array.from(RECEIPT));
+      expect(seen.got[1], 'the gone holder\'s record that was never filed is not invented').toBeNull();
+      expect(seen.walked.map((one) => one.id)).toEqual(['rcpt_01', 'rcpt_02']);
+      expect(seen.report).toEqual({
+        bytesBefore: length,
+        bytesAfter: length,
+        partialTailBytes: 0,
+        claim: 'not-taken',
+      });
+      expect(
+        (await readdir(dir)).sort(),
+        `a reader that declines a dead holder's claim moved it to ${RECEIPT_OWNER_STALE_FILE} anyway`,
+      ).toEqual([RECEIPT_STORE_FILE, RECEIPT_OWNER_FILE]);
+      expect(
+        await readFile(join(dir, RECEIPT_OWNER_FILE), 'utf8'),
+        'the dead holder was rewritten rather than read past',
+      ).toBe(gone.text);
+      expect(await listing(dir), 'reading a stale claim claimed the directory').toEqual(before);
+    },
+  );
+
+  it('a claim this build cannot read is read past, not taken', { timeout: CASE_TIMEOUT }, async () => {
+    // The other thing the same file can be. An opening answers bytes that state no holder with
+    // `STORE_OWNER_UNCLEAR`, because it means to take the directory and cannot say who it is taking it
+    // from. An inspection has nothing to take, so unreadable claim bytes are one more fact about the
+    // copy, and the copy is still a copy.
+    const source = await emptyDir();
+    const { bytes: log, length } = await tornTailDir(source);
+    const dir = await emptyDir();
+    await writeFile(join(dir, RECEIPT_STORE_FILE), log);
+    const unreadable = 'this is no claim: not json, no pid, no host\n';
+    await writeFile(join(dir, RECEIPT_OWNER_FILE), unreadable);
+    const before = await listing(dir);
+
+    const reader = await inspected(dir);
+    const seen = await driveMembers(reader, ['rcpt_01', 'rcpt_missing'], STAMP - 1, STAMP + 600);
+    const record = watched();
+
+    expectNoWrites(record, dir, 'the log');
+    expect(
+      record.reads,
+      'the inspection answered about the claim without ever reading it, so this says nothing about it',
+    ).toContain(`readFile(${join(dir, RECEIPT_OWNER_FILE)})`);
+    expect(seen.window, 'bytes that state no holder hold the copy no shorter').toEqual({
+      from: STAMP,
+      to: STAMP + 60,
+      count: 2,
+    });
+    expect(seen.report).toEqual({
+      bytesBefore: length,
+      bytesAfter: length,
+      partialTailBytes: 0,
+      claim: 'not-taken',
+    });
+    expect(await readFile(join(dir, RECEIPT_OWNER_FILE), 'utf8'), 'an unreadable claim was rewritten anyway').toBe(
+      unreadable,
+    );
+    expect(
+      (await readdir(dir)).sort(),
+      `an unreadable claim was filed aside as ${RECEIPT_OWNER_STALE_FILE}`,
+    ).toEqual([RECEIPT_STORE_FILE, RECEIPT_OWNER_FILE]);
+    expect(await listing(dir), 'declining to read a claim still changed the directory').toEqual(before);
+  });
+
+  it('a bounded copy answers the kind its own records state', { timeout: CASE_TIMEOUT }, async () => {
+    // The option's other value, and the reason it is an option rather than a guess: where a bounded
+    // record's receipt sits in its frame, and how wide the record says it is kept, both come off the kind
+    // byte. Read as the kind it was written, the copy serves; the period stays in front of the receipt
+    // and no member hands it over as receipt bytes.
+    const { log, length } = await sealedLog(['rcpt_b1', 'rcpt_b2'], { receiptKind: BOUNDED_KIND });
+    const copy = await emptyDir();
+    await writeFile(join(copy, RECEIPT_STORE_FILE), log);
+    const before = await listing(copy);
+
+    const reader = await inspected(copy, BOUNDED_KIND);
+    const seen = await driveMembers(reader, ['rcpt_b1', 'rcpt_b2'], STAMP - 1, STAMP + 600);
+    const record = watched();
+
+    expectNoWrites(record, copy, 'the log');
+    expect(seen.window, 'the bounded kind holds both records').toEqual({ from: STAMP, to: STAMP + 60, count: 2 });
+    expect(
+      Array.from(seen.got[0]!),
+      'a bounded record\'s four period bytes came back with its receipt',
+    ).toEqual(Array.from(RECEIPT));
+    expect(Array.from(seen.got[1]!)).toEqual(Array.from(OTHER_RECEIPT));
+    expect(seen.walked.map((one) => one.id)).toEqual(['rcpt_b1', 'rcpt_b2']);
+    expect(
+      seen.walked[0]!.claim.stamped.name,
+      'the disclosure is read from behind the period, so the name survives the bounded kind',
+    ).toBe(STAMPING_SOURCE);
+    expect(seen.walked[0]!.claim.state).toBe('bound-unknown');
+    expect(seen.report).toEqual({
+      bytesBefore: length,
+      bytesAfter: length,
+      partialTailBytes: 0,
+      claim: 'not-taken',
+    });
+    expect(await listing(copy), 'answering under a named kind claimed the directory instead').toEqual(before);
+  });
+
+  it('a copy of another kind is refused by the record that says so', { timeout: CASE_TIMEOUT }, async () => {
+    // One log holds receipt records of one kind, so the kind option is a claim about the bytes and not a
+    // way to read them differently. Both directions of the disagreement are refused out of the file, by
+    // the record that carries it, and neither refusal writes.
+    const bounded = await sealedLog(['rcpt_b1'], { receiptKind: BOUNDED_KIND });
+    const plain = await sealedLog(['rcpt_01']);
+
+    const boundedDir = await emptyDir();
+    await writeFile(join(boundedDir, RECEIPT_STORE_FILE), bounded.log);
+    const boundedBefore = await listing(boundedDir);
+    const asPlain = await refusedInspection(boundedDir);
+    const boundedRecord = watched();
+
+    expect(asPlain, 'a bounded copy was served to a reader configured for the kind that states no period').toBeInstanceOf(Error);
+    expect((asPlain as { code?: string }).code).toBe('STORE_RECEIPT_KIND_MISMATCH');
+    const plainSentence = (asPlain as Error).message;
+    expect(plainSentence, 'the refusal does not name the record it stopped at').toContain('rcpt_b1');
+    expect(plainSentence, 'the refusal does not say what that record is').toContain(
+      `the bounded kind, stating a ${String(BOUND_SECONDS)} second period ahead of its receipt bytes`,
+    );
+    expect(plainSentence, 'the refusal does not say what this reader was asked to read').toContain(
+      'this store writes the receipt kind, which states no period',
+    );
+    expectNoWrites(boundedRecord, boundedDir, 'the claim');
+    expect(await listing(boundedDir), 'a kind refusal repaired the file it refused').toEqual(boundedBefore);
+
+    const plainDir = await emptyDir();
+    await writeFile(join(plainDir, RECEIPT_STORE_FILE), plain.log);
+    const plainBefore = await listing(plainDir);
+    const asBounded = await refusedInspection(plainDir, BOUNDED_KIND);
+    const plainRecord = watched();
+
+    expect(asBounded, 'an unbounded copy was served to a reader configured for the kind that states a period').toBeInstanceOf(Error);
+    expect((asBounded as { code?: string }).code).toBe('STORE_RECEIPT_KIND_MISMATCH');
+    const boundedSentence = (asBounded as Error).message;
+    expect(boundedSentence, 'the refusal does not name the record it stopped at').toContain('rcpt_01');
+    expect(boundedSentence, 'the refusal does not say what this reader was asked to read').toContain(
+      `this store writes the bounded kind, stating a ${String(BOUND_SECONDS)} second period ahead of its receipt bytes`,
+    );
+    expectNoWrites(plainRecord, plainDir, 'the claim');
+    expect(await listing(plainDir), 'a kind refusal read the file apart instead of refusing it').toEqual(plainBefore);
+  });
+
+  it('a receipt kind no record can state is refused before the directory is read', { timeout: CASE_TIMEOUT }, async () => {
+    // The other half of the option: a value the layout has no room for. An opening refuses it before it
+    // touches the file, and an inspection that answered one would report figures derived from a record
+    // width nobody chose, so the refusal has to come first and cost nothing.
+    const unstatable: ReceiptRecordKind = { kind: 'bounded', boundSeconds: 0 };
+    const { log } = await sealedLog(['rcpt_01']);
+    const dir = await emptyDir();
+    await writeFile(join(dir, RECEIPT_STORE_FILE), log);
+    await writeFile(join(dir, RECEIPT_OWNER_FILE), claimText(process.pid));
+    const before = await listing(dir);
+
+    const answer = await refusedInspection(dir, unstatable);
+    const record = watched();
+
+    expect(answer, 'a period no record can carry was accepted').toBeInstanceOf(Error);
+    expect((answer as { code?: string }).code, 'the refusal is not the one that names an unstatable period').toBe(
+      'RECORD_BOUND_OUT_OF_RANGE',
+    );
+    expect((answer as Error).message, 'the refusal does not name the number the caller typed').toContain('0');
+    expectNoWrites(record, dir, 'nothing');
+    expect(record.reads, 'the refusal read the directory it says it refused before refusing').toEqual([]);
+    expect(await listing(dir), 'a refusal of a configuration still touched the volume').toEqual(before);
+  });
+
+  it('a bound inside a copy weighs no edge here', { timeout: CASE_TIMEOUT }, async () => {
+    // What the record states, and what this reading can weigh, are two different things. The payload
+    // discloses a source and a bound that source declared about itself where it was read, and the walk
+    // owes that name beside the stamp. It owes no edge verdict: the bound was stated an ocean and a
+    // configuration away, and a claim of `inside-window` off it would be a satisfied edge nobody here
+    // measured. The record is served, and the source's own reading is never asked.
+    const { log } = await sealedLog(['rcpt_stratum'], { stratum: true });
+    const copy = await emptyDir();
+    await writeFile(join(copy, RECEIPT_STORE_FILE), log);
+
+    const reader = await inspected(copy);
+    // Wide enough that the disclosed bound, weighed, would call this stamp well inside the window.
+    const seen = await driveMembers(reader, ['rcpt_stratum'], STAMP - 10, STAMP + 10);
+    const record = watched();
+
+    expectNoWrites(record, copy, 'the log');
+    expect(seen.refusal, 'the walk asked a stamped source what time it is').toBeNull();
+    expect(seen.walked.map((one) => one.id), 'a record whose bound is held back is still served').toEqual([
+      'rcpt_stratum',
+    ]);
+    const claim = seen.walked[0]!.claim;
+    expect(claim.stamped.name, 'the name travels with the record').toBe(STAMPING_SOURCE);
+    expect(
+      claim.state,
+      'a bound nobody read here was weighed, and the edge was called satisfied on the record\'s word',
+    ).toBe('bound-unknown');
+    expect(
+      claim.stamped.uncertaintySeconds,
+      `the disclosed bound of ${String(DISCLOSED_BOUND)} was carried into a view this reading weighed`,
+    ).toBeNull();
+    expect(Array.from(seen.got[0]!)).toEqual(Array.from(RECEIPT));
+  });
 });
