@@ -265,6 +265,12 @@ interface StoreState {
   trims: TrimEvent[];
   /** Receipts retired by retention since the last trim was written, by cause. */
   dropped: { byAge: number; byCount: number };
+  /**
+   * The log's length as the opening that read it found it, and the unfinished tail it cut off the end.
+   * Both are stated at the truncation, because a later reading of the file answers a different question.
+   */
+  logBytesBefore: number;
+  logPartialTailBytes: number;
 }
 
 /**
@@ -710,6 +716,28 @@ export interface RetainedWindow {
   readonly count: number;
 }
 
+/**
+ * What one opening did to the directory it was handed, stated from the moment it did it.
+ *
+ * A log that loses an unfinished record comes back shorter with no byte in it saying so, so an operator
+ * comparing a carried copy to the volume it came from has only this account to weigh the difference by.
+ */
+export interface StoreOpenReport {
+  /** Bytes the log held when this opening read it: zero where the file was created empty. */
+  readonly bytesBefore: number;
+  /** Bytes the log held when this opening stopped with it. */
+  readonly bytesAfter: number;
+  /** Bytes of unfinished record cut off the log's end, and zero where nothing was cut. */
+  readonly partialTailBytes: number;
+  /**
+   * How this opening came to hold the directory. `not-taken` describes a reader that writes no claim and
+   * a store with no directory behind it; a live holder is a refusal rather than an outcome here.
+   */
+  readonly claim: 'created' | 'taken-over' | 'already-held' | 'not-taken';
+  /** The claim a takeover moved aside, copied out of it before the move rather than read back after. */
+  readonly tookOverFrom?: { readonly pid: number; readonly host: string; readonly claimedAt: string };
+}
+
 export interface ReceiptStore {
   /**
    * Files one receipt and settles once a sync has reached the bytes of its record.
@@ -762,6 +790,14 @@ export interface ReceiptStore {
 
   /** The anchor and the retirement history, which `window()` and `head()` cannot supply. */
   chainState(): Promise<ChainState>;
+
+  /**
+   * What this opening changed, as it was recorded at the change rather than read off the file again.
+   *
+   * Asked whenever a caller wants to know, and answered from the opening: bytes appended since are not
+   * this answer, because a log's length says nothing about what a repair cut from its end.
+   */
+  openReport(): Promise<StoreOpenReport>;
 }
 
 /**
@@ -1018,6 +1054,13 @@ interface Scan {
   trimRunEnd: number;
   /** The byte past the last complete record this scan read. */
   end: number;
+  /**
+   * Bytes the log held when this scan read it. Named for the log because the same opening shortens the
+   * index beside it, and that cut belongs to no figure reported here.
+   */
+  logBytesBefore: number;
+  /** Bytes of unfinished record this scan cut off the log's end, and zero where it cut none. */
+  logPartialTailBytes: number;
 }
 
 function emptyScan(receiptKind: ReceiptRecordKind): Scan {
@@ -1032,6 +1075,8 @@ function emptyScan(receiptKind: ReceiptRecordKind): Scan {
     seq: 0,
     trimRunEnd: 0,
     end: 0,
+    logBytesBefore: 0,
+    logPartialTailBytes: 0,
   };
 }
 
@@ -1047,6 +1092,8 @@ function stateOf(scan: Scan, identity: string): StoreState {
     anchor: scan.anchor,
     trims: scan.trims,
     dropped: { byAge: 0, byCount: 0 },
+    logBytesBefore: scan.logBytesBefore,
+    logPartialTailBytes: scan.logPartialTailBytes,
   };
 }
 
@@ -1187,10 +1234,14 @@ async function walk(path: string, file: FileHandle, entries: CheckpointEntry[] |
   const identity = serialOf(await file.stat());
   const bytes = await file.readFile();
   const scan = emptyScan(receiptKind);
+  // The length this walk read, taken from the same buffer the records are parsed out of, so the figure
+  // an opening reports is one the file was measured at rather than one inferred from what survived.
+  scan.logBytesBefore = bytes.length;
   parseRecords(bytes, 0, scan, entries);
   if (scan.end < bytes.length) {
     // By path, not through the handle: an append-mode handle cannot set the end of a file.
     await truncate(path, scan.end);
+    scan.logPartialTailBytes = bytes.length - scan.end;
   }
   return stateOf(scan, identity);
 }
@@ -1630,8 +1681,12 @@ async function readStore(path: string, file: FileHandle, sidecar: SidecarState |
         const tail: CheckpointEntry[] = [];
         const bytes = await readSpan(file, loaded.checkpointBytes, stats.size - loaded.checkpointBytes);
         parseRecords(bytes, loaded.checkpointBytes, loaded.scan, tail);
+        // The resume reads from the checkpoint onward, so the log's length is the stat the span was cut
+        // from: the whole file, which is what an opening reports it found.
+        loaded.scan.logBytesBefore = stats.size;
         if (loaded.scan.end < stats.size) {
           await truncate(path, loaded.scan.end);
+          loaded.scan.logPartialTailBytes = stats.size - loaded.scan.end;
         }
         sidecar.previous = loaded.previous;
         sidecar.pending = tail;
@@ -2707,8 +2762,20 @@ function unclearRefusal(dir: string, reason: string): StoreError {
 }
 
 /**
- * Takes the claim on a store directory, or refuses with the holder it found, and says whether this
- * opening is the one that wrote the claim.
+ * How one opening came by the claim on a directory, and the holder a takeover moved out of the way.
+ *
+ * A boolean cannot carry this: the create that ends a takeover is the same create that ends a fresh
+ * claim, so the two outcomes part company at the rename rather than at the file's existence.
+ */
+interface DirectoryClaim {
+  readonly outcome: 'created' | 'taken-over' | 'already-held';
+  /** The claim this opening displaced, read from the bytes it was written in before the rename. */
+  readonly displaced: OwnerClaim | null;
+}
+
+/**
+ * Takes the claim on a store directory, or refuses with the holder it found, and says how this opening
+ * came by the claim.
  *
  * Three ordinary answers: nothing holds the directory, so it is claimed here; a holder this process
  * can see running holds it, so this opening refuses; a holder that has exited on this host held it, so
@@ -2719,10 +2786,13 @@ function unclearRefusal(dir: string, reason: string): StoreError {
  * that holds a directory does not fork it against itself, and a store that reopens the same directory
  * is this suite's ordinary restart.
  */
-async function claimDirectory(dir: string): Promise<boolean> {
+async function claimDirectory(dir: string): Promise<DirectoryClaim> {
   const file = join(dir, RECEIPT_OWNER_FILE);
   const displaced = join(dir, RECEIPT_OWNER_STALE_FILE);
   const holder: OwnerClaim = { pid: process.pid, host: hostname(), claimedAt: new Date().toISOString() };
+  // Recorded at the rename, because the create that follows one answers a fresh directory exactly as it
+  // answers this one, and nothing read back off the volume can tell the two apart afterwards.
+  let takenOverFrom: OwnerClaim | null = null;
   for (let attempts = 2; attempts > 0; attempts -= 1) {
     try {
       const claim = await open(file, 'wx');
@@ -2731,7 +2801,7 @@ async function claimDirectory(dir: string): Promise<boolean> {
       } finally {
         await claim.close();
       }
-      return true;
+      return { outcome: takenOverFrom === null ? 'created' : 'taken-over', displaced: takenOverFrom };
     } catch (error) {
       // Anything but "someone is already here" is the volume's own answer to this opening, unchanged
       // from the store file's create: a directory that is not mounted has never been a claim refusal.
@@ -2749,7 +2819,7 @@ async function claimDirectory(dir: string): Promise<boolean> {
     }
     const state = holderState(reading.claim);
     if (state === 'here') {
-      return false;
+      return { outcome: 'already-held', displaced: null };
     }
     if (state === 'running') {
       throw ownedRefusal(dir, reading.claim);
@@ -2762,6 +2832,7 @@ async function claimDirectory(dir: string): Promise<boolean> {
     }
     try {
       await rename(file, displaced);
+      takenOverFrom = reading.claim;
     } catch (error) {
       // The other claimer won the move; the create that follows reads its claim instead.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -2824,10 +2895,19 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
   // writer that got that far has already forked the chain the claim exists to keep whole. The
   // configuration above is refused first because it costs the volume nothing to answer, and a refusal
   // from the bytes below hands the claim back so that the process that raised it leaves nothing behind.
-  const claimed = await claimDirectory(options.dir);
+  const claim = await claimDirectory(options.dir);
   let state: StoreState;
+  /** Taken while the log is still where this opening left it, because every later append moves `size`. */
+  let opening: StoreOpenReport;
   try {
     state = await scan(path, sidecar, receiptKind);
+    opening = {
+      bytesBefore: state.logBytesBefore,
+      bytesAfter: state.size,
+      partialTailBytes: state.logPartialTailBytes,
+      claim: claim.outcome,
+      ...(claim.displaced === null ? {} : { tookOverFrom: { ...claim.displaced } }),
+    };
     // A deployment that was down over a weekend has aged receipts on disk it must not serve.
     prune(state, retention, now(), hold);
     // What a file can serve is known once it has been read and pruned, and this is the last moment a
@@ -2836,7 +2916,7 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
     // issued a receipt has measured nothing of its own traffic.
     assertWindowHeldable(retention, serving, windowOf(state.records.values()));
   } catch (error) {
-    if (claimed) {
+    if (claim.outcome !== 'already-held') {
       await releaseDirectoryClaim(options.dir).catch(() => undefined);
     }
     throw error;
@@ -3274,6 +3354,10 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
         },
       };
     },
+
+    async openReport(): Promise<StoreOpenReport> {
+      return opening;
+    },
   };
 
   // Where a record ends is the index's own fact about the file, and how far a sync reached is the write
@@ -3395,6 +3479,12 @@ export function openMemoryReceiptStore(options: {
         anchor: new Uint8Array(oldestPrev ?? chainHead),
         retired: { byAge: retiredByAge, byCount: retiredByCount, trims: [] },
       };
+    },
+
+    async openReport(): Promise<StoreOpenReport> {
+      // Nothing behind this store is a file or a directory, so the figures are the ones an empty log
+      // answers with and the claim is the one an opening that wrote none reports.
+      return { bytesBefore: 0, bytesAfter: 0, partialTailBytes: 0, claim: 'not-taken' };
     },
   };
 }

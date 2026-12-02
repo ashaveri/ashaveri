@@ -337,6 +337,37 @@ describe('receipt store', () => {
     expect(frames(await readFile(file))).toHaveLength(3);
   });
 
+  it('an opening reports the tail it dropped', async () => {
+    const dir = await emptyDir();
+    const store = await openFileReceiptStore({ dir });
+    await store.put('rcpt_01', RECEIPT, 1_780_000_000);
+    await store.put('rcpt_02', OTHER_RECEIPT, 1_780_000_060);
+    // The opening that made this directory read a log of no bytes, so both lengths are ones it measured
+    // rather than a figure the file never had.
+    expect(await store.openReport()).toMatchObject({ claim: 'created', bytesBefore: 0, bytesAfter: 0, partialTailBytes: 0 });
+
+    const file = join(dir, RECEIPT_STORE_FILE);
+    const whole = await readFile(file);
+    // A frame header promising more bytes than arrived, so the cut is a known length rather than a
+    // number the report is asked to invent: the same shape the case above leaves on the volume.
+    const fragment = Buffer.alloc(30, 0xa5);
+    await appendFile(file, fragment);
+
+    const reopened = await openFileReceiptStore({ dir });
+    const report = await reopened.openReport();
+    expect(report.partialTailBytes).toBe(fragment.length);
+    expect(report.bytesBefore).toBe(whole.length + fragment.length);
+    expect(report.bytesAfter).toBe(whole.length);
+    expect(report.bytesAfter).toBe(report.bytesBefore - report.partialTailBytes);
+    // The tail and the claim are two answers about one opening: this one cut a record off a directory it
+    // already held, which is the suite's ordinary restart rather than a takeover.
+    expect(report.claim).toBe('already-held');
+
+    // The report is the opening's own account, so bytes this store wrote afterwards do not walk it back.
+    await reopened.put('rcpt_03', RECEIPT, 1_780_000_120);
+    expect(await reopened.openReport()).toEqual(report);
+  });
+
   it('chains two receipts written while each other is in flight', async () => {
     const dir = await emptyDir();
     const store = await openFileReceiptStore({ dir });
@@ -2854,6 +2885,30 @@ describe('one writer per store directory', () => {
       ]);
     },
   );
+
+  it('an opening reports the claim it took over', async () => {
+    // A claim naming a process no table on this host can hold: what a directory whose holder died looks
+    // like, and the rename that files it as stale is the last moment its holder is readable here.
+    const dir = await emptyDir();
+    const gone = { pid: 2_147_483_647, host: hostname(), claimedAt: '2026-11-30T00:00:00.000Z' };
+    await writeFile(join(dir, RECEIPT_OWNER_FILE), `${JSON.stringify(gone)}\n`);
+
+    const store = await openFileReceiptStore({ dir });
+    const report = await store.openReport();
+    expect(report.claim).toBe('taken-over');
+    expect(report.tookOverFrom).toEqual(gone);
+    expect(report.tookOverFrom?.pid, 'a takeover that names no pid names nothing an operator can look up').toBe(
+      gone.pid,
+    );
+
+    // The branch a takeover is not: this process's own claim is already on the directory, so the second
+    // opening holds what the first wrote, cuts no tail, and displaced nobody whose name it could state.
+    const again = await openFileReceiptStore({ dir });
+    const second = await again.openReport();
+    expect(second.claim).toBe('already-held');
+    expect(second.partialTailBytes, 'an opening that read a whole log reported a tail it never cut').toBe(0);
+    expect(second.tookOverFrom, 'an opening that displaced nobody names a holder').toBeUndefined();
+  });
 
   it('refuses a claim it cannot read as a holder, and one naming a host it cannot probe', async () => {
     // The branch a takeover is not: bytes that state no holder, and a holder on a machine whose process
