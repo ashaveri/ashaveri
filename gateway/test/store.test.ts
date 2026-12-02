@@ -366,6 +366,9 @@ describe('receipt store', () => {
     // The report is the opening's own account, so bytes this store wrote afterwards do not walk it back.
     await reopened.put('rcpt_03', RECEIPT, 1_780_000_120);
     expect(await reopened.openReport()).toEqual(report);
+    // One account per opening, and every caller reaches the same one: an editable figure is a record a
+    // reader can change for the next one.
+    expect(Object.isFrozen(report), 'a caller can write over the account this opening left').toBe(true);
   });
 
   it('chains two receipts written while each other is in flight', async () => {
@@ -2900,6 +2903,15 @@ describe('one writer per store directory', () => {
     expect(report.tookOverFrom?.pid, 'a takeover that names no pid names nothing an operator can look up').toBe(
       gone.pid,
     );
+    // The holder is named field by field, not copied whole: an exported value spread out of a
+    // module-private one carries whatever that one holds beside the three this report states.
+    expect(Object.keys(report.tookOverFrom!), 'the report carries more of the displaced claim than it names').toEqual([
+      'pid',
+      'host',
+      'claimedAt',
+    ]);
+    expect(Object.isFrozen(report), 'a caller can write over the account this opening left').toBe(true);
+    expect(Object.isFrozen(report.tookOverFrom), 'the named holder is a value a caller can edit').toBe(true);
 
     // The branch a takeover is not: this process's own claim is already on the directory, so the second
     // opening holds what the first wrote, cuts no tail, and displaced nobody whose name it could state.

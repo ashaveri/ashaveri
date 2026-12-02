@@ -267,7 +267,7 @@ interface StoreState {
   dropped: { byAge: number; byCount: number };
   /**
    * The log's length as the opening that read it found it, and the unfinished tail it cut off the end.
-   * Both are stated at the truncation, because a later reading of the file answers a different question.
+   * Both come from that opening's own account, which a later reading of the file cannot rewrite.
    */
   logBytesBefore: number;
   logPartialTailBytes: number;
@@ -723,7 +723,10 @@ export interface RetainedWindow {
  * comparing a carried copy to the volume it came from has only this account to weigh the difference by.
  */
 export interface StoreOpenReport {
-  /** Bytes the log held when this opening read it: zero where the file was created empty. */
+  /**
+   * Bytes the log held when this opening read it. Zero where it held nothing, whether this opening
+   * created the file or found it empty, because no member of this report tells the two apart.
+   */
   readonly bytesBefore: number;
   /** Bytes the log held when this opening stopped with it. */
   readonly bytesAfter: number;
@@ -795,7 +798,9 @@ export interface ReceiptStore {
    * What this opening changed, as it was recorded at the change rather than read off the file again.
    *
    * Asked whenever a caller wants to know, and answered from the opening: bytes appended since are not
-   * this answer, because a log's length says nothing about what a repair cut from its end.
+   * this answer, because a log's length says nothing about what a repair cut from its end. The three
+   * figures measure a log file, so an engine with none behind it answers the zeros an empty log answers
+   * with, whatever records it is holding.
    */
   openReport(): Promise<StoreOpenReport>;
 }
@@ -1054,13 +1059,6 @@ interface Scan {
   trimRunEnd: number;
   /** The byte past the last complete record this scan read. */
   end: number;
-  /**
-   * Bytes the log held when this scan read it. Named for the log because the same opening shortens the
-   * index beside it, and that cut belongs to no figure reported here.
-   */
-  logBytesBefore: number;
-  /** Bytes of unfinished record this scan cut off the log's end, and zero where it cut none. */
-  logPartialTailBytes: number;
 }
 
 function emptyScan(receiptKind: ReceiptRecordKind): Scan {
@@ -1075,13 +1073,36 @@ function emptyScan(receiptKind: ReceiptRecordKind): Scan {
     seq: 0,
     trimRunEnd: 0,
     end: 0,
-    logBytesBefore: 0,
-    logPartialTailBytes: 0,
   };
 }
 
+/**
+ * What one opening did to the end of its log, kept beside the opening rather than inside a scan: a
+ * reading that fails after a truncate hands the file to a fresh walk, and the account outlives it.
+ */
+interface LogAccount {
+  /** Bytes the log held before this opening touched it, and null until one of its readings measured it. */
+  bytesBefore: number | null;
+  /** Bytes between that length and where the reading this opening finished on stopped. */
+  partialTailBytes: number;
+}
+
+/** Keeps the first length an opening measured, so a walk of a log it already cut cannot replace it. */
+function foundLogBytes(account: LogAccount, length: number): void {
+  account.bytesBefore ??= length;
+}
+
+/**
+ * Notes the end a truncate is cutting the log down to, stated before the write runs because the bytes are
+ * gone whether or not the call that took them reports it, and zero where the reading stopped past the
+ * length the opening first measured.
+ */
+function cutLogTail(account: LogAccount, end: number): void {
+  account.partialTailBytes = Math.max(0, (account.bytesBefore ?? end) - end);
+}
+
 /** The index, the head and the retirement state a scan read out of the file, in the store's own terms. */
-function stateOf(scan: Scan, identity: string): StoreState {
+function stateOf(scan: Scan, identity: string, account: LogAccount): StoreState {
   return {
     records: scan.records,
     head: scan.expectedPrev,
@@ -1092,8 +1113,8 @@ function stateOf(scan: Scan, identity: string): StoreState {
     anchor: scan.anchor,
     trims: scan.trims,
     dropped: { byAge: 0, byCount: 0 },
-    logBytesBefore: scan.logBytesBefore,
-    logPartialTailBytes: scan.logPartialTailBytes,
+    logBytesBefore: account.bytesBefore ?? scan.end,
+    logPartialTailBytes: account.partialTailBytes,
   };
 }
 
@@ -1228,7 +1249,7 @@ function parseRecords(bytes: Buffer, base: number, scan: Scan, entries: Checkpoi
  * read and so hides every record appended after it. Dropping it costs a receipt nobody was
  * given the id for.
  */
-async function walk(path: string, file: FileHandle, entries: CheckpointEntry[] | null, receiptKind: ReceiptRecordKind): Promise<StoreState> {
+async function walk(path: string, file: FileHandle, entries: CheckpointEntry[] | null, receiptKind: ReceiptRecordKind, account: LogAccount): Promise<StoreState> {
   // Taken before the bytes, from the same handle that reads them, so the index and this statement
   // about which file it describes are answers about one and the same file.
   const identity = serialOf(await file.stat());
@@ -1236,14 +1257,14 @@ async function walk(path: string, file: FileHandle, entries: CheckpointEntry[] |
   const scan = emptyScan(receiptKind);
   // The length this walk read, taken from the same buffer the records are parsed out of, so the figure
   // an opening reports is one the file was measured at rather than one inferred from what survived.
-  scan.logBytesBefore = bytes.length;
+  foundLogBytes(account, bytes.length);
   parseRecords(bytes, 0, scan, entries);
   if (scan.end < bytes.length) {
     // By path, not through the handle: an append-mode handle cannot set the end of a file.
+    cutLogTail(account, scan.end);
     await truncate(path, scan.end);
-    scan.logPartialTailBytes = bytes.length - scan.end;
   }
-  return stateOf(scan, identity);
+  return stateOf(scan, identity, account);
 }
 
 /** Reads a span of the store file, or as much of it as the file actually holds. */
@@ -1669,6 +1690,9 @@ export async function readReceiptStoreCheckpoint(
 async function readStore(path: string, file: FileHandle, sidecar: SidecarState | null, receiptKind: ReceiptRecordKind): Promise<StoreState> {
   const stats = await file.stat();
   const identity = serialOf(stats);
+  // The opening's own account of its log, held here rather than on either scan below, because the walk
+  // that follows a refused reading reads a file this opening may already have shortened.
+  const account: LogAccount = { bytesBefore: null, partialTailBytes: 0 };
   if (sidecar !== null) {
     const loaded = await loadSidecar(file, sidecar.path, identity, stats.size, receiptKind);
     if (loaded !== null) {
@@ -1683,15 +1707,15 @@ async function readStore(path: string, file: FileHandle, sidecar: SidecarState |
         parseRecords(bytes, loaded.checkpointBytes, loaded.scan, tail);
         // The resume reads from the checkpoint onward, so the log's length is the stat the span was cut
         // from: the whole file, which is what an opening reports it found.
-        loaded.scan.logBytesBefore = stats.size;
+        foundLogBytes(account, stats.size);
         if (loaded.scan.end < stats.size) {
+          cutLogTail(account, loaded.scan.end);
           await truncate(path, loaded.scan.end);
-          loaded.scan.logPartialTailBytes = stats.size - loaded.scan.end;
         }
         sidecar.previous = loaded.previous;
         sidecar.pending = tail;
         await flushSidecar(sidecar);
-        return stateOf(loaded.scan, identity);
+        return stateOf(loaded.scan, identity, account);
       } catch {
         // Past the checkpoint the file answers for itself, and a tail that cannot be read is read again
         // from the first byte rather than refused: the store file is the authority here. A record whose
@@ -1701,7 +1725,7 @@ async function readStore(path: string, file: FileHandle, sidecar: SidecarState |
     }
   }
   const entries: CheckpointEntry[] = [];
-  const state = await walk(path, file, sidecar === null ? null : entries, receiptKind);
+  const state = await walk(path, file, sidecar === null ? null : entries, receiptKind, account);
   if (sidecar !== null) {
     await writeSidecar(sidecar, identity, entries);
   }
@@ -2762,10 +2786,8 @@ function unclearRefusal(dir: string, reason: string): StoreError {
 }
 
 /**
- * How one opening came by the claim on a directory, and the holder a takeover moved out of the way.
- *
- * A boolean cannot carry this: the create that ends a takeover is the same create that ends a fresh
- * claim, so the two outcomes part company at the rename rather than at the file's existence.
+ * How one opening came by the claim on a directory: the outcome it reached, and the holder a takeover
+ * moved out of the way at the rename where the two outcomes part company.
  */
 interface DirectoryClaim {
   readonly outcome: 'created' | 'taken-over' | 'already-held';
@@ -2901,13 +2923,23 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
   let opening: StoreOpenReport;
   try {
     state = await scan(path, sidecar, receiptKind);
-    opening = {
+    opening = Object.freeze({
       bytesBefore: state.logBytesBefore,
       bytesAfter: state.size,
       partialTailBytes: state.logPartialTailBytes,
       claim: claim.outcome,
-      ...(claim.displaced === null ? {} : { tookOverFrom: { ...claim.displaced } }),
-    };
+      // Named field by field, because the claim this opening moved aside is a module-private shape and an
+      // exported value copied from it carries whatever that one gains.
+      ...(claim.displaced === null
+        ? {}
+        : {
+            tookOverFrom: Object.freeze({
+              pid: claim.displaced.pid,
+              host: claim.displaced.host,
+              claimedAt: claim.displaced.claimedAt,
+            }),
+          }),
+    });
     // A deployment that was down over a weekend has aged receipts on disk it must not serve.
     prune(state, retention, now(), hold);
     // What a file can serve is known once it has been read and pruned, and this is the last moment a

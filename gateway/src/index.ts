@@ -76,6 +76,7 @@ export type {
   RetainedWindow,
   StampDeclaration,
   StoreErrorCode,
+  StoreOpenReport,
   StoredReceipt,
   TimeSource,
   TrimEvent,

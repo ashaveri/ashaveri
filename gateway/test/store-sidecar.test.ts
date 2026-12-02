@@ -1062,6 +1062,28 @@ describe('what an opening that declines the index still writes', () => {
     expect(await store.get(IDS[1]!)).toEqual(RECEIPT);
     expect(await store.get(IDS[2]!)).toBeNull();
   });
+
+  it('an opening that walks its log states what it read and what it cut', { timeout: CASE_TIMEOUT }, async () => {
+    // Declining the index is the route that walks: with nothing to resume from, every figure comes from
+    // the reading itself, so each is stated against these bytes rather than against the other two.
+    const source = await emptyDir();
+    await fileWith(source, IDS, RECEIPT, true);
+    const records = frames(await readFile(storeFile(source)));
+    const dir = await emptyDir();
+    const partial = records[2]!.subarray(0, Math.floor(records[2]!.length / 2));
+    const log = Buffer.concat([records[0]!, records[1]!, partial]);
+    await writeFile(storeFile(dir), log);
+
+    const store = await openFileReceiptStore({ dir, sidecarIndex: false });
+    const report = await store.openReport();
+    const left = await readFile(storeFile(dir));
+
+    expect(report.bytesBefore, 'a walk reported a length it never read').toBe(log.length);
+    expect(report.partialTailBytes, 'the tail this walk cut is counted as nothing').toBe(log.length - left.length);
+    expect(report.partialTailBytes, 'a log the opening shortened reports no bytes cut').toBeGreaterThan(0);
+    expect(report.bytesAfter).toBe(left.length);
+    expect(report.bytesAfter).toBe(report.bytesBefore - report.partialTailBytes);
+  });
 });
 
 /**
