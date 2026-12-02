@@ -54,6 +54,9 @@ export type { BufferedMarking } from './marking.js';
 // then name a count no store needed.
 export {
   HOST_CLOCK_SOURCE,
+  // The reader goes out beside the store because inspecting a carried copy is a separate program's work,
+  // and one that could not name the type it was handed could not be checked against what a store answers.
+  inspectFileReceiptStore,
   MINIMUM_RETENTION_SECONDS,
   openFileReceiptStore,
   openMemoryReceiptStore,
@@ -73,6 +76,7 @@ export type {
   ReceiptServing,
   ReceiptStore,
   ReceiptStoreCheckpoint,
+  ReceiptStoreReader,
   RetainedWindow,
   StampDeclaration,
   StoreErrorCode,
