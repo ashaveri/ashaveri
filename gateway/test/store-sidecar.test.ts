@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   openFileReceiptStore,
+  readReceiptStoreCheckpoint,
   RECEIPT_OWNER_FILE,
   RECEIPT_SIDECAR_FILE,
   RECEIPT_STORE_FILE,
@@ -1055,5 +1056,89 @@ describe('what an opening that declines the index still writes', () => {
     expect(await store.get(IDS[0]!)).toEqual(RECEIPT);
     expect(await store.get(IDS[1]!)).toEqual(RECEIPT);
     expect(await store.get(IDS[2]!)).toBeNull();
+  });
+});
+
+/**
+ * What a checkpoint costs the volume it is read off.
+ *
+ * `readReceiptStoreCheckpoint` is the door an operator is pointed at for a look at a store, and it reaches
+ * the checkpoint through the same reader an opening does. A block whose bytes never all arrived is the
+ * ordinary state of a volume that lost power mid-append, so the unfinished one is what a look finds, and
+ * a look that cut it off its index leaves the directory holding less than it did: a copy carried off for
+ * an assessment comes back shortened, with nothing in the answer to say so. Reporting the residue is the
+ * reader's job; removing it belongs to the opening that holds the claim on the directory.
+ */
+describe('a checkpoint read costs the volume nothing', () => {
+  /** Where the block carrying an index's last entry starts, from the widths this file keeps of the layout. */
+  function lastBlockStart(entries: readonly SidecarEntry[]): number {
+    return entries[entries.length - 1]!.at - 12;
+  }
+
+  /**
+   * An index of two whole blocks whose second one is cut off partway through, the way an append that
+   * never finished leaves it. Both blocks come from the store's own writer, so the bytes the case shortens
+   * are bytes some opening sealed and chained.
+   */
+  async function tornIndex(): Promise<{ dir: string; sealed: Buffer; bytes: Buffer; torn: number }> {
+    const dir = await emptyDir();
+    await fileWith(dir, IDS);
+    const store = await openFileReceiptStore({ dir });
+    await store.put('rcpt_04', RECEIPT, STAMP + 180);
+    // The record appended after an opening reaches the index as a block of its own on the next one, so the
+    // block this case cuts is a second one with a whole one behind it.
+    await answer(dir, { ids: [...IDS, 'rcpt_04'] });
+    const sealed = await sidecarBytes(dir);
+    const entries = readSidecar(sealed).entries;
+    expect(entries.map((entry) => entry.id)).toEqual([...IDS, 'rcpt_04']);
+    const start = lastBlockStart(entries);
+    const bytes = sealed.subarray(0, sealed.length - 20);
+    expect(bytes.length, 'the cut has to land inside the last block').toBeGreaterThan(start);
+    await writeFile(sidecarFile(dir), bytes);
+    return { dir, sealed, bytes, torn: bytes.length - start };
+  }
+
+  it('the checkpoint reader leaves an unfinished index block where it is', { timeout: CASE_TIMEOUT }, async () => {
+    const { dir, bytes, torn } = await tornIndex();
+    const recorded = await stat(sidecarFile(dir));
+    expect(recorded.size, 'the unfinished block was not left where the cut put it').toBe(bytes.length);
+    const digest = hex(sha256(bytes));
+
+    const checkpoint = await readReceiptStoreCheckpoint(dir);
+
+    expect(checkpoint.present).toBe(true);
+    const after = await readFile(sidecarFile(dir));
+    expect(
+      after.length,
+      `the read cut the index from ${String(bytes.length)} bytes to ${String(after.length)}`,
+    ).toBe(bytes.length);
+    expect(hex(sha256(after)), 'the index a read left is not the index it found').toBe(digest);
+    expect(torn, 'the fixture holds no unfinished block').toBeGreaterThan(0);
+    expect(checkpoint.tornBlockBytes).toBe(torn);
+  });
+
+  it('a live store still chains from its last whole block', { timeout: CASE_TIMEOUT }, async () => {
+    const { dir, sealed } = await tornIndex();
+
+    await openFileReceiptStore({ dir });
+
+    // An opening that resumed from the checkpoint is the process holding the claim on the directory, and
+    // cutting the unfinished block is what lets its own next block chain from the last whole one. The index
+    // comes back the bytes the store had sealed before the append was lost: same length, same chain.
+    const after = await sidecarBytes(dir);
+    expect(after).toEqual(sealed);
+    expect(readSidecar(after).entries.map((entry) => entry.id)).toEqual([...IDS, 'rcpt_04']);
+
+    const store = await openFileReceiptStore({ dir });
+    await store.put('rcpt_05', OTHER_RECEIPT, STAMP + 240);
+    const asking = { ids: [...IDS, 'rcpt_04', 'rcpt_05'] };
+    // The head an opening that resumed from a torn block reports is the head a full walk of the file
+    // reports, which is the answer the cut existed to keep true.
+    expect(await answer(dir, asking)).toBe(await answer(dir, { ...asking, declined: true }));
+    expect(readSidecar(await sidecarBytes(dir)).entries.map((entry) => entry.id)).toEqual([
+      ...IDS,
+      'rcpt_04',
+      'rcpt_05',
+    ]);
   });
 });

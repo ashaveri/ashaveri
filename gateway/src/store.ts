@@ -1338,6 +1338,16 @@ interface Checkpoint {
   /** The byte of the store file the index speaks for: everything past this is read from the file. */
   readonly checkpointBytes: number;
   readonly previous: Buffer;
+  /**
+   * The byte the index file can be cut back to, which is where its last whole block ends. Reading is not
+   * what cuts it: only an opening holding the claim on the directory writes these bytes.
+   */
+  readonly indexWholeBytes: number;
+  /**
+   * How many bytes at the end of the index belong to a block whose check never arrived, zero when the
+   * file ends on a whole block. Stated rather than removed so a reader can report the gap it saw.
+   */
+  readonly tornBlockBytes: number;
 }
 
 /**
@@ -1483,11 +1493,6 @@ async function readCheckpoint(file: FileHandle, path: string, identity: string, 
   if (first === undefined || last === undefined) {
     return null;
   }
-  if (whole < bytes.length) {
-    // The block that never finished sits behind the checkpoint. Cutting it off first is what lets the
-    // next appended block chain from the last whole one.
-    await truncate(path, whole).catch(() => undefined);
-  }
 
   // What the index supplied is the receipts. The run in front of them, and the record the checkpoint
   // ends on, come from the store file, because those are the two facts an index cannot vouch for.
@@ -1514,7 +1519,7 @@ async function readCheckpoint(file: FileHandle, path: string, identity: string, 
   scan.lastDigest = last.digest;
   scan.seq = last.seq + 1;
   scan.end = checkpointBytes;
-  return { scan, checkpointBytes, previous };
+  return { scan, checkpointBytes, previous, indexWholeBytes: whole, tornBlockBytes: bytes.length - whole };
 }
 
 /**
@@ -1541,6 +1546,12 @@ export interface ReceiptStoreCheckpoint {
   readonly at: number;
   /** The chain head at that record, lowercase hex; empty when `present` is false. */
   readonly head: string;
+  /**
+   * How many bytes at the end of the index belong to a block that never finished, zero when it ends on a
+   * whole one or when no checkpoint was believed at all. Reported and left in place: a read of the
+   * checkpoint cuts nothing, because the process that shortens an index is the one holding the claim.
+   */
+  readonly tornBlockBytes: number;
 }
 
 const ABSENT_CHECKPOINT: ReceiptStoreCheckpoint = {
@@ -1549,14 +1560,17 @@ const ABSENT_CHECKPOINT: ReceiptStoreCheckpoint = {
   lastSequence: -1,
   at: 0,
   head: '',
+  tornBlockBytes: 0,
 };
 
 /**
  * Reads the checkpoint a store directory states, or none, without re-deriving the whole file.
  *
- * The store file is opened read-only: this reports what the index on disk already says, and an opening that
- * rebuilds the index belongs to `openFileReceiptStore`, not to an assessment probe. A missing store file, a
- * missing index, and an index that `readCheckpoint` refuses all answer the same way, with no checkpoint, so a
+ * Neither file is written from here: the store file is opened read-only and the index is read and reported
+ * as found, an unfinished block at its end included, so a probe of a copy leaves that copy the size it was.
+ * An opening that rebuilds the index, and cuts the block that never finished so the next one chains from a
+ * whole one, belongs to `openFileReceiptStore`, not to an assessment probe. A missing store file, a missing
+ * index, and an index that `readCheckpoint` refuses all answer the same way, with no checkpoint, so a
  * deployment running without the sidecar is seen to hold no temporal witness rather than a broken one.
  */
 export async function readReceiptStoreCheckpoint(
@@ -1587,7 +1601,7 @@ export async function readReceiptStoreCheckpoint(
       }
     }
     if (head === null || lastSequence < 0) return ABSENT_CHECKPOINT;
-    return { present: true, firstSequence, lastSequence, at, head };
+    return { present: true, firstSequence, lastSequence, at, head, tornBlockBytes: loaded.tornBlockBytes };
   } finally {
     await file.close();
   }
@@ -1604,6 +1618,11 @@ async function readStore(path: string, file: FileHandle, sidecar: SidecarState |
     const loaded = await loadSidecar(file, sidecar.path, identity, stats.size, receiptKind);
     if (loaded !== null) {
       try {
+        // The block that never finished sits behind the checkpoint, and this opening holds the claim on
+        // the directory. Cutting it off is what lets the next appended block chain from the last whole one.
+        if (loaded.tornBlockBytes > 0) {
+          await truncate(sidecar.path, loaded.indexWholeBytes);
+        }
         const tail: CheckpointEntry[] = [];
         const bytes = await readSpan(file, loaded.checkpointBytes, stats.size - loaded.checkpointBytes);
         parseRecords(bytes, loaded.checkpointBytes, loaded.scan, tail);
@@ -2789,9 +2808,10 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
   const boundBytes = boundBytesOf(recordKind);
   // Nothing else is read from this object but its path, so the index is neither read nor written when
   // the option declines it. That is the whole of the decline: the opening still claims the directory in
-  // `receipts.log.owner`, and still cuts a partial trailing record off the end of the log, so a store
-  // that declines its index leaves two files in its directory rather than one. What goes is the saved
-  // answer, never a reading, and no answer comes back that the walk could not have given.
+  // `receipts.log.owner`, and still cuts a partial trailing record off the end of the log, so a store that
+  // declines its index leaves its log and that claim beside it, and a takeover files the previous claim
+  // behind as `receipts.log.owner.stale`. What goes is the saved answer, never a reading, and no answer
+  // comes back that the walk could not have given.
   const sidecar: SidecarState | null =
     options.sidecarIndex === false
       ? null
