@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { appendFile, cp, link, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,16 +17,20 @@ import {
   HOST_CLOCK_SOURCE,
   inspectFileReceiptStore,
   openFileReceiptStore,
+  readReceiptStoreCheckpoint,
   RECEIPT_OWNER_FILE,
   RECEIPT_OWNER_STALE_FILE,
   RECEIPT_SIDECAR_FILE,
   RECEIPT_STORE_FILE,
   type ChainState,
   type ReceiptRecordKind,
-  type ReceiptStoreReader,
+  type ReceiptStoreInspector,
   type RetainedWindow,
+  type StoreInspection,
   type StoredReceipt,
   type StoreOpenReport,
+  type TimeSource,
+  type TrimEvent,
 } from '../src/store.js';
 import { noteSpawn, spawnCeilingForCalls } from './support/spawn-budget.js';
 
@@ -67,7 +72,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
    * editing one file the reader already had. `cp` and `link` are how a copy of a log ends up somewhere
    * else and is reported as the reading itself, and `mkdtemp` is how a repair gets a scratch directory to
    * rewrite a store in. All three are names this file's own fixtures reach for, so a recorder missing one
-   * would be blind to exactly the call its own helpers make.
+   * would be blind to exactly the call its own helpers make. That was proved once, in a run, and nothing
+   * in the committed file kept it proved: deleting the three from this set left every case below green.
+   * The recorder now carries a case of its own, which reaches each name and asks for the entry.
    */
   const WRITE_FUNCTIONS = new Set([
     'appendFile',
@@ -151,8 +158,45 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return original(...args);
     };
   }
+  // Read off the module rather than restated beside it, because the one thing a case about this recorder
+  // has to be able to ask is what the recorder wrapped: a list written a second time below would agree
+  // with the set whatever the set held, which is the defect the standing witness is here to close.
+  wrapped.__writeFunctions = [...WRITE_FUNCTIONS];
   return wrapped;
 });
+
+/**
+ * The mocked module as a namespace, and the names this file states it wraps.
+ *
+ * Reached through the module rather than restated beside it: the recorder's own list is read off
+ * `__writeFunctions`, which the factory fills from the set, so the comparison in the witness below is
+ * between a claim and a fact rather than between two copies of one claim.
+ */
+const fsPromises = (await import('node:fs/promises')) as unknown as {
+  __writeFunctions: string[];
+  [name: string]: unknown;
+};
+/** Every module-level call this file expects the recorder to hold a wrapper for. */
+const RECORDED_WRITE_CALLS = [
+  'appendFile',
+  'chmod',
+  'chown',
+  'copyFile',
+  'cp',
+  'link',
+  'lchmod',
+  'lutimes',
+  'mkdir',
+  'mkdtemp',
+  'rename',
+  'rmdir',
+  'rm',
+  'symlink',
+  'truncate',
+  'unlink',
+  'utimes',
+  'writeFile',
+];
 
 /**
  * One synthetic issuer, and the receipts it signs. Every record these cases carry is a document this
@@ -216,6 +260,23 @@ const DECODER_REFUSAL = (() => {
 /** Two durable appends and one child are the cost of these cases; none of them is a deadline. */
 const CASE_TIMEOUT = 15_000;
 const PROBE_DEADLINE_MS = 8_000;
+/** One store's age bound, stated once, so a case that changes it is a finding rather than a drift. */
+const AGE_BOUND_SECONDS = 1_000;
+/** How many records the second opening of one directory is asked to hold the file down to. */
+const COUNT_BOUND = 1;
+/** The clock a stepped fixture reads, named apart from both engines' own sources. */
+const FIXTURE_CLOCK = 'fixture clock';
+/**
+ * The sidecar's framing, read off the layout rather than off the constants the writer keeps to itself: a
+ * case that tears a block has to know where one starts and how far an entry runs, and the way to say the
+ * bytes this case wrote are bytes a reader will read the same way is to compute the offsets here.
+ */
+const SIDECAR_HEAD_BYTES = 9;
+const SIDECAR_BLOCK_HEAD_BYTES = 12;
+const SIDECAR_ENTRY_HEAD_BYTES = 30;
+/** The whole of what an inspection answers, and what each of its two blocks holds, in reading order. */
+const ANSWER_FIELDS = ['held', 'served', 'residueBytes', 'log', 'undeterminable', 'head'];
+const HELD_FIELDS = ['bytes', 'from', 'records', 'to'];
 /** The unfinished record appended to a sealed log, long enough to carry a frame header and no body. */
 const TAIL_BYTES = 30;
 /** The period a bounded record states, and the kind those cases ask a copy under. */
@@ -288,7 +349,7 @@ function expectNoWrites(seen: Watched, dir: string, reached: 'the log' | 'the cl
 }
 
 /** Runs one inspection, watched from before it is built until the case stops reading from it. */
-async function inspected(dir: string, receiptKind?: ReceiptRecordKind): Promise<ReceiptStoreReader> {
+async function inspected(dir: string, receiptKind?: ReceiptRecordKind): Promise<ReceiptStoreInspector> {
   startWatching();
   return await inspectFileReceiptStore(receiptKind === undefined ? { dir } : { dir, receiptKind });
 }
@@ -316,6 +377,7 @@ interface MemberAnswers {
   readonly walked: StoredReceipt[];
   readonly refusal: unknown;
   readonly report: StoreOpenReport;
+  readonly inspection: StoreInspection;
 }
 
 /**
@@ -323,12 +385,12 @@ interface MemberAnswers {
  *
  * An interface is non-writing member by member or not at all. A case that stops at the construction has
  * proved the entry point and nothing else: `get` and `range` read the file again after it, and `window`,
- * `head`, `chainState` and `openReport` answer from what that reading left, so any of the six could ask
- * for a byte to be moved and only this walk would show it. A refused walk keeps its error in `refusal`
- * rather than losing the other five answers with it.
+ * `head`, `chainState`, `openReport` and `inspect` answer from what that reading left, so any of the seven
+ * could ask for a byte to be moved and only this walk would show it. A refused walk keeps its error in
+ * `refusal` rather than losing the other six answers with it.
  */
 async function driveMembers(
-  reader: ReceiptStoreReader,
+  reader: ReceiptStoreInspector,
   ids: string[],
   from: number,
   to: number,
@@ -350,7 +412,8 @@ async function driveMembers(
     refusal = error;
   }
   const report = await reader.openReport();
-  return { got, window, head, chain, walked, refusal, report };
+  const inspection = await reader.inspect();
+  return { got, window, head, chain, walked, refusal, report, inspection };
 }
 
 /** The directory as an operator sees it: one entry per file, with the length that entry holds. */
@@ -499,6 +562,123 @@ function stopChild(child: ReturnType<typeof spawn>): Promise<void> {
   });
 }
 
+/** A file's bytes, digested, so a reading that left the length alone and changed the contents is caught. */
+function digestOf(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/**
+ * The log one directory holds, carried to a fresh directory of its own.
+ *
+ * Carried rather than reopened, because the copy is the state an operator is in: the log travelled and
+ * the volume's saved state did not. A directory an opening still holds names this process in its claim,
+ * and an inspection refuses that directory as a store being appended to.
+ */
+async function copyOf(dir: string): Promise<string> {
+  const copy = await emptyDir();
+  await writeFile(join(copy, RECEIPT_STORE_FILE), await readFile(join(dir, RECEIPT_STORE_FILE)));
+  return copy;
+}
+
+/**
+ * A clock one case steps by hand, and the source a store reads it through.
+ *
+ * Retirement is a reading of this clock, so which records a compaction gave up is decided here rather
+ * than by the platform: a fixture whose clock nobody moved would report a trim of nothing and every
+ * assertion beside it would be two zeros agreeing.
+ */
+function steppedClock(start: number): { readonly source: TimeSource; advance(by: number): void } {
+  let at = start;
+  return {
+    source: { name: FIXTURE_CLOCK, uncertaintySeconds: null, nowSeconds: () => at },
+    advance: (by: number) => {
+      at += by;
+    },
+  };
+}
+
+/**
+ * An index that cannot be believed, in the directory whose log it was written for.
+ *
+ * Two openings are what put a block in the file: an append parks its entry until a block fills, and the
+ * opening that walks the log writes the entries it found, so the bytes torn below are bytes a store
+ * sealed over this log. The cut lands inside the first entry of the only block, which is the one tear
+ * that leaves no whole block to resume from: the reader stops at the unfinished one, finds nothing it may
+ * believe, and refuses. A cut behind a whole block is the other answer, the one the suite that reads a
+ * believed index already holds, and it reports its residue instead of withholding it.
+ */
+async function unbelievedIndex(): Promise<{ dir: string; bytes: Buffer; believedTo: number }> {
+  const dir = await emptyDir();
+  const first = await openFileReceiptStore({ dir });
+  await first.put('rcpt_01', RECEIPT, STAMP);
+  await first.put('rcpt_02', OTHER_RECEIPT, STAMP + 60);
+  await openFileReceiptStore({ dir });
+  const sealed = await readFile(join(dir, RECEIPT_SIDECAR_FILE));
+  const head = SIDECAR_HEAD_BYTES + sealed.readUInt16BE(7);
+  expect(
+    sealed.length,
+    'the fixture wrote no block of its own, so there is nothing behind the header to tear',
+  ).toBeGreaterThan(head + SIDECAR_BLOCK_HEAD_BYTES + SIDECAR_ENTRY_HEAD_BYTES);
+  const bytes = sealed.subarray(0, head + SIDECAR_BLOCK_HEAD_BYTES + 20);
+  await writeFile(join(dir, RECEIPT_SIDECAR_FILE), bytes);
+  return { dir, bytes, believedTo: head };
+}
+
+/**
+ * A copy whose store compacted once under one age bound and then kept filing.
+ *
+ * Four records are filed, the clock steps past the bound, and `kept + 1` more arrive after it: the first of
+ * those is the append that retires the four and finds the prefix wide enough to reclaim, and the rest are
+ * filed beside it, so the file ends holding more records than that one compaction gave up. `trims` is what
+ * the store's own chain states, which every case below reads an answer against.
+ */
+async function agedCopy(kept: number): Promise<{ dir: string; trims: readonly TrimEvent[] }> {
+  const source = await emptyDir();
+  const clock = steppedClock(STAMP);
+  const store = await openFileReceiptStore({
+    dir: source,
+    retention: { maxAgeSeconds: AGE_BOUND_SECONDS, time: clock.source },
+  });
+  for (const at of [0, 1, 2, 3]) {
+    await store.put(`rcpt_old_${String(at)}`, at % 2 === 0 ? RECEIPT : OTHER_RECEIPT, STAMP + at);
+  }
+  clock.advance(AGE_BOUND_SECONDS + 10);
+  for (const at of Array.from({ length: kept + 1 }, (_, i) => i)) {
+    await store.put(`rcpt_kept_${String(at)}`, at % 2 === 0 ? OTHER_RECEIPT : RECEIPT, STAMP + AGE_BOUND_SECONDS + 10);
+  }
+  const trims = (await store.chainState()).retired.trims;
+  return { dir: await copyOf(source), trims };
+}
+
+/**
+ * One directory written by two openings under two different bounds, and a copy of the log it left.
+ *
+ * The bound a trim states came from the configuration in force when that trim was written, and it is in no
+ * byte of the copy, so two openings are the only way one file comes to hold two different statements. The
+ * age opening retires a prefix wide enough to compact; the count opening gives one more record up to the
+ * bound it was handed, which is the second trim.
+ */
+async function twoBoundCopy(): Promise<{ dir: string; trims: readonly TrimEvent[] }> {
+  const source = await emptyDir();
+  const clock = steppedClock(STAMP);
+  const aged = await openFileReceiptStore({
+    dir: source,
+    retention: { maxAgeSeconds: AGE_BOUND_SECONDS, time: clock.source },
+  });
+  for (const at of [0, 1, 2, 3]) {
+    await aged.put(`rcpt_old_${String(at)}`, at % 2 === 0 ? RECEIPT : OTHER_RECEIPT, STAMP + at);
+  }
+  clock.advance(AGE_BOUND_SECONDS + 10);
+  await aged.put('rcpt_survivor', RECEIPT, STAMP + AGE_BOUND_SECONDS + 10);
+  const counted = await openFileReceiptStore({
+    dir: source,
+    retention: { maxCount: COUNT_BOUND, time: clock.source },
+  });
+  await counted.put('rcpt_live', OTHER_RECEIPT, STAMP + AGE_BOUND_SECONDS + 10);
+  const trims = (await counted.chainState()).retired.trims;
+  return { dir: await copyOf(source), trims };
+}
+
 afterEach(async () => {
   probe.on = false;
   probe.writes = [];
@@ -525,8 +705,8 @@ describe('an inspection that cannot write', () => {
     expect(await readdir(dir), 'no receipts.log was created').toEqual([]);
 
     // A missing log is answered with an empty log's figures, and none of them is a length this reader
-    // invented: it found no bytes and reports no bytes. Every one of the six members answered above, so
-    // the empty write set covers the reads as well as the opening.
+    // invented: it found no bytes and reports no bytes. Every one of the seven members answered above, so
+    // the empty write set covers the readings as well as the opening.
     expect(seen.window).toEqual({ from: 0, to: 0, count: 0 });
     expect(seen.got[0], 'a record no log holds is not served from anywhere').toBeNull();
     expect(Array.from(seen.head)).toEqual(Array.from(new Uint8Array(32)));
@@ -676,9 +856,10 @@ describe('an inspection that cannot write', () => {
       claim: 'not-taken',
     });
 
-    // The account is one measurement of one file, held rather than rebuilt: two callers of one inspection
-    // are told the same thing, and nobody holding it can edit an account of what a reading did. A fresh
-    // literal per question answers both figures the same and leaves that decision unrecorded.
+    // What `ReceiptStoreReader.openReport` promises in its own docblock, read off the handle rather than
+    // off an answer some earlier round of this file was content with: one value, built when the handle was
+    // built, frozen, and handed back by every call. Whoever takes that sentence out of the interface, or
+    // leaves the handle free to rebuild the account per question, is answered here.
     const askedAgain = await reader.openReport();
     expect(askedAgain, 'one inspection answered two different accounts of the same reading').toBe(seen.report);
     expect(Object.isFrozen(seen.report), 'the account of a reading is editable by whoever holds it').toBe(true);
@@ -742,12 +923,14 @@ describe('an inspection that cannot write', () => {
 
     expectNoWrites(record, copy, 'the log');
     expect(seen.refusal, 'a walk over two disclosures stopped at one of them').toBeNull();
+    // Ahead of the pin below rather than behind it: a guard that an earlier assertion already settles can
+    // never be the one that fails, and its sentence claims it catches a walk that served nothing at all.
+    expect(seen.walked.length, 'a walk that served neither record states nothing to check').toBeGreaterThan(0);
     expect(seen.walked.map((one) => one.id)).toEqual(['rcpt_first', 'rcpt_second']);
     const ownSource = new Map([
       ['rcpt_first', STAMPING_SOURCE],
       ['rcpt_second', OTHER_STAMPING_SOURCE],
     ]);
-    expect(seen.walked.length, 'a walk that served neither record states nothing to check').toBeGreaterThan(0);
     for (const one of seen.walked) {
       expect(
         one.claim.stamped.name,
@@ -780,8 +963,8 @@ describe('an inspection that cannot write', () => {
   it('a copy read only answers the same head the live store keeps', { timeout: CASE_TIMEOUT }, async () => {
     // One directory, two code paths. Every other figure this file checks about a copy is one the copy
     // itself states, so nothing has yet said what a head IS: a length of 32 is as true of a walk that
-    // answers zeros as of one that recomputed the chain. The expectation here comes from the other path —
-    // the opening that wrote these bytes, still holding its index and its claim — and the reader is held
+    // answers zeros as of one that recomputed the chain. The expectation here comes from the other path,
+    // the opening that wrote these bytes and still holds its index and its claim, and the reader is held
     // to it. Retention is part of the fixture rather than decoration: a store that retired nothing would
     // agree with a reader that retired nothing, and the retirement half would say nothing.
     const dir = await emptyDir();
@@ -834,7 +1017,7 @@ describe('an inspection that cannot write', () => {
     expect(await listing(dir), 'answering about the chain changed the chain').toEqual(before);
   });
 
-  it('a copy hands a bound it named the way a store does', { timeout: CASE_TIMEOUT }, async () => {
+  it('a copy hands the edges of a window the way a store does', { timeout: CASE_TIMEOUT }, async () => {
     // The interval is half-open and the window is inclusive, and both promises are the shared helper's:
     // `store.test.ts` pins that helper for the live path, so a change that reaches only this file's walk
     // could leave that suite green. The records are chained in an order their stamps disagree with, so
@@ -873,9 +1056,14 @@ describe('an inspection that cannot write', () => {
     ]);
     expect(every[0]!.iat, 'the first record of a walk is not the one the chain put first').toBe(STAMP + 240);
     expect(Array.from(every[0]!.receipt)).toEqual(Array.from(RECEIPT));
-    expect(every.every((one) => one.claim.state === 'bound-unknown'), 'a walk weighed an edge it was not given').toBe(
-      true,
-    );
+    // One assertion per record, naming it, in the shape the mixed-disclosure case above uses. A fold over
+    // the whole walk says that some record was handed an edge verdict and leaves the operator to find
+    // which one, which is the answer a per-record loop is the only place this file can give.
+    for (const one of every) {
+      expect(one.claim.state, `record ${one.id} was weighed against an edge this walk was not owed`).toBe(
+        'bound-unknown',
+      );
+    }
   });
 
   it('an unreadable record stops the walk naming it', { timeout: CASE_TIMEOUT }, async () => {
@@ -1260,5 +1448,522 @@ describe('an inspection that cannot write', () => {
       `the disclosed bound of ${String(DISCLOSED_BOUND)} was carried into a view this reading weighed`,
     ).toBeNull();
     expect(Array.from(seen.got[0]!)).toEqual(Array.from(RECEIPT));
+  });
+});
+
+/**
+ * The recorder every non-writing witness above reads its empty write set off.
+ *
+ * Each case that proves an inspection wrote nothing compares one set against the empty one, and that
+ * comparison is only worth what the set is filled from: a call the recorder does not wrap leaves no entry
+ * whether or not the reader made it. The first rule an earlier round settled and did not leave a witness
+ * for is which names the wrapped set holds, so this describes the recorder rather than a reader, and
+ * reaches each name the way a repair would.
+ */
+describe('what the recorder of attempts holds', () => {
+  it('the watched set holds the three names that reach a whole file at once', { timeout: CASE_TIMEOUT }, async () => {
+    // `mkdtemp`, `cp` and `link` were added to the set and proved once, by planting them in a run. With
+    // the three deleted from it this file stayed green, because the only claim on them was a hand's
+    // memory: nothing reached a name and asked the recorder whether it had seen it. This case reaches all
+    // three, and the set has to answer for each one on every run.
+    const dir = await emptyDir();
+    const source = join(dir, 'sealed-log');
+    const carried = join(dir, 'carried-log');
+    const beside = join(dir, 'named-again');
+    const bytes = Buffer.from('the bytes a whole-file call moves, or names twice');
+    await writeFile(source, bytes);
+
+    startWatching();
+    const scratch = await mkdtemp(join(dir, 'scratch-'));
+    created.push(scratch);
+    await cp(source, carried);
+    await link(source, beside);
+    const record = watched();
+
+    expect(
+      record.writes,
+      `the recorder held no name for the temporary directory it was asked to create: ${record.writes.join(', ')}`,
+    ).toContain(`mkdtemp(${join(dir, 'scratch-')})`);
+    expect(
+      record.writes,
+      `the recorder held no name for the copy it was asked to make: ${record.writes.join(', ')}`,
+    ).toContain(`cp(${source})`);
+    expect(
+      record.writes,
+      `the recorder held no name for the second path it was asked to give one file: ${record.writes.join(', ')}`,
+    ).toContain(`link(${source})`);
+    // The three calls moved bytes this reader was handed, so the set they landed in is the dirty one, and
+    // a witness that could not say so would be a witness about nothing.
+    expect(record.writes.length, 'three whole-file calls filled the set with something other than three rows').toBe(3);
+    expect(await readFile(carried), 'the copy the recorder reported is not the bytes it was given').toEqual(bytes);
+    expect(await readFile(beside), 'the name the recorder reported is not the same file').toEqual(bytes);
+    expect((await stat(scratch)).isDirectory(), 'the directory the recorder named is not one').toBe(true);
+  });
+
+  it('the watched set holds a name for every call this file reaches for', { timeout: CASE_TIMEOUT }, async () => {
+    // The set was written beside the mock and proved once, so its own size was never an assertion. Each
+    // name this file states is reached below through the mocked module, and the set the factory hands out
+    // is read back against that list: a name in the set no one reaches is a wrapper nobody is sure of, and
+    // a name reached and missing from the set is the hole that makes an empty write set meaningless.
+    const dir = await emptyDir();
+    const source = join(dir, 'sealed-log');
+    await writeFile(source, RECEIPT);
+    const declared = new Set(RECORDED_WRITE_CALLS);
+
+    startWatching();
+    // Two paths, because the two-argument forms are the ones that move a file somewhere, and two absolute
+    // ones, because a relative name is resolved against the process working directory. That directory is
+    // this package's own, and `appendFile`, `writeFile`, `copyFile`, `cp` and `mkdtemp` answer an absent
+    // relative name by creating one there, so the pair below sits under a directory this case never makes.
+    // A missing parent is the one state every name on the list refuses, so each call is recorded on its way
+    // to an error and no file, directory or link is made anywhere on the volume.
+    const unreachable = join(dir, 'no-such-directory');
+    const firstPath = join(unreachable, 'no-such-path');
+    const secondPath = join(unreachable, 'no-such-path-either');
+    const reached: string[] = [];
+    for (const name of RECORDED_WRITE_CALLS) {
+      const call = fsPromises[name];
+      expect(call, `the module hands out no \`${name}\` function to reach`).toBeTypeOf('function');
+      try {
+        await Promise.resolve((call as (...args: unknown[]) => unknown)(firstPath, secondPath));
+      } catch {
+        // The refusal is the point of the path, not of the case.
+      }
+      reached.push(name);
+    }
+    const record = watched();
+    // The sentence above is a check now rather than a claim. The two relative names reached every write on
+    // the list and left `no-such-path` and `no-such-path-either` standing in the package directory, where
+    // a listing of the tree shows them as untracked files beside the source. Both the package directory and
+    // the directory the process was started in are asked, since those are the two places a relative name
+    // can land, and the witness that says nothing was written has to be able to prove it.
+    for (const witness of [fileURLToPath(new URL('..', import.meta.url)), process.cwd()]) {
+      const entries = await readdir(witness);
+      for (const leaf of ['no-such-path', 'no-such-path-either']) {
+        expect(
+          entries,
+          `reaching \`${leaf}\` through the recorder left that name in ${witness}, so the watched-set ` +
+            'witness wrote into the tree it claims to have left alone',
+        ).not.toContain(leaf);
+      }
+    }
+
+    expect(reached.length, 'this witness reached no calls, so it proved nothing about the set').toBe(
+      RECORDED_WRITE_CALLS.length,
+    );
+    for (const name of RECORDED_WRITE_CALLS) {
+      expect(
+        record.writes.filter((call) => call.startsWith(`${name}(`)).length,
+        `reaching ${name} through the recorder left no entry naming it, so the watched set holds no wrapper for it`,
+      ).toBe(1);
+    }
+    expect(
+      record.writes.length,
+      `the recorder reported ${String(record.writes.length)} rows for ${String(RECORDED_WRITE_CALLS.length)} calls: ${record.writes.join(', ')}`,
+    ).toBe(RECORDED_WRITE_CALLS.length);
+    expect(
+      record.writes.every((call) => declared.has(call.slice(0, call.indexOf('(')))),
+      'the recorder reported a call this file states no name for',
+    ).toBe(true);
+    expect(
+      [...fsPromises.__writeFunctions].sort(),
+      'the watched set and the calls this file reaches are not the same names',
+    ).toEqual([...RECORDED_WRITE_CALLS].sort());
+  });
+});
+
+/**
+ * What an inspection says a directory holds, as distinct from what one handle did to it.
+ *
+ * Three accounts, kept apart: what the copy holds now, what each compaction in the file gave up and under
+ * what bound, and the three questions no byte of a copy can answer. Every case here reads an answer
+ * against the bytes that produced it, because the whole use of the seam is weighing a copy against the
+ * volume it came from, and a figure that came from a configuration instead is a claim about a deployment
+ * this directory has no part in.
+ */
+describe('what an inspection says the bytes are', () => {
+  it('a store that never compacted states no bound', { timeout: CASE_TIMEOUT }, async () => {
+    // A count bound and four records: the opening gave one of them up, and the file it never compacted
+    // still chains all four. So the copy states no bound and counts every record it holds, which are the
+    // two halves of one rule. A bound read off a configuration this directory never saw would answer an
+    // entry for the record nobody wrote a trim for, and the empty list below is the fact that it did not.
+    const source = await emptyDir();
+    const clock = steppedClock(STAMP);
+    const store = await openFileReceiptStore({ dir: source, retention: { maxCount: 3, time: clock.source } });
+    for (const [at, id] of ['rcpt_01', 'rcpt_02', 'rcpt_03', 'rcpt_04'].entries()) {
+      await store.put(id, at % 2 === 0 ? RECEIPT : OTHER_RECEIPT, STAMP + at * 60);
+    }
+    const liveChain = await store.chainState();
+    const liveWindow = await store.window();
+    const log = await readFile(join(source, RECEIPT_STORE_FILE));
+    const copy = await emptyDir();
+    await writeFile(join(copy, RECEIPT_STORE_FILE), log);
+
+    const reader = await inspected(copy);
+    const seen = await driveMembers(reader, ['rcpt_01'], 0, STAMP + 1_000);
+    const record = watched();
+
+    expectNoWrites(record, copy, 'the log');
+    // The fixture, stated rather than assumed: the store gave a record up and wrote no trim down, because
+    // nothing was compacted. A fixture that stopped retiring would leave every assertion below comparing
+    // two zeros.
+    expect(liveWindow.count, 'this store retained all four records, so it states no retirement at all').toBe(3);
+    expect(liveChain.retired.trims, 'the store compacted, so this fixture states a bound after all').toEqual([]);
+    expect(liveChain.retired.byCount, 'nothing left this store by count, so the file has no retirement nobody wrote down').toBe(1);
+
+    const answer = seen.inspection;
+    expect(answer.served, 'a copy with no trim in it was answered a bound nobody wrote down').toEqual([]);
+    expect(answer.served.length, 'the bound list is not a list at all').toBe(0);
+    // Every record the file chains is held, including the one the deployment gave up and the file kept.
+    expect(answer.held.records, 'a record still chained in the file was not counted as held').toBe(4);
+    expect(answer.held.bytes, 'the length an inspection reports is not the length the copy holds').toBe(log.length);
+    expect(answer.held.from, 'the oldest stamp in the file is not the one the walk found').toBe(STAMP);
+    expect(answer.held.to, 'the newest stamp in the file is not the one the walk found').toBe(STAMP + 180);
+    expect(answer.head, 'the head an inspection states is not the head the reader chains to').toBe(
+      Buffer.from(seen.head).toString('hex'),
+    );
+  });
+
+  it('a compacted store states the bound it was compacted under', { timeout: CASE_TIMEOUT }, async () => {
+    // Four records age out at once and six more are filed beside and after the compaction, so the file
+    // holds more than that one trim gave up: the pair an operator weighing a copy actually asks about.
+    const { dir, trims } = await agedCopy(5);
+
+    const reader = await inspected(dir);
+    const seen = await driveMembers(reader, ['rcpt_old_0', 'rcpt_kept_0'], 0, STAMP + 2_000);
+    const record = watched();
+
+    expectNoWrites(record, dir, 'the log');
+    expect(trims.length, 'no compaction wrote a trim, so this copy states no bound either').toBe(1);
+    const answer = seen.inspection;
+    expect(answer.served.length, 'a file that compacted once was answered more than one bound').toBe(1);
+    const one = answer.served[0]!;
+    expect(one.under, 'the bound an inspection states is not the one that compaction was configured under').toEqual({
+      maxAgeSeconds: AGE_BOUND_SECONDS,
+    });
+    expect(one.under.maxCount, 'a store with no count configured was answered a count bound').toBeUndefined();
+    expect(one.at, 'the trim an inspection reports is not the one at the head of the file').toBe(trims[0]!.at);
+    expect(one.records, 'the records an inspection says left are not the ones that trim gave up').toBe(
+      trims[0]!.byAge + trims[0]!.byCount,
+    );
+    expect(answer.held.records, 'the file holds no more records than the compaction gave up, so the fixture moved').toBeGreaterThan(
+      one.records,
+    );
+    expect(answer.held.from, 'a retired stamp still sits in the held span an inspection states').toBe(
+      STAMP + AGE_BOUND_SECONDS + 10,
+    );
+    expect(answer.served.length, 'the bound list states one entry per compaction').toBe(
+      seen.chain.retired.trims.length,
+    );
+  });
+
+  it('trims that state different bounds are not summed', { timeout: CASE_TIMEOUT }, async () => {
+    // Two openings and two bounds: the age compaction gives up a prefix the count bound never mentions,
+    // and the count compaction gives up a record no age bound reached. One number over the two is a bound
+    // nobody configured, and a single entry is a compaction this file wrote down and then forgot.
+    const { dir, trims } = await twoBoundCopy();
+    expect(
+      trims.map((trim) => `${String(trim.byAge)}+${String(trim.byCount)}`),
+      'the two openings did not write one trim apiece, so there is one bound to confuse here',
+    ).toEqual(['4+0', '0+1']);
+
+    const reader = await inspected(dir);
+    const seen = await driveMembers(reader, ['rcpt_survivor', 'rcpt_live'], 0, STAMP + 2_000);
+    const record = watched();
+
+    expectNoWrites(record, dir, 'the log');
+    const answer = seen.inspection;
+    expect(answer.served.length, 'two compactions were answered as one, or as neither').toBe(2);
+    const counts = answer.served.map((one) => one.records);
+    expect(counts, 'the two compactions were answered in some other numbers than their own').toEqual([4, 1]);
+    expect(answer.served[0]!.under, 'the first trim states a bound the file did not write for it').toEqual({
+      maxAgeSeconds: AGE_BOUND_SECONDS,
+    });
+    expect(answer.served[1]!.under, 'the second trim states a bound the file did not write for it').toEqual({
+      maxCount: COUNT_BOUND,
+    });
+    // The three folds this shape refuses: the later trim alone, the two added, and the two averaged. Each
+    // is a number the file never stated, and `held` sits at one of them by accident rather than by rule.
+    expect(counts, 'a compaction was dropped from the answer, leaving the last trim alone').not.toEqual([1]);
+    expect(counts, 'two compactions were summed into one entry the file never wrote').not.toEqual([5]);
+    expect(counts[0], 'the two compactions were folded to one figure each').not.toBe(counts[1]);
+    expect(answer.held.records, 'the held set of a twice-compacted copy is not the survivor it should be').toBe(1);
+  });
+
+  it('no answer sums held and retired', { timeout: CASE_TIMEOUT }, async () => {
+    // The rule `docs/receipt-spec.md` states for a manifest's `retained.count` and `retired.byAge`: the two
+    // are read beside each other and never added, because a store that never held a receipt and a store
+    // that held one and gave it back are two answers an operator acts on differently. This copy did both:
+    // ten records were filed, four were reclaimed, six are chained in the file, and none of the figures an
+    // inspection prints is their sum.
+    const { dir, trims } = await agedCopy(5);
+    expect(trims.length, 'no trim was written, so there is nothing here to add to the held set').toBe(1);
+
+    const reader = await inspected(dir);
+    const seen = await driveMembers(reader, ['rcpt_old_0', 'rcpt_kept_0'], 0, STAMP + 2_000);
+    const record = watched();
+
+    expectNoWrites(record, dir, 'the log');
+    const answer = seen.inspection;
+    expect(
+      Object.keys(answer).sort(),
+      'the answer grew a member, and the rule below is stated over the members an operator reads',
+    ).toEqual([...ANSWER_FIELDS].sort());
+    expect(Object.keys(answer.held).sort(), 'the held block grew a member').toEqual([...HELD_FIELDS].sort());
+    const first = answer.served[0]!;
+    expect(Object.keys(first).sort(), 'a trim entry grew a member').toEqual(['at', 'records', 'under']);
+    expect(Object.keys(answer).some((name) => /total|combined|overall|sum|all/i.test(name)), 'a member named for a total walked into the answer').toBe(
+      false,
+    );
+    // Then the arithmetic itself, over every number the answer prints: a field added across the two
+    // accounts is reachable here even though no name above says that it is one.
+    const retired = answer.served.reduce((total, one) => total + one.records, 0);
+    const printed = JSON.stringify(answer);
+    const numbers = [...printed.matchAll(/[:-]\d+(?:\.\d+)?/g)].map((found) => Number(found[0].slice(1)));
+    expect(numbers.length, 'the printed answer holds no numbers, so this read nothing').toBeGreaterThan(5);
+    expect(answer.held.records, 'the held set is not the six records the file chains').toBe(6);
+    expect(retired, 'the file states no retirement, so there is nothing beside the held set to add').toBe(4);
+    expect(
+      numbers,
+      `an answer about this copy states ${String(answer.held.records + retired)}, which is its held set and` +
+        ' the records its trims gave up added together: the two are read beside each other and never' +
+        ' summed, because a receipt that left and a receipt that never arrived are different facts',
+    ).not.toContain(answer.held.records + retired);
+    expect(numbers, 'an answer about this copy states the whole of what was ever filed').not.toContain(
+      answer.held.records + retired,
+    );
+  });
+
+  it('a copy holding nothing states no bounds where its window states zeros', { timeout: CASE_TIMEOUT }, async () => {
+    // Observed before this field was typed, and stated here so the type is read against it: the reader's
+    // `window()` answers `{ from: 0, to: 0, count: 0 }` for a directory holding no receipt, which is the
+    // spelling section 5.3 of `docs/receipt-spec.md` publishes for a retention manifest, where the count
+    // member is what decides whether either bound means anything. An inspection carries no count member
+    // beside these two, so it states the absence in the bound itself rather than borrowing a zero that a
+    // caller has to know to discount.
+    const dir = await emptyDir();
+    await writeFile(join(dir, RECEIPT_STORE_FILE), Buffer.alloc(0));
+
+    const reader = await inspected(dir);
+    const seen = await driveMembers(reader, ['rcpt_none'], 0, STAMP + 1_000);
+    const record = watched();
+
+    expectNoWrites(record, dir, 'the log');
+    const observed: RetainedWindow = seen.window;
+    expect(observed, 'the window an inspection was typed against no longer answers this').toEqual({
+      from: 0,
+      to: 0,
+      count: 0,
+    });
+    expect(typeof observed.from, 'the manifest bound is no longer the number the type of held copies from').toBe(
+      'number',
+    );
+    const answer = seen.inspection;
+    expect(answer.held).toEqual({ records: 0, bytes: 0, from: null, to: null });
+    expect(answer.held.from, 'an empty copy answered a bound rather than the absence of one').toBeNull();
+    expect(answer.held.to, 'an empty copy answered a bound rather than the absence of one').toBeNull();
+    expect(answer.served, 'a copy that compacted nothing states no bound').toEqual([]);
+    expect(answer.head, 'the head of a copy holding nothing is not the empty digest a manifest prints').toBe(
+      '0'.repeat(64),
+    );
+    // The zero bounds belong to the manifest alone: a copy that does hold records answers the same two
+    // figures through both members, so the null above is the empty set's answer and not a spelling this
+    // inspection uses for every window.
+    const held = await sealedLog(['rcpt_x', 'rcpt_y']);
+    const withRecords = await emptyDir();
+    await writeFile(join(withRecords, RECEIPT_STORE_FILE), held.log);
+    const other = await inspected(withRecords);
+    const windowOfRecords = await other.window();
+    const inspectedAnswer = await other.inspect();
+    expect(inspectedAnswer.held.from, 'a copy holding records states a bound its own window does not').toBe(
+      windowOfRecords.from,
+    );
+    expect(inspectedAnswer.held.to, 'a copy holding records states a bound its own window does not').toBe(
+      windowOfRecords.to,
+    );
+  });
+});
+
+/**
+ * The two figures the reader could not state, stated where they belong.
+ *
+ * A report answers what one handle did, and an inspection answers what the bytes are, which is why
+ * `openReport()` keeps saying `partialTailBytes: 0` about a tail it read past: nothing was moved. The
+ * residue is real, and so is the difference between a directory that lost its log and one that held
+ * nothing, so both are carried here rather than back into the account of a reading.
+ */
+describe('what an inspection says about bytes it could not use', () => {
+  it('an unfinished tail is a residue counted, not a repair that happened', { timeout: CASE_TIMEOUT }, async () => {
+    // The same bytes a crashed append leaves, carried to a directory nobody holds. The report says no byte
+    // moved, and it is right: this reader cannot cut. What it owes besides that is how much of the file no
+    // record was, because an operator weighing this copy against the volume it came from asks what the
+    // difference between them is made of.
+    const source = await emptyDir();
+    const { length } = await tornTailDir(source);
+    const copy = await copyOf(source);
+    const before = await listing(copy);
+
+    const reader = await inspected(copy);
+    const seen = await driveMembers(reader, ['rcpt_01', 'rcpt_02'], STAMP - 1, STAMP + 600);
+    const record = watched();
+
+    expectNoWrites(record, copy, 'the log');
+    const answer = seen.inspection;
+    expect(answer.residueBytes, 'the residue an inspection states is not the length of the tail this copy holds').toBe(
+      TAIL_BYTES,
+    );
+    // The pair the two names are for. The report counts no byte moved, and this counts the bytes that are
+    // still where the interrupted append left them: a reader that answered the residue as a repair it had
+    // done would state the same figure twice, and one that dropped it would state zero about a file that
+    // still holds them.
+    expect(
+      answer.residueBytes - seen.report.partialTailBytes,
+      'the residue counted is not the distance between what the copy holds and what this reading moved',
+    ).toBe(TAIL_BYTES);
+    expect(seen.report.partialTailBytes, 'the report was changed to carry the residue it never moved').toBe(0);
+    expect(answer.held.records, 'the unfinished record was counted as one of the held set').toBe(2);
+    expect(answer.held.bytes, 'the held length excludes the residue the same answer reports').toBe(length);
+    expect(
+      await readFile(join(copy, RECEIPT_STORE_FILE)),
+      'the log a residue was counted in is not the log that was carried in',
+    ).not.toHaveLength(length - TAIL_BYTES);
+    expect(await listing(copy), 'counting a residue cut it off the copy').toEqual(before);
+  });
+
+  it('a directory with no log is not a directory with an empty one', { timeout: CASE_TIMEOUT }, async () => {
+    // The whole use of this seam is weighing a copy against the volume it came from, and a copy that lost
+    // the file in the transfer has to read differently from a store that was opened and issued nothing.
+    // The report cannot say which it met, and says so itself, so the difference lives here.
+    const missing = await emptyDir();
+    const bare = await emptyDir();
+    await writeFile(join(bare, RECEIPT_STORE_FILE), Buffer.alloc(0));
+
+    const gone = await inspected(missing);
+    const missingSeen = await driveMembers(gone, ['rcpt_none'], 0, STAMP + 1_000);
+    const missingRecord = watched();
+
+    const empty = await inspected(bare);
+    const emptySeen = await driveMembers(empty, ['rcpt_none'], 0, STAMP + 1_000);
+    const emptyRecord = watched();
+
+    expectNoWrites(missingRecord, missing, 'the log');
+    expectNoWrites(emptyRecord, bare, 'the log');
+    // The figures the two directories share, stated so the member that separates them is the only one
+    // doing that work: every held figure, every residue, and every line of the report agrees.
+    expect(missingSeen.inspection.held, 'a missing log was answered with a length this reading invented').toEqual({
+      records: 0,
+      bytes: 0,
+      from: null,
+      to: null,
+    });
+    expect(emptySeen.inspection.held, 'an empty log was answered apart from the directory that holds none').toEqual(
+      missingSeen.inspection.held,
+    );
+    expect(
+      emptySeen.inspection.residueBytes,
+      'the two directories no longer agree about a residue, so the member below is not the only difference',
+    ).toBe(missingSeen.inspection.residueBytes);
+    expect(missingSeen.inspection.residueBytes, 'neither directory holds a byte, so the agreement above is vacuous').toBe(0);
+    expect(emptySeen.report, 'the report was moved to carry what an inspection states').toEqual(
+      missingSeen.report,
+    );
+    expect(
+      missingSeen.inspection.log,
+      'a copy that lost its file answers the same account of the bytes as a store that held nothing',
+    ).toBe('absent');
+    expect(
+      emptySeen.inspection.log,
+      'a directory holding an empty log answers the same account of the bytes as one holding no log at all',
+    ).toBe('present');
+    expect(await readdir(missing), 'answering a directory that holds nothing created a file').toEqual([]);
+    expect(await readdir(bare), 'answering an empty log left a claim beside it').toEqual([RECEIPT_STORE_FILE]);
+  });
+
+  it(
+    'an index that cannot be believed states absence rather than a clean end',
+    { timeout: spawnCeilingForCalls(1, PROBE_DEADLINE_MS) + CASE_TIMEOUT },
+    async () => {
+      // The clause `readReceiptStoreCheckpoint` carries in its own docblock, and the one case that could
+      // have broken it: an index that is present, holds bytes past its last whole block, and is refused.
+      // A directory with no index at all answers the same pair of figures and is a different path, which is
+      // why the third assertion below is about the bytes the read left standing.
+      const { dir, bytes, believedTo } = await unbelievedIndex();
+      const gone = await goneHolderClaim();
+      await writeFile(join(dir, RECEIPT_OWNER_FILE), gone.text);
+      const digest = digestOf(bytes);
+      const log = await readFile(join(dir, RECEIPT_STORE_FILE));
+
+      const checkpoint = await readReceiptStoreCheckpoint(dir);
+      const reader = await inspected(dir);
+      const seen = await driveMembers(reader, ['rcpt_01', 'rcpt_02'], STAMP - 1, STAMP + 600);
+      const record = watched();
+
+      expectNoWrites(record, dir, 'the log');
+      expect(bytes.length - believedTo, 'the fixture holds no bytes past a believed block, so it tests nothing').toBeGreaterThan(
+        0,
+      );
+      expect(checkpoint.present, 'an index that was refused answered a checkpoint').toBe(false);
+      expect(checkpoint.tornBlockBytes, 'a refusal reported a residue it never measured').toBe(0);
+      const left = await readFile(join(dir, RECEIPT_SIDECAR_FILE));
+      expect(left.length, `the read shortened the index from ${String(bytes.length)} bytes`).toBe(bytes.length);
+      expect(digestOf(left), 'the index a refused read left is not the index it found').toBe(digest);
+      // And what an inspection says about the same directory, which is the answer to a question the index
+      // cannot be asked: the residue it counted is in the log, and the held set came from walking the log.
+      const answer = seen.inspection;
+      expect(answer.held.records, 'an unusable index shortened the set the walk found in the log').toBe(2);
+      expect(answer.residueBytes, 'the index residue walked into the figure this reading counts off the log').toBe(0);
+      expect(answer.log, 'a directory holding a log answered that it held none').toBe('present');
+      expect(Buffer.from(seen.head).toString('hex'), 'the head recomputed from bytes disagrees with the copy itself').toBe(
+        answer.head,
+      );
+      expect(await readFile(join(dir, RECEIPT_STORE_FILE)), 'the log behind a refused index came back changed').toEqual(log);
+    },
+  );
+
+  it('one inspection states one account and hands the same one back', { timeout: CASE_TIMEOUT }, async () => {
+    // The interface's own sentence, read off the handle: `openReport()` hands back one frozen value, and so
+    // does `inspect()`. A figure a later call could rewrite is a number nobody can quote to an operator,
+    // and an editable account is one a caller can change for the next reader.
+    const dir = await emptyDir();
+    await writeFile(join(dir, RECEIPT_STORE_FILE), (await sealedLog(['rcpt_01', 'rcpt_02'])).log);
+
+    const reader = await inspected(dir);
+    const first = await reader.inspect();
+    const again = await reader.inspect();
+    const report = await reader.openReport();
+    const record = watched();
+
+    expectNoWrites(record, dir, 'the log');
+    expect(again, 'one inspection answered two different accounts of one reading').toBe(first);
+    expect(Object.isFrozen(first), 'the account of a reading is editable by whoever holds it').toBe(true);
+    expect(Object.isFrozen(first.held), 'the held block of an account is editable beside the account').toBe(true);
+    expect(Object.isFrozen(first.served), 'the retirement list is editable beside the account').toBe(true);
+    expect(Object.isFrozen(first.undeterminable), 'the three unreachable names are editable').toBe(true);
+    expect(Object.isFrozen(report), 'the account of what the handle did is editable').toBe(true);
+    expect(await reader.inspect(), 'a third caller was handed a different account again').toBe(first);
+  });
+
+  it('the built entry point hands out the inspector and names its answer', { timeout: CASE_TIMEOUT }, async () => {
+    // What a separate program installs is the built barrel, not this checkout's source, so a name that
+    // reaches `src` and not `dist` is one nobody outside this repository can call. The annotations are the
+    // other half: whoever reads the emitted declarations has to be able to name the interface a copy is
+    // handed back under and the shape it answers in, or they restate it and the restatement drifts.
+    const dir = await emptyDir();
+    await writeFile(join(dir, RECEIPT_STORE_FILE), (await sealedLog(['rcpt_01', 'rcpt_02'])).log);
+
+    const built: typeof import('../dist/index.js') = await import(new URL('../dist/index.js', import.meta.url).href);
+    startWatching();
+    const inspector: import('../dist/index.js').ReceiptStoreInspector = await built.inspectFileReceiptStore({ dir });
+    const answer: import('../dist/index.js').StoreInspection = await inspector.inspect();
+    const record = watched();
+    const fromSource = await (await inspected(dir)).inspect();
+
+    expectNoWrites(record, dir, 'the log');
+    expect(typeof built.inspectFileReceiptStore, 'the built barrel hands out no reader').toBe('function');
+    expect(typeof inspector.inspect, 'the built reader answers no inspection').toBe('function');
+    expect(Object.keys(answer).sort(), 'the shipped answer does not carry the members this seam states').toEqual(
+      [...ANSWER_FIELDS].sort(),
+    );
+    expect(answer, 'the built seam and this source answer the same directory differently').toEqual(fromSource);
   });
 });

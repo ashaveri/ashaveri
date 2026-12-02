@@ -691,12 +691,25 @@ export class StoreError extends Error {
   }
 }
 
+/**
+ * The two bounds a retention configuration can state, in the shape a document carries them in. Both
+ * members are optional because absence is the statement that no such bound was configured, which is the
+ * opposite of the zero a trim record's four bytes carry for the same bound: section 5.2 of
+ * `docs/receipt-spec.md` publishes the byte layout and section 5.3 the document, and a reader moving
+ * between the two converts that one thing and nothing else. A zero here is a cap of zero, so a fold that
+ * dropped it would report a store that kept nothing as one that stated nothing.
+ */
+export interface RetentionBound {
+  readonly maxAgeSeconds?: number;
+  readonly maxCount?: number;
+}
+
 /** One compaction: when space was reclaimed, what left, and under what policy it left. */
 export interface TrimEvent {
   readonly at: number;
   readonly byAge: number;
   readonly byCount: number;
-  readonly under: { readonly maxAgeSeconds?: number; readonly maxCount?: number };
+  readonly under: RetentionBound;
 }
 
 /**
@@ -791,9 +804,144 @@ export interface ReceiptStoreReader {
    * directory is read and answered as `not-taken` whatever it named, the log is answered as long as the
    * inspection found it, and a tail read past and left in place is no bytes moved rather than the length
    * of a residue nobody moved. A directory holding no log is answered by the same figures as one holding
-   * an empty log, because each is a log that yielded no record and no figure here turns on which.
+   * an empty log, because each is a log that yielded no record and no figure here turns on which. Which
+   * of the two a directory was, and how many bytes its last whole record left behind, are an
+   * inspection's to state: a report says what one handle did, and an inspection says what the bytes are.
+   *
+   * That handle answers with one value, built when the handle was built, frozen, and handed back by every
+   * call: two callers of one inspection are told one account of one reading, and nobody holding it can
+   * edit a figure after it was stated. An engine that never met a file answers the same members from a
+   * fresh literal per call, and stays doing so, because there is no reading of a volume for a single
+   * value to be the account of.
    */
   openReport(): Promise<StoreOpenReport>;
+}
+
+/**
+ * What one inspection says the bytes of a copy are, in three accounts kept apart on purpose.
+ *
+ * A report states what one handle did to a directory. This states what a directory holds, and it is
+ * answered from the whole log rather than from anything the volume saved about it: the index beside a log
+ * is a witness an inspection declines, so a copy that lost one, or carried it to a machine whose file
+ * number it no longer matches, answers the same figures as one that never had one.
+ *
+ * The accounts are not added to each other anywhere. `held` is what this reading found chained in the
+ * file, `served` is one entry per compaction the file wrote down, and the three names of
+ * `undeterminable` are what no byte of a copy can say. Section 5.3 of `docs/receipt-spec.md` already
+ * refuses the sum for a manifest's `retained.count` and `retired.byAge` on the same ground this shape
+ * does: a store that gave receipts back and a store that never held them are two states a deployment
+ * answers for differently, and one integer across both is a figure nobody can weigh against a volume.
+ */
+export interface StoreInspection {
+  /**
+   * What the copy holds now, and the span its stamps cover.
+   *
+   * `records` counts the receipt records the walk chained, and `bytes` is the length of the log they were
+   * read out of, which is more bytes than those records occupy: a leading run of trim records is bytes,
+   * and so is the unfinished tail `residueBytes` states.
+   *
+   * `from` and `to` are that set's inclusive bounds, and a copy holding no receipt answers null for both.
+   * `window()` answers zero for the same directory, because a retention manifest states zero bounds beside
+   * a count of zero and names the count as the member that decides whether `from` means anything, which is
+   * section 5.3's rule for `retained`. An inspection is not a manifest and has no count member doing that
+   * work beside these two, so it states the absence in the field rather than in a second field whoever
+   * reads it has to remember to consult.
+   */
+  readonly held: {
+    readonly records: number;
+    readonly bytes: number;
+    readonly from: number | null;
+    readonly to: number | null;
+  };
+
+  /**
+   * One entry per compaction this file wrote down, oldest first, each stating the bound that compaction
+   * ran under off its own record.
+   *
+   * An empty list is the stated absence: nothing was compacted. It is not the same fact as a list of
+   * entries whose `under` carries no members, which is a file whose compactions each stated no bound, and
+   * a shape that could hold only one of the two could not tell an operator which of the two happened.
+   *
+   * `records` is what that one compaction gave up, its two causes counted together, because the record
+   * beside it states which of the two bounds was in force and the count that left is the figure an
+   * operator weighs against a window. No total is taken across entries: the trims a file holds can be
+   * four compactions under four different bounds, and one number over them is a bound nobody configured.
+   */
+  readonly served: readonly {
+    readonly at: number;
+    readonly records: number;
+    readonly under: RetentionBound;
+  }[];
+
+  /**
+   * Bytes this reading found past the log's last whole record, counted and left exactly where it found
+   * them.
+   *
+   * It is named apart from `partialTailBytes` because the two answer different questions and only one of
+   * them is about a repair: that member counts bytes an opening cut off an end, and this counts bytes an
+   * inspection read past and could not chain. A reader that reported this figure as a tail it moved would
+   * be telling an operator that a copy was shortened when nothing was taken from it.
+   */
+  readonly residueBytes: number;
+
+  /**
+   * Whether the directory held a log at all.
+   *
+   * A copy whose file went missing in the transfer and a store that was opened and never issued a receipt
+   * answer the same `held` figures, and the whole of what this seam is for is weighing a copy against the
+   * volume it came from. One word says which of the two the operator is looking at; nothing else in this
+   * answer, and nothing in `StoreOpenReport`, does.
+   */
+  readonly log: 'present' | 'absent';
+
+  /**
+   * The three things a copy cannot be asked, named rather than left absent.
+   *
+   * `hold` is the suspension an opening is handed, `serving` is the bound that sizes a query's working
+   * set, and `timeSource` is the clock the reading deployment consults. Each belongs to a configuration
+   * that travelled with none of these bytes, which is why they are stated here instead of answered: the
+   * period a bounded record carries is a store's decision about one record, and a payload's `sd` names the
+   * source that stamped one record, and neither is the deployment's answer to any of the three.
+   *
+   * A fixed tuple rather than a list computed from what the walk found, because the three names do not
+   * come and go with the bytes, and a type that states all three is what stops a later change from
+   * defaulting one of them quietly and reporting the default as a reading.
+   */
+  readonly undeterminable: readonly ['hold', 'serving', 'timeSource'];
+
+  /** The chain head this reading recomputed, in lowercase hex: the same 64 characters a manifest writes. */
+  readonly head: string;
+}
+
+/**
+ * The one value `undeterminable` answers with, written down once so a name cannot be dropped from an
+ * answer without dropping it from the type too.
+ */
+const UNDETERMINABLE: readonly ['hold', 'serving', 'timeSource'] = Object.freeze(['hold', 'serving', 'timeSource'] as const);
+
+/**
+ * The reader, and the one question that belongs to a carried copy and to nothing else.
+ *
+ * `inspect()` is deliberately not a member of `ReceiptStoreReader`. That interface is what a live store
+ * already satisfies, and a live store was configured: it knows the hold it was handed, the serving bound
+ * it walks against and the clock it reads, so forcing these three names on it would make it state a thing
+ * about itself that is false. The names are unreachable from the bytes of a copy, not from a process that
+ * read the clock this morning, and this is the interface of the one that only has the bytes.
+ *
+ * Nothing a live engine gains: a store satisfies the reader and answers the reader's six members, and an
+ * inspector is what `inspectFileReceiptStore` hands back, which is the handle that cannot write and so has
+ * no configuration to answer from.
+ */
+export interface ReceiptStoreInspector extends ReceiptStoreReader {
+  /**
+   * What the bytes of this copy are, answered without reading a clock, consulting a configuration or
+   * writing a byte.
+   *
+   * One value, built when this handle was built and handed back by every call, for the reason
+   * `openReport()` gives beside its own sentence: two inspections of one copy are one account of one
+   * reading, and nobody holding the answer can edit a figure after it was stated.
+   */
+  inspect(): Promise<StoreInspection>;
 }
 
 export interface ReceiptStore extends ReceiptStoreReader {
@@ -3494,14 +3642,17 @@ function stampedSourceOf(receipt: Uint8Array, id: string): TimeSource {
  * The whole log is walked and its index is declined: an index is saved state written by some process
  * that held the directory, and the point of an inspection is what the bytes say now. A leading
  * `KIND_TRIM` run is read from the same bytes, so the anchor and the retirement history are recomputed
- * rather than remembered. A log that is absent answers an empty store rather than a created file, and a
+ * rather than remembered. A log that is absent answers an empty store in the report, because a report is
+ * what one handle did and a handle that met no file did the same nothing as one that met an empty one;
+ * that same directory is answered apart in the inspection, because which of the two it was, and how many
+ * bytes past its last whole record it holds, are facts about the bytes rather than about this reading. A
  * claim naming a process this one can see running is a refusal rather than a directory to read: those
  * bytes are a store being appended to, and an answer about them is not an answer about a copy.
  */
 export async function inspectFileReceiptStore(options: {
   readonly dir: string;
   readonly receiptKind?: ReceiptRecordKind;
-}): Promise<ReceiptStoreReader> {
+}): Promise<ReceiptStoreInspector> {
   const path = join(options.dir, RECEIPT_STORE_FILE);
   const receiptKind = options.receiptKind ?? DEFAULT_RECEIPT_RECORD_KIND;
   // Refused before the directory is read, as an opening refuses it: a kind no record can state is not a
@@ -3547,6 +3698,38 @@ export async function inspectFileReceiptStore(options: {
     bytesAfter: log.length,
     partialTailBytes: 0,
     claim: 'not-taken',
+  });
+  // What the held set says about its own span, stated as an absence when nothing is held rather than as
+  // the two zeros `windowOf` answers with, which are a manifest's figures read beside a count that decides
+  // what they mean. This answer carries no such count beside them.
+  let heldFrom: number | null = null;
+  let heldTo: number | null = null;
+  for (const where of state.records.values()) {
+    heldFrom = heldFrom === null ? where.iat : Math.min(heldFrom, where.iat);
+    heldTo = heldTo === null ? where.iat : Math.max(heldTo, where.iat);
+  }
+  // Built once, from the reading above, and handed back by every call: an inspection is an account of the
+  // bytes this walk met, and an account a later call could rewrite is a figure nobody can quote.
+  const inspection: StoreInspection = Object.freeze({
+    held: Object.freeze({ records: state.records.size, bytes: log.length, from: heldFrom, to: heldTo }),
+    // One entry per trim, in the order the file chains them, read off the same list `chainState()` reports.
+    // Nothing is summed across the entries, and nothing is summed with `held`: the totals a deployment
+    // wants are `retired.byAge` and `retired.byCount`, which that member states and this one does not.
+    served: Object.freeze(
+      state.trims.map((trim) =>
+        Object.freeze({
+          at: trim.at,
+          records: trim.byAge + trim.byCount,
+          under: Object.freeze({ ...trim.under }),
+        }),
+      ),
+    ),
+    // `scan.end` is the byte past the last record this walk chained, so everything the log holds beyond it
+    // is a residue this reading counted and had no way to move: an opening cuts a tail, and this one cannot.
+    residueBytes: log.length - scan.end,
+    log: handle === null ? 'absent' : 'present',
+    undeterminable: UNDETERMINABLE,
+    head: Buffer.from(state.head).toString('hex'),
   });
 
   /**
@@ -3618,6 +3801,10 @@ export async function inspectFileReceiptStore(options: {
 
     async openReport(): Promise<StoreOpenReport> {
       return report;
+    },
+
+    async inspect(): Promise<StoreInspection> {
+      return inspection;
     },
   };
 }
