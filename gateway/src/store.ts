@@ -648,11 +648,12 @@ function windowClaim(source: TimeSource, iat: number, from: number, to: number):
  * can be believed for, and a saturating write would publish a period nobody chose.
  * `STORE_DIRECTORY_OWNED` and `STORE_OWNER_UNCLEAR` are both about the directory rather than about a
  * byte in it, and they are kept apart because the operator's road out is different for each. The first
- * names a holder this opening can see is running: two processes appending to one log fork the chain, so
+ * names a holder the caller can see is running: two processes appending to one log fork the chain, so
  * one of the two has to stop, and it is the one that arrived. The second names a claim this opening
  * could not read as a holder at all, which is neither safe to serve beside nor safe to overwrite on a
  * guess, because a takeover of a claim that was not stale is the same fork wearing the words recovery.
- * Both refusals are raised before the log is opened, so neither has read a record or moved a byte.
+ * Both refusals are raised before the log is opened, so neither has read a record or moved a byte, and
+ * the first is what an inspection of a copy answers a live holder with as well as an opening.
  * `STORE_COMPACTION_HELD_BY_READER` is about a reader rather than a writer, and it is raised after the
  * wait that a reader can be sat out rather than instead of it. A compaction puts down every handle this
  * store holds before it moves the compacted bytes over the live file, so a volume that still refuses the
@@ -743,26 +744,48 @@ export interface StoreOpenReport {
 
 /**
  * What a receipt store answers about the bytes it holds, and the whole of what an inspection is able to
- * answer: no member here can move a byte of the file it reports on.
+ * answer.
  *
- * A store is this plus the members that append, retire and claim, so a live store is a reader wherever
- * one is wanted and a reader is never a store. The subset is a type rather than a convention because an
- * inspection reports the deployment's figures from a copy, and a caller that could repair what it was
- * reading would be reporting a number it had produced.
+ * No member of the handle `inspectFileReceiptStore` hands back moves a byte of the file it reports on, and
+ * that is a fact about what that function opens the file as rather than something this type takes away
+ * from a member: a store is this plus the members that append, retire and claim, so a live store is a
+ * reader wherever one is wanted and a reader is never a store. The guarantee a type can hold is the one
+ * beside the caller: a value of this type hands it no member to repair what it is reading with, so every
+ * figure it reports is a figure it read. The subset is a type rather than a convention for that reason,
+ * because an inspection reports the deployment's figures from a copy, and a caller that could produce them
+ * would be reporting a number it had made.
  */
 export interface ReceiptStoreReader {
   get(id: string): Promise<Uint8Array | null>;
-  /** The file's held set, never a served set: how wide one query is bounds no answer here. */
-  window(): Promise<RetainedWindow>;
-  head(): Promise<Uint8Array>;
-  chainState(): Promise<ChainState>;
-  range(from: number, to: number): AsyncIterable<StoredReceipt>;
+
   /**
-   * Zero bytes moved, and the claim on the directory read and answered as `not-taken` whatever it named.
+   * The file's held set as inclusive bounds and a count, never a served set: how wide one query is bounds
+   * no answer here, and a retention manifest states these figures.
+   */
+  window(): Promise<RetainedWindow>;
+
+  /** Head of the hash chain. Publishing it is what makes deletion detectable. */
+  head(): Promise<Uint8Array>;
+
+  /** The anchor and the retirement history, which `window()` and `head()` cannot supply. */
+  chainState(): Promise<ChainState>;
+
+  /**
+   * Every receipt stamped in a half-open interval, in the order they were chained, for packs.
    *
-   * The three figures measure a log this reader found as long as it left it, including a tail it read
-   * past and did not cut, so `bytesBefore` and `bytesAfter` are one length and `partialTailBytes` is
-   * zero rather than the length of a residue nobody moved.
+   * The set is the store's retained set intersected with the interval, whatever the serving bound is:
+   * the bound sizes a walk's working set and does not choose which receipts a caller is told about.
+   */
+  range(from: number, to: number): AsyncIterable<StoredReceipt>;
+
+  /**
+   * What one reading of the store changed, stated from the moment it was done.
+   *
+   * For the handle `inspectFileReceiptStore` hands back that reading moved no byte: the claim on the
+   * directory is read and answered as `not-taken` whatever it named, the log is answered as long as the
+   * inspection found it, and a tail read past and left in place is no bytes moved rather than the length
+   * of a residue nobody moved. A directory holding no log is answered by the same figures as one holding
+   * an empty log, because each is a log that yielded no record and no figure here turns on which.
    */
   openReport(): Promise<StoreOpenReport>;
 }
@@ -776,10 +799,6 @@ export interface ReceiptStore extends ReceiptStoreReader {
    * the callers it was covering and leaves the callers behind it to a sync of their own.
    */
   put(id: string, receipt: Uint8Array, iat: number): Promise<void>;
-  get(id: string): Promise<Uint8Array | null>;
-
-  /** Inclusive bounds and a count, so a retention manifest can state them. */
-  window(): Promise<RetainedWindow>;
 
   /**
    * How many entries of the retained set the suspension this opening was handed keeps that the
@@ -794,17 +813,6 @@ export interface ReceiptStore extends ReceiptStoreReader {
   retainedBySuspension(): Promise<number>;
 
   /**
-   * Every receipt stamped in a half-open interval, in the order they were chained, for packs.
-   *
-   * The set is the store's retained set intersected with the interval, whatever the serving bound is:
-   * the bound sizes a walk's working set and does not choose which receipts a caller is told about.
-   */
-  range(from: number, to: number): AsyncIterable<StoredReceipt>;
-
-  /** Head of the hash chain. Publishing it is what makes deletion detectable. */
-  head(): Promise<Uint8Array>;
-
-  /**
    * The source this store reads, as it was declared when the store opened.
    *
    * A stamp is this source's claim, so whoever needs the bound a record was issued under asks the store
@@ -816,9 +824,6 @@ export interface ReceiptStore extends ReceiptStoreReader {
    * far the stamp on it can be from the instant it names.
    */
   timeSource(): StampDeclaration;
-
-  /** The anchor and the retirement history, which `window()` and `head()` cannot supply. */
-  chainState(): Promise<ChainState>;
 
   /**
    * What this opening changed, as it was recorded at the change rather than read off the file again.
@@ -1141,6 +1146,22 @@ function stateOf(scan: Scan, identity: string, account: LogAccount): StoreState 
     dropped: { byAge: 0, byCount: 0 },
     logBytesBefore: account.bytesBefore ?? scan.end,
     logPartialTailBytes: account.partialTailBytes,
+  };
+}
+
+/**
+ * What a read state says about its chain: where a reader holding only a pack starts recomputing forward,
+ * and everything that left before it. One function rather than one copy per engine, because the second
+ * arithmetic drifts from the one that decides the answer.
+ */
+function chainStateOf(state: StoreState): ChainState {
+  return {
+    anchor: new Uint8Array(state.records.size === 0 ? state.head : state.anchor),
+    retired: {
+      byAge: state.trims.reduce((total, trim) => total + trim.byAge, state.dropped.byAge),
+      byCount: state.trims.reduce((total, trim) => total + trim.byCount, state.dropped.byCount),
+      trims: [...state.trims],
+    },
   };
 }
 
@@ -2791,13 +2812,16 @@ function readClaim(text: string): { readonly claim: OwnerClaim } | { readonly re
   return { claim: { pid: holder.pid, host: holder.host, claimedAt: holder.claimedAt } };
 }
 
-function ownedRefusal(dir: string, holder: OwnerClaim): StoreError {
+/**
+ * The refusal of a directory a live process holds, closing with the act of whoever raised it: an opening
+ * has read no record and an inspection has read the claim it refuses on, so two sentences would drift.
+ */
+function ownedRefusal(dir: string, holder: OwnerClaim, act: string): StoreError {
   return new StoreError(
     'STORE_DIRECTORY_OWNED',
     `${join(dir, RECEIPT_OWNER_FILE)} names process ${String(holder.pid)} on host ${holder.host}, ` +
       `which claimed this directory at ${holder.claimedAt} and is still running. One process may append ` +
-      `to ${join(dir, RECEIPT_STORE_FILE)}: a second writer on the same directory forks the chain, so ` +
-      `this opening read nothing and wrote nothing`,
+      `to ${join(dir, RECEIPT_STORE_FILE)}: a second writer on the same directory forks the chain, so ${act}`,
   );
 }
 
@@ -2870,7 +2894,7 @@ async function claimDirectory(dir: string): Promise<DirectoryClaim> {
       return { outcome: 'already-held', displaced: null };
     }
     if (state === 'running') {
-      throw ownedRefusal(dir, reading.claim);
+      throw ownedRefusal(dir, reading.claim, 'this opening read nothing and wrote nothing');
     }
     if (state === 'unknowable') {
       throw unclearRefusal(
@@ -3403,14 +3427,7 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
     },
 
     async chainState(): Promise<ChainState> {
-      return {
-        anchor: new Uint8Array(state.records.size === 0 ? state.head : state.anchor),
-        retired: {
-          byAge: state.trims.reduce((total, trim) => total + trim.byAge, state.dropped.byAge),
-          byCount: state.trims.reduce((total, trim) => total + trim.byCount, state.dropped.byCount),
-          trims: [...state.trims],
-        },
-      };
+      return chainStateOf(state);
     },
 
     async openReport(): Promise<StoreOpenReport> {
@@ -3458,12 +3475,15 @@ export async function inspectFileReceiptStore(options: {
   if (stated !== null) {
     const reading = readClaim(stated);
     if ('claim' in reading && holderState(reading.claim) === 'running') {
-      throw ownedRefusal(options.dir, reading.claim);
+      throw ownedRefusal(
+        options.dir,
+        reading.claim,
+        'this inspection read that claim, no record, and wrote nothing',
+      );
     }
   }
-  // `'r'` and nothing wider, and an absent log is this reader's answer rather than a file to create.
-  // `walk` opens `'a+'` and truncates what it will not chain, so the reading below is the same parse
-  // taken over bytes no call of this one shortens.
+  // `'r'` and nothing wider, and an absent log is this reader's answer rather than a file to create:
+  // `scan` opens the log `'a+'` and `walk` truncates what will not chain, and this reading reaches neither.
   let log: Buffer;
   let identity: string;
   const handle = await open(path, 'r').catch(() => null);
@@ -3523,21 +3543,12 @@ export async function inspectFileReceiptStore(options: {
     },
 
     async chainState(): Promise<ChainState> {
-      return {
-        anchor: new Uint8Array(state.records.size === 0 ? state.head : state.anchor),
-        retired: {
-          byAge: state.trims.reduce((total, trim) => total + trim.byAge, state.dropped.byAge),
-          byCount: state.trims.reduce((total, trim) => total + trim.byCount, state.dropped.byCount),
-          trims: [...state.trims],
-        },
-      };
+      return chainStateOf(state);
     },
 
     range(from: number, to: number): AsyncIterable<StoredReceipt> {
       // The inspection's own index, fixed here: nothing retires a record from a directory this reader
-      // holds no claim on, and no serving bound was asked for because no deployment's bound is here to
-      // state. `windowClaim` reads the host clock, which is the one source an inspection has, and says
-      // so as `bound-unknown` rather than inventing a measured one.
+      // holds no claim on, and no serving bound is stated because no deployment's bound is in the bytes.
       const snapshot = state.records;
       const through = state.nextSeq;
       return {
@@ -3551,6 +3562,8 @@ export async function inspectFileReceiptStore(options: {
                   id,
                   iat: where.iat,
                   receipt: await readReceipt(walk, where, id),
+                  // `windowClaim` reads no clock and no record: `bound-unknown` follows from the source
+                  // it is handed declaring no bound, so the name beside it is this reading's own.
                   claim: windowClaim(HOST_CLOCK_SOURCE, where.iat, from, to),
                 };
               }

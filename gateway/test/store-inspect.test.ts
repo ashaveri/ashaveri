@@ -262,6 +262,48 @@ describe('an inspection that cannot write', () => {
     expect(await listing(dir), 'answering an absent log wrote nothing either').toEqual(before);
   });
 
+  it('an absent log answers the figures of an empty one', { timeout: CASE_TIMEOUT }, async () => {
+    // Stated as chosen rather than accidental: a report is what a handle did, and a handle that found no
+    // log did the same nothing as one that found an empty log. A later answer that separates the two has
+    // to break this case deliberately.
+    const absent = await emptyDir();
+    const bare = await emptyDir();
+    await writeFile(join(bare, RECEIPT_STORE_FILE), Buffer.alloc(0));
+
+    const missing = await inspected(absent);
+    const missingAttempts = writeAttempts();
+    const missingReport = await missing.openReport();
+    const missingWindow = await missing.window();
+
+    const empty = await inspected(bare);
+    const emptyAttempts = writeAttempts();
+    const emptyReport = await empty.openReport();
+    const emptyWindow = await empty.window();
+
+    expect(missingAttempts, 'the inspection of an absent log asked to write').toEqual([]);
+    expect(emptyAttempts, 'the inspection of an empty log asked to write').toEqual([]);
+    expect(missingWindow, 'a log that is not there holds nothing').toEqual({ from: 0, to: 0, count: 0 });
+    expect(missingReport, 'a log that is not there moved no bytes and took no claim').toEqual({
+      bytesBefore: 0,
+      bytesAfter: 0,
+      partialTailBytes: 0,
+      claim: 'not-taken',
+    });
+    expect(emptyWindow, 'a log that is there and empty holds nothing').toEqual({ from: 0, to: 0, count: 0 });
+    expect(emptyReport, 'a log that is there and empty moved no bytes and took no claim').toEqual({
+      bytesBefore: 0,
+      bytesAfter: 0,
+      partialTailBytes: 0,
+      claim: 'not-taken',
+    });
+    expect(missingReport, 'the absent log is answered as the empty one, not apart from it').toEqual(emptyReport);
+    expect(missingWindow, 'the absent log answers the window the empty one answers').toEqual(emptyWindow);
+    expect(await readdir(absent), 'answering a directory that holds nothing created a file').toEqual([]);
+    expect(await readdir(bare), 'answering an empty log left the log and no claim beside it').toEqual([
+      RECEIPT_STORE_FILE,
+    ]);
+  });
+
   it('an inspect takes no claim', { timeout: CASE_TIMEOUT }, async () => {
     // Real record bytes, sealed by an opening that has nothing to do with the directories below.
     const source = await emptyDir();
