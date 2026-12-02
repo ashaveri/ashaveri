@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { appendFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -947,4 +948,84 @@ describe('a checkpointed opening refuses a log of the kind it does not write', (
       expect(await answer(dir, { ids: IDS })).toBe(await answer(dir, { declined: true, ids: IDS }));
     },
   );
+});
+
+/**
+ * What an opening that declines the index still writes, and what the option's own comment promises.
+ *
+ * `sidecarIndex: false` declines one file. The opening that takes it goes on to claim the directory, to
+ * create the store file when the directory holds none, and to cut a partial trailing record off the end
+ * of the log it is reading, because a record whose bytes never all arrived cannot chain and hides every
+ * record appended behind it. Two cases hold those facts together: one reads the comment a reader meets
+ * above the option, the other reads the volume an opening leaves behind. The second passes whether the
+ * prose says so or not, which is why it sits beside the first: the behaviour is pinned by bytes, and the
+ * sentence that describes it is pinned to the behaviour.
+ */
+describe('what an opening that declines the index still writes', () => {
+  /**
+   * The comment above one declaration, taken from that declaration back to the docblock that opens it.
+   * Isolated rather than searched over the whole file, because a true sentence elsewhere in the module
+   * is not the sentence a reader of the option meets, and an option that lost its docblock is this
+   * case's failure rather than a search that fell through to other prose.
+   */
+  function docblockAbove(source: string, declaration: string): string {
+    const at = source.indexOf(declaration);
+    if (at === -1) {
+      throw new Error(`store.ts carries no line \`${declaration}\``);
+    }
+    const opens = source.lastIndexOf('/**', at);
+    const closes = source.lastIndexOf('*/', at);
+    if (opens === -1 || closes < opens) {
+      throw new Error(`store.ts carries no docblock above \`${declaration}\``);
+    }
+    return source.slice(opens, closes);
+  }
+
+  it('the sidecarIndex comment says what the opening writes', () => {
+    const source = readFileSync(new URL('../src/store.ts', import.meta.url), 'utf8');
+    const comment = docblockAbove(source, 'readonly sidecarIndex?: boolean;');
+    // The claim this case exists to keep: an option that excuses the opening from every file but the log
+    // is a comment about a read-only store, and no opening of this store is one.
+    expect(comment).not.toMatch(/touches (only|nothing but)/);
+    // Then the four facts that sentence has to carry, in the order a reader meets them.
+    expect(comment, 'the comment never names what the option declines').toMatch(/declines the sidecar index/i);
+    expect(comment, 'the comment never names the claim the opening takes').toContain(RECEIPT_OWNER_FILE);
+    expect(comment, 'the comment never says the store file is created when absent').toMatch(/creat[a-z]*[^.]*absent/i);
+    expect(comment, 'the comment never says a partial trailing record is dropped').toMatch(/partial trailing record/i);
+  });
+
+  it('the option that declines the index still writes the claim and the log', { timeout: CASE_TIMEOUT }, async () => {
+    // Real bytes, taken from a store that wrote them, so the record this case cuts is one some opening
+    // sealed rather than a frame a test drew.
+    const source = await emptyDir();
+    await fileWith(source, IDS, RECEIPT, true);
+    const records = frames(await readFile(storeFile(source)));
+    expect(records).toHaveLength(3);
+
+    // A directory holding nothing but a log whose last record stops mid-frame, as an append caught by a
+    // crash leaves it.
+    const dir = await emptyDir();
+    const partial = records[2]!.subarray(0, Math.floor(records[2]!.length / 2));
+    const log = Buffer.concat([records[0]!, records[1]!, partial]);
+    await writeFile(storeFile(dir), log);
+    expect(await readdir(dir)).toEqual([RECEIPT_STORE_FILE]);
+
+    const store = await openFileReceiptStore({ dir, sidecarIndex: false });
+
+    // One: the claim is here, so the opening named this process as the directory's holder.
+    expect(await readdir(dir), `the opening left no ${RECEIPT_OWNER_FILE}`).toContain(RECEIPT_OWNER_FILE);
+    // Two: the log shrank, because the record that never finished was cut off its end.
+    const after = await readFile(storeFile(dir));
+    expect(after.length).toBeLessThan(log.length);
+    expect(after).toEqual(Buffer.concat([records[0]!, records[1]!]));
+    // Three: the index is the one thing that was declined, and the only thing that is missing.
+    expect((await readdir(dir)).sort()).toEqual(DECLINED_STORE_FILES);
+    await expect(readFile(sidecarFile(dir))).rejects.toThrow();
+
+    // And the repair cost exactly the record nobody was handed an id for: the two whole receipts before
+    // it are served, and the cut one is simply not there.
+    expect(await store.get(IDS[0]!)).toEqual(RECEIPT);
+    expect(await store.get(IDS[1]!)).toEqual(RECEIPT);
+    expect(await store.get(IDS[2]!)).toBeNull();
+  });
 });

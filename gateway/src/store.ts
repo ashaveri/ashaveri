@@ -527,11 +527,15 @@ export interface FileReceiptStoreOptions {
    */
   readonly receiptKind?: ReceiptRecordKind;
   /**
-   * Declines the sidecar index. The store then touches only `receipts.log`: every opening reads all of
-   * it and re-hashes every record in it, which is the cost the index exists to avoid and the only way
-   * to make the proof an opening rests on come from the bytes rather than from saved state. Absent, or
-   * true, means keep and use the index. It is an option rather than an environment variable because
-   * the process that has to answer for a chain claim is the one that opens the store.
+   * Declines the sidecar index. The store then reads all of `receipts.log` at every opening and
+   * re-hashes every record in it, which is the cost the index exists to avoid and the only way to
+   * make the proof an opening rests on come from the bytes rather than from saved state. The index is
+   * the one file this declines, and not the only file an opening writes: the same opening takes the
+   * claim on the directory, the `receipts.log.owner` beside the log, creates the store file when it is
+   * absent, and cuts a partial trailing record off the end of the log, because bytes that never all
+   * arrived cannot chain and would hide every record appended behind them. Absent, or true, means keep
+   * and use the index. It is an option rather than an environment variable because the process that
+   * has to answer for a chain claim is the one that opens the store.
    */
   readonly sidecarIndex?: boolean;
 }
@@ -1376,7 +1380,10 @@ async function loadSidecar(file: FileHandle, path: string, identity: string, fil
  * hashes the bytes it is about to hand over against the digest the index holds and refuses if they
  * disagree. What an index can change is what an opening refuses at the opening, never what it serves.
  * `FileReceiptStoreOptions.sidecarIndex` declines the index outright, which is how an operator who needs
- * the whole chain recomputed asks for it without touching the file that holds the receipts.
+ * the whole chain recomputed asks for it. Recomputing it is not a visit that writes nothing: the same
+ * opening takes the claim on the directory, creates the store file when it is absent, and cuts a
+ * partial trailing record off the end of the log it is reading. The option declines the second file,
+ * and never the reading of the first.
  */
 async function readCheckpoint(file: FileHandle, path: string, identity: string, fileSize: number, receiptKind: ReceiptRecordKind): Promise<Checkpoint | null> {
   const bytes = await readFile(path).catch(() => null);
