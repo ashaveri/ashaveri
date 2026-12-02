@@ -1547,9 +1547,10 @@ export interface ReceiptStoreCheckpoint {
   /** The chain head at that record, lowercase hex; empty when `present` is false. */
   readonly head: string;
   /**
-   * How many bytes at the end of the index belong to a block that never finished, zero when it ends on a
-   * whole one or when no checkpoint was believed at all. Reported and left in place: a read of the
-   * checkpoint cuts nothing, because the process that shortens an index is the one holding the claim.
+   * How many bytes at the end of the index belong to a block that never finished: zero when it ends on a
+   * whole one, and zero when no checkpoint was believed at all, which a consumer separates by reading
+   * `present` first. Reported and left in place: a read of the checkpoint cuts nothing, because the process
+   * that shortens an index is the one holding the claim.
    */
   readonly tornBlockBytes: number;
 }
@@ -1566,12 +1567,15 @@ const ABSENT_CHECKPOINT: ReceiptStoreCheckpoint = {
 /**
  * Reads the checkpoint a store directory states, or none, without re-deriving the whole file.
  *
- * Neither file is written from here: the store file is opened read-only and the index is read and reported
- * as found, an unfinished block at its end included, so a probe of a copy leaves that copy the size it was.
- * An opening that rebuilds the index, and cuts the block that never finished so the next one chains from a
- * whole one, belongs to `openFileReceiptStore`, not to an assessment probe. A missing store file, a missing
- * index, and an index that `readCheckpoint` refuses all answer the same way, with no checkpoint, so a
- * deployment running without the sidecar is seen to hold no temporal witness rather than a broken one.
+ * Neither file is written from here: the store file is opened read-only and the index is read, so a probe
+ * of a copy leaves that copy the size it was. An index that is believed is reported as found, an unfinished
+ * block at its end counted into `tornBlockBytes`; an index that cannot be believed answers `present: false`
+ * with `tornBlockBytes` zero, a stated absence rather than a measurement, so a residue standing past its
+ * last whole block goes unreported. An opening that rebuilds the index, and cuts the block that never
+ * finished so the next one chains from a whole one, belongs to `openFileReceiptStore`, not to an assessment
+ * probe. A missing store file, a missing index, and an index that `readCheckpoint` refuses all answer the
+ * same way, with no checkpoint, so a deployment running without the sidecar is seen to hold no temporal
+ * witness rather than a broken one.
  */
 export async function readReceiptStoreCheckpoint(
   dir: string,

@@ -1050,6 +1050,11 @@ describe('what an opening that declines the index still writes', () => {
     // Three: the index is the one thing that was declined, and the only thing that is missing.
     expect((await readdir(dir)).sort()).toEqual(DECLINED_STORE_FILES);
     await expect(readFile(sidecarFile(dir))).rejects.toThrow();
+    // Four: an index that is not there is not believed, and the coupling the checkpoint's field states is
+    // that an answer of `present: false` carries no residue count with it.
+    const checkpoint = await readReceiptStoreCheckpoint(dir);
+    expect(checkpoint.present, 'a store with no index answered a checkpoint').toBe(false);
+    expect(checkpoint.tornBlockBytes, 'an absent index reported a residue it never measured').toBe(0);
 
     // And the repair cost exactly the record nobody was handed an id for: the two whole receipts before
     // it are served, and the cut one is simply not there.
@@ -1064,15 +1069,29 @@ describe('what an opening that declines the index still writes', () => {
  *
  * `readReceiptStoreCheckpoint` is the door an operator is pointed at for a look at a store, and it reaches
  * the checkpoint through the same reader an opening does. A block whose bytes never all arrived is the
- * ordinary state of a volume that lost power mid-append, so the unfinished one is what a look finds, and
- * a look that cut it off its index leaves the directory holding less than it did: a copy carried off for
- * an assessment comes back shortened, with nothing in the answer to say so. Reporting the residue is the
- * reader's job; removing it belongs to the opening that holds the claim on the directory.
+ * ordinary state of a volume that lost power mid-append, so the unfinished one is what a look finds. A
+ * look keeps both files at the bytes they were found at and carries the unfinished block in the answer as
+ * a count, so a copy carried off for an assessment holds what it held when it was taken. Reporting the
+ * residue is the reader's job; removing it belongs to the opening that holds the claim on the directory.
  */
 describe('a checkpoint read costs the volume nothing', () => {
-  /** Where the block carrying an index's last entry starts, from the widths this file keeps of the layout. */
-  function lastBlockStart(entries: readonly SidecarEntry[]): number {
-    return entries[entries.length - 1]!.at - 12;
+  /**
+   * Where an index's last block starts, walked block by block from the layout `readSidecar` states, the way
+   * the reader walks it, so the answer holds whatever entry count the last block carries.
+   */
+  function lastBlockStart(bytes: Buffer): number {
+    let at = 9 + bytes.readUInt16BE(7);
+    let start = at;
+    while (at + 12 <= bytes.length) {
+      start = at;
+      const count = bytes.readUInt32BE(at);
+      at += 12;
+      for (let i = 0; i < count && at + 30 <= bytes.length; i++) {
+        at += 30 + bytes.readUInt16BE(at + 28) + 32;
+      }
+      at += 32;
+    }
+    return start;
   }
 
   /**
@@ -1091,7 +1110,9 @@ describe('a checkpoint read costs the volume nothing', () => {
     const sealed = await sidecarBytes(dir);
     const entries = readSidecar(sealed).entries;
     expect(entries.map((entry) => entry.id)).toEqual([...IDS, 'rcpt_04']);
-    const start = lastBlockStart(entries);
+    const start = lastBlockStart(sealed);
+    // The cut lands inside the block's 32 byte check, so the reader stops on an unfinished block and counts
+    // it, rather than comparing a whole check over shortened bytes and refusing the index outright.
     const bytes = sealed.subarray(0, sealed.length - 20);
     expect(bytes.length, 'the cut has to land inside the last block').toBeGreaterThan(start);
     await writeFile(sidecarFile(dir), bytes);
@@ -1103,6 +1124,8 @@ describe('a checkpoint read costs the volume nothing', () => {
     const recorded = await stat(sidecarFile(dir));
     expect(recorded.size, 'the unfinished block was not left where the cut put it').toBe(bytes.length);
     const digest = hex(sha256(bytes));
+    const log = await readFile(storeFile(dir));
+    const logDigest = hex(sha256(log));
 
     const checkpoint = await readReceiptStoreCheckpoint(dir);
 
@@ -1113,6 +1136,14 @@ describe('a checkpoint read costs the volume nothing', () => {
       `the read cut the index from ${String(bytes.length)} bytes to ${String(after.length)}`,
     ).toBe(bytes.length);
     expect(hex(sha256(after)), 'the index a read left is not the index it found').toBe(digest);
+    // The same claim covers the file the read opens: the store file is stat-ed and its last record hashed,
+    // and neither reaches it with a write.
+    const afterLog = await readFile(storeFile(dir));
+    expect(
+      afterLog.length,
+      `the read changed the store file from ${String(log.length)} bytes to ${String(afterLog.length)}`,
+    ).toBe(log.length);
+    expect(hex(sha256(afterLog)), 'the store file a read left is not the store file it found').toBe(logDigest);
     expect(torn, 'the fixture holds no unfinished block').toBeGreaterThan(0);
     expect(checkpoint.tornBlockBytes).toBe(torn);
   });
