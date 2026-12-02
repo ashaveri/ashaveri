@@ -1379,11 +1379,11 @@ async function loadSidecar(file: FileHandle, path: string, identity: string, fil
  * is the other half of the same trade: a location out of the index is read through `readReceipt`, which
  * hashes the bytes it is about to hand over against the digest the index holds and refuses if they
  * disagree. What an index can change is what an opening refuses at the opening, never what it serves.
- * `FileReceiptStoreOptions.sidecarIndex` declines the index outright, which is how an operator who needs
- * the whole chain recomputed asks for it. Recomputing it is not a visit that writes nothing: the same
- * opening takes the claim on the directory, creates the store file when it is absent, and cuts a
- * partial trailing record off the end of the log it is reading. The option declines the second file,
- * and never the reading of the first.
+ * `FileReceiptStoreOptions.sidecarIndex` declines the sidecar index outright, which is how an operator
+ * who needs the whole chain recomputed asks for it. Recomputing it is not a visit that writes nothing:
+ * the same opening takes the claim on the directory, the `receipts.log.owner` beside the log, creates
+ * the store file when it is absent, and cuts a partial trailing record off the end of the log it is
+ * reading. The option declines the index file, and never the reading of the store file.
  */
 async function readCheckpoint(file: FileHandle, path: string, identity: string, fileSize: number, receiptKind: ReceiptRecordKind): Promise<Checkpoint | null> {
   const bytes = await readFile(path).catch(() => null);
@@ -2787,8 +2787,11 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
   assertReceiptKind(receiptKind, retention);
   const recordKind = receiptKindByte(receiptKind);
   const boundBytes = boundBytesOf(recordKind);
-  // Nothing else is read from this object but its path, so declining the index is exactly a store with
-  // one file in its directory: no read, no write, no answer that the walk could not have given.
+  // Nothing else is read from this object but its path, so the index is neither read nor written when
+  // the option declines it. That is the whole of the decline: the opening still claims the directory in
+  // `receipts.log.owner`, and still cuts a partial trailing record off the end of the log, so a store
+  // that declines its index leaves two files in its directory rather than one. What goes is the saved
+  // answer, never a reading, and no answer comes back that the walk could not have given.
   const sidecar: SidecarState | null =
     options.sidecarIndex === false
       ? null

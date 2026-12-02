@@ -981,17 +981,45 @@ describe('what an opening that declines the index still writes', () => {
     return source.slice(opens, closes);
   }
 
+  /**
+   * Everything a block about the declined index has to carry, read over each place the false promise
+   * lived rather than over one of them. A guard on the option alone leaves the sentence a reader meets in
+   * `readCheckpoint` free to call this opening a visit that reaches one file, which is the defect these
+   * cases exist to keep out of the module.
+   */
+  function expectStatesWhatTheOpeningWrites(block: string, where: string): void {
+    // The claim both blocks were guilty of: an option that excuses the opening from every file but the log
+    // is a comment about a read-only store, and no opening of this store is one. One pattern cannot hold
+    // that, because the same promise walks back in under another verb, another word order, or no verb at
+    // all, so each shape the sentence has taken or can take is refused on its own line.
+    expect(block, `${where} promises a visit that reaches one file`).not.toMatch(/(touches|writes|reads)[^.]*only/i);
+    expect(block, `${where} promises the log is the file it reaches`).not.toMatch(/only[^.]*\blog\b/i);
+    expect(block, `${where} promises the log as all an opening writes`).not.toMatch(/nothing (?:but|except)/i);
+    expect(block, `${where} promises a read that touches nothing`).not.toMatch(/without touching/i);
+    // Then the four facts that sentence has to carry.
+    expect(block, `${where} never names what the option declines`).toMatch(/declines the sidecar index/i);
+    expect(block, `${where} never names the claim the opening takes`).toContain(RECEIPT_OWNER_FILE);
+    expect(block, `${where} never says the store file is created when absent`).toMatch(/creat[a-z]*[^.]*absent/i);
+    expect(block, `${where} never says a partial trailing record is dropped`).toMatch(/partial trailing record/i);
+    // And the order a reader meets those four facts in, which no assertion above checks: the same facts
+    // permuted answer every `toMatch` here, so the offsets themselves are what holds the sequence.
+    const at = [
+      block.search(/declines the sidecar index/i),
+      block.indexOf(RECEIPT_OWNER_FILE),
+      block.search(/creat[a-z]*[^.]*absent/i),
+      block.search(/partial trailing record/i),
+    ];
+    expect(at[0]!, `${where} names the claim before it names what the option declines`).toBeLessThan(at[1]!);
+    expect(at[1]!, `${where} says the store file is created before it names the claim`).toBeLessThan(at[2]!);
+    expect(at[2]!, `${where} cuts the partial tail before it says the store file is created`).toBeLessThan(at[3]!);
+  }
+
   it('the sidecarIndex comment says what the opening writes', () => {
     const source = readFileSync(new URL('../src/store.ts', import.meta.url), 'utf8');
     const comment = docblockAbove(source, 'readonly sidecarIndex?: boolean;');
-    // The claim this case exists to keep: an option that excuses the opening from every file but the log
-    // is a comment about a read-only store, and no opening of this store is one.
-    expect(comment).not.toMatch(/touches (only|nothing but)/);
-    // Then the four facts that sentence has to carry, in the order a reader meets them.
-    expect(comment, 'the comment never names what the option declines').toMatch(/declines the sidecar index/i);
-    expect(comment, 'the comment never names the claim the opening takes').toContain(RECEIPT_OWNER_FILE);
-    expect(comment, 'the comment never says the store file is created when absent').toMatch(/creat[a-z]*[^.]*absent/i);
-    expect(comment, 'the comment never says a partial trailing record is dropped').toMatch(/partial trailing record/i);
+    const other = docblockAbove(source, 'async function readCheckpoint(');
+    expectStatesWhatTheOpeningWrites(comment, 'the sidecarIndex docblock');
+    expectStatesWhatTheOpeningWrites(other, 'the readCheckpoint docblock');
   });
 
   it('the option that declines the index still writes the claim and the log', { timeout: CASE_TIMEOUT }, async () => {
