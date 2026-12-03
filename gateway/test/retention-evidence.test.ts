@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toHex } from '../src/digest.js';
@@ -31,13 +32,14 @@ import { fixedClock } from './helpers.js';
  * chain endpoints the store holds. That is what keeps a reader from shipping a document its own store
  * contradicts.
  *
- * The second and third blocks hold the door to the two things it owes the directory it reads and the document
- * it hands back. It is a second opening of the operator's store, so the deployment's durability and serving
- * bounds go into that opening: an opening the gateway refuses at startup is refused here, and a window the
- * deployment would have pruned is not read as a window it holds. And a reader of evidence has no business
- * writing it, so the sidecar is declined unless the caller asks for it by name, which a listing taken before
- * and after a read is able to show. Where the caller gave the reader neither a period nor a count, the evidence
- * says so itself, because a span read from a file nobody bounded is not the deployment's own duty.
+ * The second and third blocks hold the door to what it owes the directory it reads and the document it hands
+ * back. It is a reading of the operator's store rather than a second opening of it, so it writes neither a
+ * claim nor a log nor an index nor a cut end, which a listing taken before and after a read is able to show.
+ * The deployment's durability bound is not carried into any walk either: the window the evidence states is the
+ * volume's held set, which is wider than what a bounded deployment serves, and the bound is named beside it so
+ * that difference is stated rather than silently read as the deployment's own keeping. Where the caller gave
+ * the reader neither a period nor a count, the evidence says so itself, because a span read from a file nobody
+ * bounded is not the deployment's own duty.
  */
 
 const RECEIPT = Uint8Array.from(Array.from({ length: 64 }, (_, i) => (i * 7) % 256));
@@ -45,6 +47,11 @@ const STAMP = 1_780_000_000;
 const IDS = ['rcpt_01', 'rcpt_02', 'rcpt_03'];
 /** Ten receipts sharing one instant at a durability bound of ten: a store exactly at its bound. */
 const BURST = Array.from({ length: 10 }, (_, i) => `rcpt_${String(i).padStart(3, '0')}`);
+/**
+ * The bytes an interrupted append leaves past a log's last whole record: a declared length with no record
+ * behind it, so no walk can chain it and no reader can serve it.
+ */
+const RESIDUE = Buffer.alloc(40, 0xa5);
 
 const DECLARATION = {
   subject: { kind: 'deployment', id: 'evidence-deployment' },
@@ -108,7 +115,7 @@ describe('readRetentionEvidence', () => {
     const head = toHex(await reference.head());
     const anchor = toHex((await reference.chainState()).anchor);
 
-    const evidence = await readRetentionEvidence({ dir, sidecarIndex: false, ...DECLARATION });
+    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
     expect(evidence.coverage.checkpoints).toEqual([]);
     expect(evidence.coverage.observedHead).toBeNull();
     expect(evidence.coverage.runs).toEqual([]);
@@ -139,7 +146,7 @@ describe('readRetentionEvidence', () => {
   });
 });
 
-describe('the bounds the door opens under', () => {
+describe('what the door owes the directory it reads', () => {
   /**
    * The sorted names in a store directory, so a case can show what a read left behind.
    *
@@ -158,48 +165,49 @@ describe('the bounds the door opens under', () => {
     }
   }
 
-  it('refuses the pairing the gateway refuses at startup, rather than assessing past it', async () => {
-    // Ten receipts sharing one instant are a store exactly at its durability bound, and a two second
-    // period takes more receipts at that traffic than the bound allows: the count is what cut the window
-    // short. `openFileReceiptStore` refuses that pairing since the window derivation landed, and this door is a second opening
-    // of the same directory, so the refusal it owes is the same one and not a wider span read as evidence.
+  it('answers the pairing a gateway refuses at startup from the bytes rather than refusing it', async () => {
+    // Ten receipts sharing one instant are a store exactly at its durability bound, and a two second period
+    // takes more receipts at that traffic than the bound allows, so a gateway asked to serve this directory
+    // refuses to start on it. This door starts nothing: it retires no record and compacts nothing, so the
+    // pairing costs no byte and the held set comes back whole. What the deployment undertook is stated beside
+    // it, because an answer about a volume is not an answer about a serving window.
     const dir = await emptyDir();
     const retention: ReceiptRetention = { maxAgeSeconds: 2, maxCount: 10, time: fixedClock(() => STAMP) };
     await burstUnder(dir, BURST, retention);
 
-    await expect(readRetentionEvidence({ dir, retention, ...DECLARATION })).rejects.toMatchObject({
-      code: 'RETENTION_WINDOW_UNHOLDABLE',
-    });
+    const evidence = await readRetentionEvidence({ dir, retention, ...DECLARATION });
+    expect(evidence.retained).toEqual({ from: STAMP, to: STAMP, count: BURST.length });
+    expect(evidence.readerBound).toEqual({ stated: 'given', maxAgeSeconds: 2, maxCount: 10 });
   });
 
-  it('reports the window the deployment retains, not the wider span still on the volume', async () => {
+  it('reports the window the volume holds, which is wider than a bounded deployment serves', async () => {
     // Three receipts a minute apart, and a deployment that keeps a period shorter than the gap between the
-    // first two: the opening ages the oldest out of what it serves, and the evidence is of what the store
-    // serves. The clock is injected because the window is a statement about an instant, and the host clock
-    // would age all three out of the case rather than one.
+    // first two: a store opened on that bound ages the oldest out of what it serves, and it is the opening
+    // that does the aging, not this door. The reading states the three survivors the file holds, because the
+    // bound it was handed retires nothing it can see, and the span it draws runs from the oldest byte on the
+    // volume. The clock is injected because the bound is a statement about an instant.
     const dir = await emptyDir();
     const retention: ReceiptRetention = { maxAgeSeconds: 70, maxCount: 10, time: fixedClock(() => STAMP + 120) };
     await fileWith(dir, IDS, true);
 
     const evidence = await readRetentionEvidence({ dir, retention, ...DECLARATION });
+    expect(evidence.retained).toEqual({ from: STAMP, to: STAMP + 120, count: IDS.length });
     expect(evidence.coverage.span).toEqual({
-      from: STAMP + 60,
+      from: STAMP,
       to: STAMP + 120,
       oldestHead: expect.any(String),
       newestHead: expect.any(String),
     });
-
-    // The same directory read with no bound gives the wider span, which is the difference the case above
-    // is for: the bytes are the same and the deployment's answer about them is not.
-    const unbounded = await readRetentionEvidence({ dir, ...DECLARATION });
-    expect(unbounded.coverage.span!.from).toBe(STAMP);
+    // The other half of the answer: the door states the bound it was handed, so the wider span cannot leave
+    // this file as a claim about what the deployment undertakes to keep.
+    expect(evidence.readerBound).toEqual({ stated: 'given', maxAgeSeconds: 70, maxCount: 10 });
   });
 
-  it('leaves no new file in the store directory when the caller did not ask for an index', async () => {
+  it('leaves no new file in a store directory that holds no index', async () => {
     // The store is written by openings that all declined the index, so the volume holds the log and the
     // claim an opening writes beside it, and no index. A read of that directory is then asked to leave it
     // as it found it: the index an opening would bootstrap is a file in the operator's evidence directory,
-    // and a presentation command that writes one has changed the thing it was asked to look at.
+    // and a door that came to look at a directory has no member that could add one to it.
     const dir = await emptyDir();
     await fileWith(dir, IDS, true);
     const before = await listing(dir);
@@ -207,22 +215,82 @@ describe('the bounds the door opens under', () => {
 
     const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
     expect(await listing(dir)).toEqual(before);
-    // Reading without the index is reading a store that states no checkpoint, which the evidence says so.
+    // A volume with no index states no checkpoint, which the evidence says so, and the span it offers in its
+    // place is drawn from the records the log chains.
     expect(evidence.coverage.checkpoints).toEqual([]);
     expect(evidence.coverage.span).not.toBeNull();
   });
 
-  it('writes the index only when the caller asks for it by name', async () => {
-    // The other half of the default: a caller that wants the index names it, and the door then opens with
-    // one and the volume gains it. A hard refusal to index would fail this case, and so would a default
-    // that writes one for a reader that never asked.
+  /**
+   * The one directory an operator brings to a reading: a log whose last append never finished, the index
+   * that log earned, and no claim, because the claim names a process on the volume it came from.
+   *
+   * The claim is removed rather than never written because every fixture opening here writes one, and a
+   * door handed a directory that already holds its own claim would be asked to leave a file it found.
+   */
+  async function carriedCopy(dir: string): Promise<{ readonly log: string; readonly bytes: Buffer; readonly digest: string }> {
+    await fileWith(dir, IDS, false);
+    const log = join(dir, RECEIPT_STORE_FILE);
+    await appendFile(log, RESIDUE);
+    const bytes = await readFile(log);
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    await rm(join(dir, RECEIPT_OWNER_FILE));
+    return { log, bytes, digest };
+  }
+
+  it('leaves a carried directory exactly as it found it', async () => {
+    // An opening answers a directory's questions by writing to it: it takes the claim beside the log, and it
+    // cuts whatever will not chain off the end. Both are right for the process that means to append, and
+    // both are answers about a store this door is not going to become, so the listing and the log's own
+    // bytes are asked about here, before and after one reading.
     const dir = await emptyDir();
-    await fileWith(dir, IDS, true);
+    const carried = await carriedCopy(dir);
     const before = await listing(dir);
 
-    const evidence = await readRetentionEvidence({ dir, sidecarIndex: true, ...DECLARATION });
-    expect(await listing(dir)).toEqual([...before, RECEIPT_SIDECAR_FILE].sort());
+    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
+
+    expect(await listing(dir), 'the reading wrote a claim into the directory it came to look at').toEqual(before);
+    expect((await stat(carried.log)).size, 'the reading cut the unfinished record off the end of the log').toBe(carried.bytes.length);
+    expect(
+      createHash('sha256').update(await readFile(carried.log)).digest('hex'),
+      'the reading left other bytes on the log than the ones it read',
+    ).toBe(carried.digest);
+
+    // What the residue costs is a count, not a rewrite: the sealed records are answered, the unfinished
+    // bytes are neither served nor counted, and the checkpoint the index already states reaches the
+    // coverage without the door earning one.
+    expect(evidence.retained).toEqual({ from: STAMP, to: STAMP + 120, count: IDS.length });
     expect(evidence.coverage.checkpoints).toHaveLength(1);
+  });
+
+  it('asks a directory that holds no log to stay without one', async () => {
+    // Creating the file a store is going to append to is what an opening is for, and a reading has no file
+    // to create. The answer such a directory gets is the answer an empty log gets, because each yielded no
+    // record: what has to survive the reading is the difference an operator can still see afterwards.
+    const dir = await emptyDir();
+
+    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
+
+    expect(await readdir(dir), 'the reading created the log it was asked to read').toEqual([]);
+    expect(evidence.retained).toEqual({ from: 0, to: 0, count: 0 });
+    expect(evidence.coverage.checkpoints).toEqual([]);
+    expect(evidence.coverage.span).toBeNull();
+  });
+
+  it('reads the index the volume holds without asking to write one', async () => {
+    // Declining to write an index is not declining to read one. The store kept its sidecar, so the checkpoint
+    // the deployment states reaches the coverage whether or not a caller named an index, which is the whole of
+    // what a reader of evidence can ask for: the arm the evidence lands in is decided by the volume, and a
+    // door that came to look has no member that could move a store from a span into a checkpoint.
+    const dir = await emptyDir();
+    await fileWith(dir, IDS, false);
+    const before = await listing(dir);
+    const indexBefore = await readFile(join(dir, RECEIPT_SIDECAR_FILE));
+
+    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
+    expect(evidence.coverage.checkpoints).toHaveLength(1);
+    expect(await listing(dir), 'a reading that writes no index wrote one anyway').toEqual(before);
+    expect(await readFile(join(dir, RECEIPT_SIDECAR_FILE)), 'the index was rewritten by the reading').toEqual(indexBefore);
   });
 });
 
@@ -273,6 +341,22 @@ describe('what the evidence states about the bound it was given', () => {
 
     const evidence = await readRetentionEvidence({ dir, retention: { maxCount: 10_000 }, ...DECLARATION });
     expect(evidence.readerBound).toEqual({ stated: 'given', maxAgeSeconds: null, maxCount: 10_000 });
+  });
+
+  it('carries the clock the caller declared, with the bound stated on it', async () => {
+    // A reading has no clock of its own to consult, and a record's bytes name the source that stamped them
+    // without stating the uncertainty declared on that source. So the basis the scope carries is the one the
+    // caller handed the door, named in its own words, and an answer read off the store would have been a
+    // figure this reading invented.
+    const dir = await emptyDir();
+    await fileWith(dir, IDS, false);
+
+    const evidence = await readRetentionEvidence({
+      dir,
+      retention: { maxAgeSeconds: 600, time: fixedClock(() => STAMP, 3) },
+      ...DECLARATION,
+    });
+    expect(evidence.scope.timeBasis).toEqual({ source: 'fixture clock', uncertaintySeconds: 3 });
   });
 
   it('names both when the deployment configured both', async () => {
