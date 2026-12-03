@@ -788,8 +788,22 @@ export interface ReceiptStoreReader {
   get(id: string): Promise<Uint8Array | null>;
 
   /**
-   * The file's held set as inclusive bounds and a count, never a served set: how wide one query is bounds
-   * no answer here, and a retention manifest states these figures.
+   * The window a reader answers, as inclusive bounds and a count.
+   *
+   * Which set that is turns on which reader answers, and the two are kept apart on purpose. The file
+   * engine and the memory engine are the two live arms: each cuts the set by the instant its own source
+   * reads, together with the age and count bounds it was configured with, so what it names is the set it
+   * serves at the moment it is asked. A store idle past its period answers zero bounds beside a count of
+   * zero rather than the figures its last write left behind. The handle `inspectFileReceiptStore` hands
+   * back answers the other set: a copy carries no reading of a clock and no configuration to age against,
+   * so its window is whatever its bytes hold, never narrower than what the deployment serves and wider
+   * whenever a stamp aged out before the append path compacted it away.
+   *
+   * Neither answer turns on how wide a query is. The serving bound sizes a walk's working set and retires
+   * nothing, which is the rule `range()` states for its own membership, and only a durability bound
+   * chooses the set either arm names. A live arm answers for its own clock rather than for its last write
+   * because a retention manifest quotes these figures to a reader that cannot tell the two apart, and an
+   * inspection quotes them of bytes it can retire nothing from.
    */
   window(): Promise<RetainedWindow>;
 

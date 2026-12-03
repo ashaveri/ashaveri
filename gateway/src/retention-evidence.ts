@@ -6,7 +6,6 @@ import {
   readReceiptStoreCheckpoint,
   type ReceiptRecordKind,
   type ReceiptRetention,
-  type ReceiptServing,
   type ReceiptStoreCheckpoint,
   type ReceiptStoreReader,
 } from './store.js';
@@ -175,16 +174,6 @@ export interface ReadRetentionEvidenceRequest {
    * passing a bound and the evidence says, of itself, whether it was given one.
    */
   readonly retention?: ReceiptRetention;
-  /**
-   * The deployment's serving bound, carried into a reading that consults none of it.
-   *
-   * That bound sizes how many records one walk holds: it retires nothing and shortens no window, so nothing
-   * the evidence answers turns on it, and the refusal a durability bound and a period raised together at an
-   * opening belongs to an opening this door no longer performs. Nothing in the result states it either, which
-   * is `readerBound`'s rule for a bound that cannot widen a span. A caller that needs a serving bound in its
-   * document carries it there itself.
-   */
-  readonly serving?: ReceiptServing;
   readonly subject: EvidenceScope['subject'];
   readonly duty: EvidenceScope['duty'];
   readonly period: EvidenceRange;

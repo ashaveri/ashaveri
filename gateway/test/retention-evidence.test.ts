@@ -366,7 +366,6 @@ describe('what the evidence states about the bound it was given', () => {
     const evidence = await readRetentionEvidence({
       dir,
       retention: { maxAgeSeconds: 600, maxCount: 10_000, time: fixedClock(() => STAMP) },
-      serving: { maxServedReceipts: 500 },
       ...DECLARATION,
     });
     expect(evidence.readerBound).toEqual({ stated: 'given', maxAgeSeconds: 600, maxCount: 10_000 });

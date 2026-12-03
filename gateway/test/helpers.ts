@@ -64,10 +64,20 @@ const receiptKey = signingKeyFromSeed(hashRequest(Buffer.from('test-helpers:rece
  * and a case that opens its store on the same source passes the pair it holds. The instant inside the
  * payload is passed apart from the stamp the store files the record under, so a case can age a stamp
  * without moving the second the disclosure is measured from.
+ *
+ * `label` is for a case that files several records at one instant under one source and still needs each
+ * document to be a different one: the framing is deterministic, so without a label two such records are
+ * one document repeated. A walk orders the ids it chained rather than the bytes beside them, so the label
+ * buys distinct payloads, not the ordering. It rides in the payload's own evidence digests, which a reader
+ * recomputes from the bytes rather than against a value held anywhere else, so it moves the document and no
+ * answer about it. An absent label leaves the seed as the instant and the name alone, which is the whole of
+ * what a call site that names none asks for.
  */
-export function receiptStampedBy(stamped: StampDeclaration, iat: number): Uint8Array {
+export function receiptStampedBy(stamped: StampDeclaration, iat: number, label?: string): Uint8Array {
   const { name, uncertaintySeconds } = stamped;
-  const digest = hashRequest(Buffer.from(`test-helpers:receipt:${String(iat)}:${name}`));
+  const digest = hashRequest(
+    Buffer.from(`test-helpers:receipt:${String(iat)}:${name}${label === undefined ? '' : `:${label}`}`),
+  );
   const payload: ReceiptPayloadV1 = {
     v: 1, iss: 'fixture-issuer', ins: 'fixture-instance', epk: 0, iat,
     nce: new Uint8Array(16), req: digest, res: digest, mdl: 'fixture-model', wts: digest,

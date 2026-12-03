@@ -1,17 +1,19 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { intakeGuardRefusal, type ReceiptIntakeGuard } from '../src/server.js';
 import {
+  inspectFileReceiptStore,
   openFileReceiptStore,
   openMemoryReceiptStore,
   RECEIPT_STORE_FILE,
   type HoldSuspension,
   type ReceiptRetention,
   type ReceiptStore,
+  type StampDeclaration,
 } from '../src/store.js';
-import { fixedClock } from './helpers.js';
+import { fixedClock, receiptStampedBy } from './helpers.js';
 
 /**
  * What the store's read paths answer about a retained set that has aged since the last write.
@@ -31,13 +33,33 @@ import { fixedClock } from './helpers.js';
  * measurement that says so.
  */
 
-const RECEIPT = Uint8Array.from(Array.from({ length: 48 }, (_, i) => (i * 13) % 256));
 /** One instant, so every fixture's retained set spans no seconds and only the clock can age it. */
 const STAMP = 1_780_000_000;
 /** The period every fixture opens with, in seconds. */
 const PERIOD = 60;
 /** One second past the period: the instant at which every stamp above is out of its duty. */
 const AFTER = STAMP + PERIOD + 1;
+
+/**
+ * The source every fixture record discloses: the name `fixedClock` answers with, stating no measurement. A
+ * served claim is built from the pair inside the record, so a disclosure that matches what the store was
+ * configured with leaves the instant its clock reads as the only variable in this file, and a claim whose
+ * name differed from `timeSource()` would be a second thing under test here rather than a constant.
+ */
+const STAMPING: StampDeclaration = { name: 'fixture clock', uncertaintySeconds: null };
+
+/**
+ * One record's bytes: a signed payload carrying that disclosure, with the id as its label.
+ *
+ * A filler pattern is not a payload. A served claim names the source its own record discloses, so a walk
+ * over bytes this build cannot decode stops at the first of them instead of ageing anything: a fixture of
+ * fillers is a case about that refusal rather than one about the clock. The label is what keeps three
+ * records stamped at one instant three documents: the walk orders the ids each was chained under, so the
+ * label buys distinct payloads and is not itself what a cell observes.
+ */
+function recordFor(id: string, at: number): Uint8Array {
+  return receiptStampedBy(STAMPING, at, id);
+}
 
 const directories: string[] = [];
 
@@ -85,8 +107,8 @@ function ids(count: number): string[] {
 /** Files `count` receipts, all at one instant, and returns them in the order they were chained. */
 async function file(store: ReceiptStore, count: number): Promise<string[]> {
   const written = ids(count);
-  for (const [index, id] of written.entries()) {
-    await store.put(id, Uint8Array.from([index, ...RECEIPT.subarray(1)]), STAMP);
+  for (const id of written) {
+    await store.put(id, recordFor(id, STAMP), STAMP);
   }
   return written;
 }
@@ -176,7 +198,7 @@ describe('a store that receives no writes once its period has passed', () => {
       ).toEqual({ byAge: 0, byCount: 0 });
 
       // The write applies the policy to the index, and only now does the store say it retired them.
-      await store.put('rcpt_fresh', RECEIPT, AFTER);
+      await store.put('rcpt_fresh', recordFor('rcpt_fresh', AFTER), AFTER);
       const afterWrite = (await store.chainState()).retired;
       expect({ byAge: afterWrite.byAge, byCount: afterWrite.byCount }).toEqual({ byAge: 3, byCount: 0 });
       expect(await store.window()).toEqual({ from: AFTER, to: AFTER, count: 1 });
@@ -185,6 +207,45 @@ describe('a store that receives no writes once its period has passed', () => {
       expect((await store.window()).count + afterWrite.byAge + afterWrite.byCount).toBe(4);
     });
   }
+
+  it('a live store names the set it serves and an inspection the set a copy holds', async () => {
+    // One member answering two different sets, where which one a caller gets depends on which reader it
+    // asked. A live arm cuts the set by the instant its own source reads, so an idle store past its period
+    // answers the zero that reading states rather than the figures its last write left behind. An
+    // inspection is handed no clock and no configuration, so the same log answers it as the bytes a copy
+    // holds. A case driving one arm alone would let either half of that go false quietly.
+    const dir = await emptyDir();
+    let at = STAMP;
+    const store = await openFileReceiptStore({
+      dir,
+      retention: { maxAgeSeconds: PERIOD, maxCount: 10, time: fixedClock(() => at) },
+    });
+    const written = await file(store, 3);
+
+    // The copy is taken while the live store still holds its claim on the directory, so the bytes an
+    // inspection reads are the ones this opening filed and not a log a second opening went on to compact.
+    const copy = await emptyDir();
+    await writeFile(join(copy, RECEIPT_STORE_FILE), await readFile(join(dir, RECEIPT_STORE_FILE)));
+    const inspection = await inspectFileReceiptStore({ dir: copy });
+
+    expect(await store.window(), 'the set before the clock moves').toEqual({
+      from: STAMP,
+      to: STAMP,
+      count: 3,
+    });
+    at = AFTER;
+    expect(await store.window(), 'a live store names the set it serves at the instant asked').toEqual({
+      from: 0,
+      to: 0,
+      count: 0,
+    });
+    expect(await inspection.window(), 'an inspection names the bytes the copy holds, aged or not').toEqual({
+      from: STAMP,
+      to: STAMP,
+      count: written.length,
+    });
+    expect((await inspection.inspect()).held.records, 'the copy states the same count').toBe(written.length);
+  });
 
   it('leaves the bytes of an aged set in the file across every read', async () => {
     // The serving half of the pair, measured on the volume. Physical erasure is a compaction's act,
