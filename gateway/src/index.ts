@@ -79,6 +79,9 @@ export type {
   ReceiptStoreInspector,
   ReceiptStoreReader,
   RetainedWindow,
+  // The bound one compaction ran under is the type of a member this seam hands out, so a program weighing a
+  // carried copy names it or restates it, and a restatement drifts from the record's own fold in silence.
+  RetentionBound,
   StampDeclaration,
   StoreErrorCode,
   StoreInspection,

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFile, cp, link, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, cp, link, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -277,6 +277,13 @@ const SIDECAR_ENTRY_HEAD_BYTES = 30;
 /** The whole of what an inspection answers, and what each of its two blocks holds, in reading order. */
 const ANSWER_FIELDS = ['held', 'served', 'residueBytes', 'log', 'undeterminable', 'head'];
 const HELD_FIELDS = ['bytes', 'from', 'records', 'to'];
+/**
+ * The names a separate program needs from the built barrel to use this seam at all: the function, the
+ * interface it hands back, the shape that answer takes, and the bound one entry of that shape carries.
+ * A type is erased before any of these cases runs, so the list is read out of the emitted declaration and
+ * nowhere else, which is the reason it is written once here rather than beside each name.
+ */
+const BARREL_NAMES = ['inspectFileReceiptStore', 'ReceiptStoreInspector', 'StoreInspection', 'RetentionBound'];
 /** The unfinished record appended to a sealed log, long enough to carry a frame header and no body. */
 const TAIL_BYTES = 30;
 /** The period a bounded record states, and the kind those cases ask a copy under. */
@@ -420,6 +427,29 @@ async function driveMembers(
 async function listing(dir: string): Promise<string[]> {
   const names = (await readdir(dir)).sort();
   return Promise.all(names.map(async (name) => `${name}=${String((await stat(join(dir, name))).size)}`));
+}
+
+/**
+ * Every name one declaration file hands out, read off the export clauses it carries.
+ *
+ * Types are erased at runtime, so no call on a built module can see one that was dropped from the barrel:
+ * the emitted declaration is the only place a name that never reached a value can be witnessed, and it is
+ * what a separate program's compiler reads. The clauses are parsed rather than searched for a substring
+ * because the barrel's own names nest (`ReceiptStore` sits inside `ReceiptStoreInspector`, `StoreInspection`
+ * inside nothing, `StoreErrorCode` beside `StoreError`), and a substring test passes on a name that was
+ * dropped while a shorter one that contains it stayed.
+ */
+function exportedNames(declarations: string): string[] {
+  const names: string[] = [];
+  for (const [, clause = ''] of declarations.matchAll(/export(?: type)? \{([^}]*)\}/g)) {
+    for (const entry of clause.split(',')) {
+      const name = entry.trim().replace(/^type\s+/, '');
+      if (name !== '') {
+        names.push(name);
+      }
+    }
+  }
+  return names;
 }
 
 /**
@@ -1690,6 +1720,56 @@ describe('what an inspection says the bytes are', () => {
     expect(answer.held.records, 'the held set of a twice-compacted copy is not the survivor it should be').toBe(1);
   });
 
+  it('a compaction states only the bounds its own record states', { timeout: CASE_TIMEOUT }, async () => {
+    // The difference the per-trim list exists to carry, read off the key list rather than the values: a
+    // member a record does not state and a member that states nothing are one answer to a value comparison
+    // and two different statements about a file, which is the whole reason an empty list is not the same
+    // fact as an entry carrying no bounds. `agedCopy` compacted under a period, so its entry names that
+    // period and no other name.
+    const aged = await agedCopy(5);
+    const agedAnswer = await (await inspected(aged.dir)).inspect();
+    expect(agedAnswer.served.length, 'this fixture wrote no trim, so there is no entry to read a bound off').toBe(1);
+    expect(Object.keys(agedAnswer.served[0]!.under), 'an entry carries a member its record does not state').toEqual([
+      'maxAgeSeconds',
+    ]);
+    expect(
+      agedAnswer.served[0]!.under.maxAgeSeconds,
+      'the period an entry names is not the one that compaction ran under',
+    ).toBe(AGE_BOUND_SECONDS);
+
+    // A cap of zero is the state a trim record has no spelling for: section 5.2 of `docs/receipt-spec.md`
+    // publishes a zero in those four bytes as "no such bound was configured", so a deployment that configured
+    // a cap of zero reaches an entry naming neither bound, which is the same answer a compaction that stated
+    // nothing gives. The entry states what the record states, and no member of this answer can tell an
+    // operator which of the two configurations the bytes came from.
+    const source = await emptyDir();
+    const clock = steppedClock(STAMP);
+    const store = await openFileReceiptStore({ dir: source, retention: { maxAgeSeconds: 0, time: clock.source } });
+    for (const [at, id] of ['rcpt_z1', 'rcpt_z2', 'rcpt_z3'].entries()) {
+      await store.put(id, at % 2 === 0 ? RECEIPT : OTHER_RECEIPT, STAMP + at);
+    }
+    clock.advance(10);
+    for (const [at, id] of ['rcpt_z4', 'rcpt_z5'].entries()) {
+      await store.put(id, at % 2 === 0 ? OTHER_RECEIPT : RECEIPT, STAMP + 10 + at);
+    }
+    const zeroChain = await store.chainState();
+    expect(
+      zeroChain.retired.trims.length,
+      'this store gave records up without compacting, so there is no trim to read a bound off',
+    ).toBe(1);
+    const zeroCopy = await copyOf(source);
+    const reader = await inspected(zeroCopy);
+    const zeroAnswer = await reader.inspect();
+    const record = watched();
+
+    expectNoWrites(record, zeroCopy, 'the log');
+    expect(zeroAnswer.served.length, 'the copy lost the trim the store wrote down').toBe(1);
+    expect(Object.keys(zeroAnswer.served[0]!.under), 'a compaction under a zero cap was answered a bound').toEqual([]);
+    expect(zeroAnswer.served[0]!.records, 'the entry counts no records although the trim gave three up').toBe(
+      zeroChain.retired.trims[0]!.byAge + zeroChain.retired.trims[0]!.byCount,
+    );
+  });
+
   it('no answer sums held and retired', { timeout: CASE_TIMEOUT }, async () => {
     // The rule `docs/receipt-spec.md` states for a manifest's `retained.count` and `retired.byAge`: the two
     // are read beside each other and never added, because a store that never held a receipt and a store
@@ -1781,6 +1861,49 @@ describe('what an inspection says the bytes are', () => {
     expect(inspectedAnswer.held.to, 'a copy holding records states a bound its own window does not').toBe(
       windowOfRecords.to,
     );
+  });
+
+  it('an id filed twice is counted twice because the chain carries it twice', { timeout: CASE_TIMEOUT }, async () => {
+    // `put` says nothing about an id it has met before: a caller that re-files one appends a second record,
+    // and the index keeps one entry under that name, which is the state the store's own walk accounts for
+    // where it orders a batch. A re-filed id is therefore not a corrupt copy, and an inspection says what the
+    // bytes are: three records were chained and three records' bytes are in the log, however many names the
+    // copy answers under. The two accounts are stated apart rather than folded together, because an operator
+    // weighing this against a volume needs the record count to agree with the length.
+    const newest = issuedReceipt(STAMP + 120);
+    const held = await sealedLogOf([
+      ['rcpt_same', RECEIPT, STAMP],
+      ['rcpt_other', OTHER_RECEIPT, STAMP + 60],
+      ['rcpt_same', newest, STAMP + 120],
+    ]);
+    const copy = await emptyDir();
+    await writeFile(join(copy, RECEIPT_STORE_FILE), held.log);
+
+    const reader = await inspected(copy);
+    const seen = await driveMembers(reader, ['rcpt_same'], 0, STAMP + 1_000);
+    const record = watched();
+
+    expectNoWrites(record, copy, 'the log');
+    expect(seen.refusal, 'the fixture did not seal a log this reader walks').toBeNull();
+    const answer = seen.inspection;
+    expect(answer.held.records, 'a re-filed id lost one of its two records from the count').toBe(3);
+    expect(answer.held.bytes, 'the length an inspection reports is not the length the copy holds').toBe(held.length);
+    // The other account, stated beside it rather than folded into it: the copy answers one id per name, so
+    // two of these three records are served and the older one of the pair sits in the bytes alone.
+    expect(seen.window.count, 'the copy serves more names than it holds ids').toBe(2);
+    expect(
+      seen.walked.map((one) => one.id),
+      'a re-filed id was served from the record the copy no longer answers under',
+    ).toEqual(['rcpt_other', 'rcpt_same']);
+    expect(
+      Buffer.from(seen.got[0]!),
+      'the bytes a re-filed id answers with are not the newest record the chain carries',
+    ).toEqual(Buffer.from(newest));
+    // And the span follows the served set rather than the file, which is what the two counts apart mean:
+    // the shadowed record's stamp is in the bytes and not in the window anybody can ask the copy for.
+    expect(answer.held.from, 'a shadowed record still sets the older edge of the span').toBe(STAMP + 60);
+    expect(answer.held.to, 'the newest record in the chain is not the edge the copy answers with').toBe(STAMP + 120);
+    expect(answer.held.from, 'the span an inspection states and the window it serves disagree').toBe(seen.window.from);
   });
 });
 
@@ -1880,6 +2003,79 @@ describe('what an inspection says about bytes it could not use', () => {
   });
 
   it(
+    'a path that names no directory is refused, not answered as a copy that lost its log',
+    { timeout: CASE_TIMEOUT },
+    async () => {
+      // The operator's mistake here is a mistyped path, and the seam's answer has to be about the file
+      // rather than about the typing. A directory nothing stands in is not a transfer that lost a log: read
+      // as one, it sends someone to re-copy bytes that were never there to lose. Only a directory that
+      // answered a listing of itself earns the word `absent`, so this refuses and names the errno.
+      const missing = join(await emptyDir(), 'never-created');
+
+      const refusal = await refusedInspection(missing);
+      const record = watched();
+
+      expect(refusal, 'an inspection stated figures for a directory that names nothing').toBeInstanceOf(Error);
+      const message = (refusal as Error).message;
+      expect(message, 'the refusal did not name the log inside the copy').toContain(RECEIPT_STORE_FILE);
+      expect(message, 'the refusal did not name the errno the missing directory answered').toContain('ENOENT');
+      expectNoWrites(record, missing, 'the log');
+    },
+  );
+
+  it(
+    'a file named where a store directory was meant is refused, not answered as a lost log',
+    { timeout: CASE_TIMEOUT },
+    async () => {
+      // The second way a path is wrong: an operator points the inspection at the log itself, or at any other
+      // regular file, and the entry it asks for sits one level below something that cannot hold entries. On
+      // one platform the open says the entry is missing and only a listing of the named path says that it is
+      // a file, so the refusal carries the listing's own errno as well as the open's.
+      const dir = await emptyDir();
+      const named = join(dir, 'receipts');
+      await writeFile(named, 'a file standing where a directory was named');
+
+      const refusal = await refusedInspection(named);
+      const record = watched();
+
+      expect(refusal, 'an inspection read a file as though it were a store directory').toBeInstanceOf(Error);
+      const message = (refusal as Error).message;
+      expect(message, 'the refusal did not name the log inside the copy').toContain(RECEIPT_STORE_FILE);
+      expect(message, 'the refusal did not name the errno a listing of a file answers').toContain('ENOTDIR');
+      expectNoWrites(record, named, 'the log');
+      expect(
+        await readFile(named, 'utf8'),
+        'the file this inspection refused to read as a directory changed',
+      ).toBe('a file standing where a directory was named');
+    },
+  );
+
+  it(
+    'an entry that is a directory is refused, not answered as an unreadable log',
+    { timeout: CASE_TIMEOUT },
+    async () => {
+      // A folder carried under the log's name is the third mistake, and it is the one a volume lets an open
+      // past: `open(path, 'r')` answers a directory as readily as a file on the platform these cases run on,
+      // so the refusal arrives at the read and names the read's errno. Reported as bytes that yielded no
+      // record, it reads as a store that was opened and issued nothing; reported as an absent log, it reads
+      // as a transfer that lost a file.
+      const dir = await emptyDir();
+      await mkdir(join(dir, RECEIPT_STORE_FILE));
+      const before = await listing(dir);
+
+      const refusal = await refusedInspection(dir);
+      const record = watched();
+
+      expect(refusal, 'an inspection read a directory as though it were the log').toBeInstanceOf(Error);
+      const message = (refusal as Error).message;
+      expect(message, 'the refusal did not name the log inside the copy').toContain(RECEIPT_STORE_FILE);
+      expect(message, 'the refusal did not name the errno the read answered').toContain('EISDIR');
+      expectNoWrites(record, dir, 'the log');
+      expect(await listing(dir), 'refusing a directory named as the log changed the copy').toEqual(before);
+    },
+  );
+
+  it(
     'an index that cannot be believed states absence rather than a clean end',
     { timeout: spawnCeilingForCalls(1, PROBE_DEADLINE_MS) + CASE_TIMEOUT },
     async () => {
@@ -1965,5 +2161,23 @@ describe('what an inspection says about bytes it could not use', () => {
       [...ANSWER_FIELDS].sort(),
     );
     expect(answer, 'the built seam and this source answer the same directory differently').toEqual(fromSource);
+
+    // The other half of the case's own claim, and the half no call on the built module can reach: a type
+    // dropped from the barrel is erased before this file runs, so the assertions above stay green and only
+    // the emitted declaration knows the name is gone. Whoever installs this package reads that file, so it
+    // is read here, and a name missing from it fails this case rather than only the typecheck gate.
+    const declarations = await readFile(fileURLToPath(new URL('../dist/index.d.ts', import.meta.url)), 'utf8');
+    const handedOut = new Set(exportedNames(declarations));
+    expect(
+      handedOut.size,
+      'the built declaration handed out no names, so the read below proved nothing',
+    ).toBeGreaterThan(BARREL_NAMES.length);
+    for (const name of BARREL_NAMES) {
+      expect(
+        handedOut,
+        `the built declaration at gateway/dist/index.d.ts hands out no ${name}, so a program that installs ` +
+          'this package cannot name what this seam hands it',
+      ).toContain(name);
+    }
   });
 });

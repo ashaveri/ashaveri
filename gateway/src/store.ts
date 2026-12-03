@@ -1,4 +1,4 @@
-import { appendFile, open, readFile, rename, rm, truncate, type FileHandle } from 'node:fs/promises';
+import { appendFile, open, readdir, readFile, rename, rm, truncate, type FileHandle } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
@@ -692,12 +692,18 @@ export class StoreError extends Error {
 }
 
 /**
- * The two bounds a retention configuration can state, in the shape a document carries them in. Both
- * members are optional because absence is the statement that no such bound was configured, which is the
- * opposite of the zero a trim record's four bytes carry for the same bound: section 5.2 of
- * `docs/receipt-spec.md` publishes the byte layout and section 5.3 the document, and a reader moving
- * between the two converts that one thing and nothing else. A zero here is a cap of zero, so a fold that
- * dropped it would report a store that kept nothing as one that stated nothing.
+ * The two bounds one compaction ran under, as a reading of a store's bytes states them. Both members are
+ * optional because absence is the statement that the record named no such bound, and a trim record has one
+ * spelling for the two states behind that: section 5.2 of `docs/receipt-spec.md` publishes a zero in a
+ * trim's four bound bytes as "no such bound was configured", which is what `trimEvent` folds to an absent
+ * member, and section 5.3 publishes the document this shape mirrors. A reader moving between the two
+ * converts that one thing and nothing else.
+ *
+ * So a deployment that configured a cap of zero and one that configured nothing at all reach a reading as
+ * one record and as one answer here: nothing in a trim record, and nothing in this shape, separates a store
+ * that undertook to keep nothing from one that undertook to keep nothing in particular. That is a limit of
+ * the published layout rather than of this reading, and whoever needs the distinction asks the configuration
+ * that travelled with none of these bytes.
  */
 export interface RetentionBound {
   readonly maxAgeSeconds?: number;
@@ -838,9 +844,14 @@ export interface StoreInspection {
    *
    * `records` counts the receipt records the walk chained, and `bytes` is the length of the log they were
    * read out of, which is more bytes than those records occupy: a leading run of trim records is bytes,
-   * and so is the unfinished tail `residueBytes` states.
+   * and so is the unfinished tail `residueBytes` states. The count is of records rather than of names,
+   * because a caller that files an id it has already filed appends a second record and leaves one entry
+   * under that name in the index. That is a state this build writes rather than a corruption it refuses,
+   * and the chain carries both records, so a copy holding one record under a name it filed twice answers
+   * two held records and one served window entry. The two are read beside each other and never folded.
    *
-   * `from` and `to` are that set's inclusive bounds, and a copy holding no receipt answers null for both.
+   * `from` and `to` are the inclusive bounds of the set the copy answers for, one entry per id, and a copy
+   * holding no receipt answers null for both.
    * `window()` answers zero for the same directory, because a retention manifest states zero bounds beside
    * a count of zero and names the count as the member that decides whether `from` means anything, which is
    * section 5.3's rule for `retained`. An inspection is not a manifest and has no count member doing that
@@ -859,8 +870,15 @@ export interface StoreInspection {
    * ran under off its own record.
    *
    * An empty list is the stated absence: nothing was compacted. It is not the same fact as a list of
-   * entries whose `under` carries no members, which is a file whose compactions each stated no bound, and
-   * a shape that could hold only one of the two could not tell an operator which of the two happened.
+   * entries whose `under` names no bound, which is a file whose compactions each wrote a record stating
+   * none, and a shape that could hold only one of the two could not tell an operator which of the two
+   * happened. The names are the whole of that difference, so an entry states a bound by carrying its name:
+   * a member left present with nothing behind it says the same thing twice and answers nothing.
+   *
+   * What a record has no spelling for is a cap of zero. Section 5.2 publishes a zero in a trim's four bound
+   * bytes as "no such bound was configured", so a compaction that ran under a zero period and one that ran
+   * under no period at all arrive as one entry naming nothing, and this answer states the record rather than
+   * guessing at the configuration behind it.
    *
    * `records` is what that one compaction gave up, its two causes counted together, because the record
    * beside it states which of the two bounds was in force and the count that left is the figure an
@@ -891,6 +909,13 @@ export interface StoreInspection {
    * answer the same `held` figures, and the whole of what this seam is for is weighing a copy against the
    * volume it came from. One word says which of the two the operator is looking at; nothing else in this
    * answer, and nothing in `StoreOpenReport`, does.
+   *
+   * `'absent'` is carried by one witness and nothing else: the directory answered a listing of itself and
+   * named no such entry. A path that names no directory, a file named where a directory was meant, a
+   * directory that cannot be listed and an entry that cannot be read are four different mistakes and none of
+   * them is a transfer that lost a file, so each raises and names the errno the volume gave rather than
+   * adding a third word for a reading that has no bytes to state. A hedge about bytes nobody met is a
+   * sentence an operator acts on with the wrong file in hand.
    */
   readonly log: 'present' | 'absent';
 
@@ -3632,6 +3657,96 @@ function stampedSourceOf(receipt: Uint8Array, id: string): TimeSource {
 }
 
 /**
+ * Reads a copy's log, or says that the directory holds none, and refuses every other answer the volume gives.
+ *
+ * The one fact this answers apart from the bytes is `log: 'absent'`, and it has exactly one witness: the
+ * directory answered a listing of itself and held no entry named `receipts.log`. A path an operator mistyped,
+ * a file named where a store directory was meant, a directory this process cannot list and an entry that is a
+ * directory rather than a log all leave this reading holding no bytes, and a reader that answered any of them
+ * with the figures of a copy that held nothing sends an operator to re-transfer a file that was never the
+ * problem. So each of those raises, naming the entry inside the copy and the errno the volume answered.
+ *
+ * Two calls are asked rather than one because a platform lets `open` answer a directory as readily as a file,
+ * which moves the refusal to the read: whichever of the two met an errno is the one named, and the listing is
+ * what tells a missing entry apart from a path that never named a directory.
+ *
+ * The directory's own name is carried nowhere in the sentence. Whoever handed in an absolute path would see it
+ * back in a red run, and the half an operator acts on is the entry inside the copy, so the file is named by
+ * what it is called there.
+ */
+async function readCopyLog(dir: string, path: string): Promise<{ log: Buffer; identity: string } | null> {
+  let handle: FileHandle;
+  try {
+    handle = await open(path, 'r');
+  } catch (cause) {
+    const openCode = errnoName(cause);
+    let listingCode: string | null = null;
+    try {
+      await readdir(dir);
+    } catch (listing) {
+      listingCode = errnoName(listing);
+    }
+    if (openCode === 'ENOENT' && listingCode === null) {
+      return null;
+    }
+    throw unreadableLog(
+      `refused to open with ${openCode}`,
+      listingCode === null
+        ? 'the directory it sits in answered a listing of itself'
+        : `the directory it sits in refused a listing of itself with ${listingCode}`,
+    );
+  }
+  try {
+    const identity = serialOf(await handle.stat());
+    return { log: await handle.readFile(), identity };
+  } catch (cause) {
+    throw unreadableLog(`opened and then refused to be read with ${errnoName(cause)}`, null);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The errno name a volume call left behind, which is the only part of its answer a refusal quotes. */
+function errnoName(cause: unknown): string {
+  const code = cause instanceof Error ? (cause as NodeJS.ErrnoException).code : undefined;
+  return code === undefined ? 'no errno name' : code;
+}
+
+/**
+ * The refusal for a log this reading could not reach, in the shape every arm of one shares: what was asked
+ * for, what the volume answered, and the statement that no figure follows from that.
+ */
+function unreadableLog(opening: string, listing: string | null): Error {
+  return new Error(
+    `an inspection states only the bytes it read: the log ${RECEIPT_STORE_FILE} ${opening}` +
+      (listing === null ? '' : `, and ${listing}`) +
+      ", so this copy leaves nothing to weigh against a volume and 'absent' is reserved for a directory that" +
+      ' answered a listing of itself',
+  );
+}
+
+/**
+ * The bound one compaction states, carrying only the members its own record states.
+ *
+ * `trimEvent` folds the two zeros a trim record's bytes carry into absent bounds, which is the reading
+ * section 5.2 of `docs/receipt-spec.md` publishes, and a spread of its answer carries both names with
+ * nothing behind them. An entry whose `under` then holds two members in the count of its own keys is not
+ * the entry the `served` list is for: the list separates a file that compacted under no bound from a file
+ * that never compacted, and only the key list can be asked that question. So a name appears here exactly
+ * when the record states a bound under it.
+ */
+function statedUnder(bound: RetentionBound): RetentionBound {
+  const stated: { maxAgeSeconds?: number; maxCount?: number } = {};
+  if (bound.maxAgeSeconds !== undefined) {
+    stated.maxAgeSeconds = bound.maxAgeSeconds;
+  }
+  if (bound.maxCount !== undefined) {
+    stated.maxCount = bound.maxCount;
+  }
+  return Object.freeze(stated);
+}
+
+/**
  * Reads a receipt store directory as one, without becoming a store over it.
  *
  * An opening answers what a directory holds by writing to it: it takes the claim in
@@ -3645,7 +3760,10 @@ function stampedSourceOf(receipt: Uint8Array, id: string): TimeSource {
  * rather than remembered. A log that is absent answers an empty store in the report, because a report is
  * what one handle did and a handle that met no file did the same nothing as one that met an empty one;
  * that same directory is answered apart in the inspection, because which of the two it was, and how many
- * bytes past its last whole record it holds, are facts about the bytes rather than about this reading. A
+ * bytes past its last whole record it holds, are facts about the bytes rather than about this reading.
+ * Reaching the bytes is a precondition of that answer rather than one of its values: a path naming no
+ * directory, a file named where a directory was meant and an entry this reading could not read refuse
+ * rather than being reported under either word, because none of them is a copy that lost a log. A
  * claim naming a process this one can see running is a refusal rather than a directory to read: those
  * bytes are a store being appended to, and an answer about them is not an answer about a copy.
  */
@@ -3673,20 +3791,11 @@ export async function inspectFileReceiptStore(options: {
   }
   // `'r'` and nothing wider, and an absent log is this reader's answer rather than a file to create:
   // `scan` opens the log `'a+'` and `walk` truncates what will not chain, and this reading reaches neither.
-  let log: Buffer;
-  let identity: string;
-  const handle = await open(path, 'r').catch(() => null);
-  if (handle === null) {
-    log = Buffer.alloc(0);
-    identity = '';
-  } else {
-    try {
-      identity = serialOf(await handle.stat());
-      log = await handle.readFile();
-    } finally {
-      await handle.close();
-    }
-  }
+  // A log this reading could not reach at all is not answered here: `readCopyLog` raises, because a figure
+  // read out of nothing is the one answer this seam has no business giving.
+  const reading = await readCopyLog(options.dir, path);
+  const log = reading === null ? Buffer.alloc(0) : reading.log;
+  const identity = reading === null ? '' : reading.identity;
   const scan = emptyScan(receiptKind);
   parseRecords(log, 0, scan, null);
   // Stated here rather than left for `stateOf` to infer: an unset length would report the scanned end as
@@ -3711,7 +3820,11 @@ export async function inspectFileReceiptStore(options: {
   // Built once, from the reading above, and handed back by every call: an inspection is an account of the
   // bytes this walk met, and an account a later call could rewrite is a figure nobody can quote.
   const inspection: StoreInspection = Object.freeze({
-    held: Object.freeze({ records: state.records.size, bytes: log.length, from: heldFrom, to: heldTo }),
+    // The count of what the chain carries, read off the sequence the walk reached rather than off the index
+    // it filled: an id filed twice sits at two places in the chain and one place in the index, and `bytes`
+    // beside it is the length of both records. The set of names the copy answers under is what `window()`
+    // states, and the two figures are kept apart rather than folded into one.
+    held: Object.freeze({ records: state.nextSeq, bytes: log.length, from: heldFrom, to: heldTo }),
     // One entry per trim, in the order the file chains them, read off the same list `chainState()` reports.
     // Nothing is summed across the entries, and nothing is summed with `held`: the totals a deployment
     // wants are `retired.byAge` and `retired.byCount`, which that member states and this one does not.
@@ -3720,14 +3833,14 @@ export async function inspectFileReceiptStore(options: {
         Object.freeze({
           at: trim.at,
           records: trim.byAge + trim.byCount,
-          under: Object.freeze({ ...trim.under }),
+          under: statedUnder(trim.under),
         }),
       ),
     ),
     // `scan.end` is the byte past the last record this walk chained, so everything the log holds beyond it
     // is a residue this reading counted and had no way to move: an opening cuts a tail, and this one cannot.
     residueBytes: log.length - scan.end,
-    log: handle === null ? 'absent' : 'present',
+    log: reading === null ? 'absent' : 'present',
     undeterminable: UNDETERMINABLE,
     head: Buffer.from(state.head).toString('hex'),
   });
