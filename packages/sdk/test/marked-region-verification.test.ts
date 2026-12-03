@@ -19,6 +19,7 @@ import {
   FAKE_IAT,
   FAKE_RECEIPT_ID,
   type FakeGatewayOptions,
+  TEST_STREAM_LIMITS,
 } from './mock-gateway.js';
 
 /**
@@ -47,7 +48,7 @@ const utf8 = (value: string): Uint8Array => new TextEncoder().encode(value);
 
 function clientFor(options: FakeGatewayOptions): AshaveriClient {
   const gateway = createFakeGateway(options);
-  return new AshaveriClient({ baseUrl: FAKE_BASE_URL, fetch: gateway.fetch, verify: 'receipt' });
+  return new AshaveriClient({ streamLimits: TEST_STREAM_LIMITS, baseUrl: FAKE_BASE_URL, fetch: gateway.fetch, verify: 'receipt' });
 }
 
 /** The identity of a refusal, so a case cannot be satisfied by just any error. */

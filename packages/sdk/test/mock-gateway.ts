@@ -13,6 +13,7 @@ import {
   type SigningKey,
 } from '@ashaveri/receipt';
 import { sha256 } from '@noble/hashes/sha2.js';
+import type { StreamLimits } from '../src/client.js';
 
 export type ManifestKeyMode = 'real' | 'wrong' | 'none';
 
@@ -40,6 +41,12 @@ export interface FakeGatewayOptions {
   readonly noEvidenceRoute?: boolean;
   /** Deliver streamed bodies in slices of this many bytes. */
   readonly streamChunkBytes?: number;
+  /**
+   * How a streamed body ends its lines. The gateway's own writers accept a carriage return, a line feed or
+   * that pair together as one line ending, and `@ashaveri/receipt` frames the items a receipt attests by the
+   * same rule, so a client reading a stream framed either way is reading a response a real deployment served.
+   */
+  readonly streamFraming?: 'lf' | 'crlf' | 'cr';
   /** Omit the receipt id response header entirely. */
   readonly omitReceiptHeader?: boolean;
   /**
@@ -74,6 +81,12 @@ export interface FakeGateway {
 }
 
 export const FAKE_BASE_URL = 'https://gateway.test/v1';
+/**
+ * The bound every client in these suites is built with: wider than any body the doubles serve, so a test
+ * that is not about the bound never meets it, and stated at every call rather than defaulted, because an
+ * `AshaveriClient` refuses to be built without one.
+ */
+export const TEST_STREAM_LIMITS: StreamLimits = { maxBytes: 4_194_304, maxEvents: 8_192 };
 export const FAKE_RECEIPT_ID = 'chatcmpl-fake0001';
 export const FAKE_CONTENT = 'Fake completion for 1 message(s).';
 export const FAKE_PROMPT_TOKENS = 12;
@@ -117,14 +130,21 @@ function chunkJson(id: string, created: number, model: string, delta: Record<str
   });
 }
 
-function sseBody(id: string, created: number, model: string, content: string): string {
+function sseBody(id: string, created: number, model: string, content: string, term: string): string {
   return (
-    `data: ${chunkJson(id, created, model, { role: 'assistant', content: content.slice(0, 5) }, null)}\n\n` +
-    `data: ${chunkJson(id, created, model, { content: content.slice(5, 12) }, null)}\n\n` +
-    `data: ${chunkJson(id, created, model, { content: content.slice(12) }, null)}\n\n` +
-    `data: ${chunkJson(id, created, model, {}, 'stop')}\n\n` +
-    'data: [DONE]\n\n'
+    `data: ${chunkJson(id, created, model, { role: 'assistant', content: content.slice(0, 5) }, null)}${term}` +
+    `data: ${chunkJson(id, created, model, { content: content.slice(5, 12) }, null)}${term}` +
+    `data: ${chunkJson(id, created, model, { content: content.slice(12) }, null)}${term}` +
+    `data: ${chunkJson(id, created, model, {}, 'stop')}${term}` +
+    `data: [DONE]${term}`
   );
+}
+
+/** The bytes one event is written with: its lines end, and a blank line closes the event. */
+function eventTerminator(framing: FakeGatewayOptions['streamFraming']): string {
+  if (framing === 'crlf') return '\r\n\r\n';
+  if (framing === 'cr') return '\r\r';
+  return '\n\n';
 }
 
 /**
@@ -138,6 +158,7 @@ function applyMarking(
   model: string,
   isStream: boolean,
   afterSentinel: boolean,
+  term: string,
 ): { readonly body: string; readonly marking: Marking } {
   if (sch === 'none') {
     return { body, marking: { sch: 'none', d: sha256(emptyRegion()) } };
@@ -159,7 +180,7 @@ function applyMarking(
     choices: [],
     [MARKING_MEMBER_NAME]: provenanceV1Member(FAKE_IAT),
   })}`;
-  const frame = `${line}\n\n`;
+  const frame = `${line}${term}`;
   const sentinelAt = body.indexOf('data: [DONE]');
   const marked =
     afterSentinel || sentinelAt < 0 ? `${body}${frame}` : `${body.slice(0, sentinelAt)}${frame}${body.slice(sentinelAt)}`;
@@ -176,6 +197,30 @@ function chunkedStream(text: string, sliceBytes: number): ReadableStream<Uint8Ar
       controller.close();
     },
   });
+}
+
+/**
+ * A transport that answers every request with `body` as an event stream, handed out in slices of the
+ * widths named. The widths are given so a test decides whether the response arrives whole, unevenly or one
+ * byte at a time, which is the difference a framing rule has to be indifferent to.
+ */
+export function eventStreamTransport(body: string, slices: readonly number[]): typeof fetch {
+  const bytes = utf8(body);
+  return async () => {
+    let at = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const width of slices) {
+          if (at >= bytes.length) break;
+          controller.enqueue(bytes.subarray(at, at + width));
+          at += width;
+        }
+        if (at < bytes.length) controller.enqueue(bytes.subarray(at));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
 }
 
 export function createFakeGateway(options: FakeGatewayOptions = {}): FakeGateway {
@@ -283,8 +328,9 @@ export function createFakeGateway(options: FakeGatewayOptions = {}): FakeGateway
       const parsed = JSON.parse(body) as { model?: string; messages?: unknown[]; stream?: boolean };
       const requestModel = parsed.model ?? model;
       const isStream = parsed.stream === true;
+      const term = eventTerminator(options.streamFraming);
       const responseBody = isStream
-        ? sseBody(FAKE_RECEIPT_ID, FIXED_IAT, requestModel, FAKE_CONTENT)
+        ? sseBody(FAKE_RECEIPT_ID, FIXED_IAT, requestModel, FAKE_CONTENT, term)
         : JSON.stringify({
             id: FAKE_RECEIPT_ID,
             object: 'chat.completion',
@@ -308,7 +354,7 @@ export function createFakeGateway(options: FakeGatewayOptions = {}): FakeGateway
       const marked =
         options.marking === undefined
           ? undefined
-          : applyMarking(options.marking, responseBody, requestModel, isStream, options.markAfterSentinel === true);
+          : applyMarking(options.marking, responseBody, requestModel, isStream, options.markAfterSentinel === true, term);
       const attestedBody = marked?.body ?? responseBody;
       const fields: Omit<ReceiptPayload, 'v' | 'mk' | 'sd' | 'cva' | 'itm'> = {
         iss: issuer,

@@ -14,7 +14,8 @@ import {
   toBase64Url,
   type AshaveriPolicy,
 } from '../src/index.js';
-import { createFakeGateway, FAKE_BASE_URL, FAKE_RECEIPT_ID, type FakeGateway } from './mock-gateway.js';
+import { createFakeGateway, FAKE_BASE_URL, FAKE_RECEIPT_ID, type FakeGateway, TEST_STREAM_LIMITS,
+} from './mock-gateway.js';
 
 const MESSAGES = [{ role: 'user', content: 'hi' }];
 
@@ -128,6 +129,7 @@ async function throughDocument(
 async function strictCompletionCode(ages: Ages, override?: Partial<AshaveriPolicy>): Promise<string> {
   const gateway = gatewayStamping(ages);
   const client = new AshaveriClient({
+    streamLimits: TEST_STREAM_LIMITS,
     baseUrl: FAKE_BASE_URL,
     fetch: gateway.fetch,
     verify: 'strict',

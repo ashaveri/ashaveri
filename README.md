@@ -134,7 +134,12 @@ environment:
 import { AshaveriClient, credentialFromEnv } from '@ashaveri/sdk';
 
 // ASHAVERI_CREDENTIAL_ID=dev ASHAVERI_CREDENTIAL_SECRET=<the privateKeyHex the gateway printed>
-const client = new AshaveriClient({ baseUrl: 'http://127.0.0.1:7173/v1', credential: credentialFromEnv(process.env) });
+const client = new AshaveriClient({
+  baseUrl: 'http://127.0.0.1:7173/v1',
+  credential: credentialFromEnv(process.env),
+  // Required, with no default: what one streamed response may carry is the caller's decision to make.
+  streamLimits: { maxBytes: 1_048_576, maxEvents: 4_096 },
+});
 const { completion, receipt } = await client.chat.completions.create({
   messages: [{ role: 'user', content: 'hello' }],
 });
@@ -150,7 +155,15 @@ for await (const chunk of stream) {
 ```
 
 Streamed text is provisional until iteration finishes and `receipt` settles; in strict mode,
-`attestation` settles with it. Breaking out of iteration cancels the unfinished response, and a caller
+`attestation` settles with it. A stream is read under the `streamLimits` the client was built with:
+`maxBytes` bounds the body and `maxEvents` bounds the `data:` frames yielded, both are required, and a
+client built without them, or with a bound that is not a positive whole number, is refused at construction
+rather than streaming uncapped. Passing either bound rejects the iterator with `SdkError` code
+`STREAM_LIMIT_EXCEEDED`, and its message names which bound fired, the number it was and what arrived; both
+promises settle to that same rejection, so a refusal never leaves an unsettled verification behind. The
+frames a stream yields are read by the same rule the receipt's item digests are issued under, so a body
+written with carriage returns, with line feeds, or with the pair gives the client the items its receipt
+attests. Breaking out of iteration cancels the unfinished response, and a caller
 can await `stream.cancel()` to end a pending read. Cancellation settles both promises to null when
 neither has settled, because no complete response was verified. A read, parse or verification error
 rejects both promises with that error. A gateway upstream timeout surfaces as `SdkError` code

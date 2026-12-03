@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { once } from 'node:events';
 import OpenAI, { OpenAIError } from 'openai';
 import { AshaveriClient, SdkError } from '../src/index.js';
+import { TEST_STREAM_LIMITS } from './mock-gateway.js';
 
 /**
  * Response shapes served by the local listener below. The names say what the response carries, not
@@ -161,7 +162,7 @@ function officialClient(shape: Shape): OpenAI {
  * fetches no receipt, so what these tests read is the parser rather than a verification outcome.
  */
 function sdkClient(shape: Shape): AshaveriClient {
-  return new AshaveriClient({ baseUrl: `${baseUrl}/${shape}/v1`, verify: 'off' });
+  return new AshaveriClient({ streamLimits: TEST_STREAM_LIMITS, baseUrl: `${baseUrl}/${shape}/v1`, verify: 'off' });
 }
 
 async function collectOfficialChunks(client: OpenAI): Promise<unknown[]> {

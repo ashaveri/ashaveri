@@ -149,7 +149,13 @@ export class EpochJournalError extends Error {
   }
 }
 
-/** The digest an entry names as the entries before it, over a fixed field order so a rewrite is comparable. */
+/**
+ * The digest an entry names as the entries before it, over a fixed field order so a rewrite is comparable.
+ *
+ * This is the journal's own chain and not the manifest's: it covers each entry's `stamped` declaration, which
+ * no served document publishes, so `manifestPrevDigest` in `@ashaveri/receipt` is what a `keys[]` row states.
+ * Reusing this value in a manifest would publish a digest of bytes a reader cannot rebuild.
+ */
 function prefixDigest(entries: readonly EpochJournalEntry[]): string {
   const canonical = JSON.stringify(
     entries.map((entry) => ({

@@ -7,9 +7,11 @@ import {
   hashRequest,
   isEventStream,
   issueReceipt,
+  manifestPrevDigest,
   randomNonce,
   sealDeploymentManifest,
   type CollateralValidityAnchor,
+  type ManifestChainRow,
   type Marking,
   type MarkingScheme,
   type ReceiptPayload,
@@ -418,9 +420,13 @@ export interface ManifestJson {
   readonly epk: number;
   /**
    * The keys this deployment signs receipts with, and for a deployment that keeps an epoch journal the whole
-   * history of them. The two optional members travel together, as section 4.4 of `docs/receipt-spec.md`
-   * states, and a row that carries one without the other is a manifest that began declaring windows and
+   * history of them. The three optional members travel together, as section 4.4 of `docs/receipt-spec.md`
+   * states, and a row that carries one without the others is a manifest that began declaring windows and
    * stopped halfway: `parseManifest` refuses that document, and this build never writes one.
+   *
+   * `prev` is the digest of the rows above this one, over the four members a reader is handed. It is not the
+   * journal's own `prev`, which covers each entry's `stamped` declaration and so digests bytes this document
+   * does not serve.
    */
   readonly keys: readonly {
     kid: string;
@@ -428,9 +434,35 @@ export interface ManifestJson {
     publicKey: string;
     epk?: number;
     validFrom?: number;
+    prev?: string;
   }[];
   readonly models: readonly { id: string; wts: string }[];
   readonly meas: { tee: TeeKind; m: string };
+}
+
+/**
+ * The `keys[]` a journal publishes: every epoch this deployment served under, in the order it recorded them,
+ * each row stating the digest of the rows above it.
+ *
+ * The digest is taken over the four members a client is handed and nothing else, so a reader holding this
+ * document alone can walk it entry by entry: the first row states `manifestPrevDigest([])`, the constant
+ * section 4.4 writes out, and every later row states the rendering of the rows before it. A deployment that
+ * published a head instead would publish a number no reader could extend from what it already holds.
+ */
+function journaledKeys(entries: readonly EpochJournalEntry[]): ManifestJson['keys'] {
+  const above: ManifestChainRow[] = [];
+  return entries.map((entry) => {
+    const prev = manifestPrevDigest(above);
+    above.push({ kid: entry.kid, publicKey: entry.publicKey, epk: entry.epk, validFrom: entry.validFrom });
+    return {
+      kid: entry.kid,
+      alg: 'Ed25519',
+      publicKey: entry.publicKey,
+      epk: entry.epk,
+      validFrom: entry.validFrom,
+      prev,
+    };
+  });
 }
 
 function errorMessage(error: unknown): string {
@@ -459,6 +491,19 @@ export type GatewayInstance = FastifyInstance & {
    * to rely on.
    */
   residentBodyBytes(): number;
+  /**
+   * How many completions this process has admitted and not yet answered, counted as the receipts its
+   * durability bound has to hold. This is the integer the intake guard weighs beside the store's
+   * retained set, so it is the one way to ask a running gateway what it is holding in flight rather
+   * than what its traffic looks like.
+   *
+   * It sits on the instance for the same reason `residentBodyBytes` does: the fact is process state no
+   * response carries, and the cells that prove a claim was handed back have to read the integer rather
+   * than infer it from whether some later request happened to be served, which goes green whenever a
+   * test's timing happens to work. Nothing this gateway ships reads the figure and no route answers
+   * with it.
+   */
+  intakeReservations(): number;
 };
 
 /**
@@ -839,6 +884,15 @@ export interface IntakeGuardFigures {
    * handed to the store, is what grew it to the point this guard is reading.
    */
   readonly retainedBySuspension: number;
+  /**
+   * Completions this process admitted ahead of the one being decided and has not yet answered. Each
+   * is a receipt the bound has to hold, so the threshold is weighed against the retained set beside
+   * them and so is the count the period takes; the span both are measured over stays the stamps the
+   * store has filed, because a claim is a promise about one completion and not a measurement of the
+   * traffic, and a refusal quoting a rate nobody had carried would tell an operator to raise a bound
+   * to a number the file never earned.
+   */
+  readonly reserved: number;
 }
 
 /**
@@ -848,22 +902,32 @@ export interface IntakeGuardFigures {
 export const DEFAULT_INTAKE_GUARD_FRACTION = 1;
 
 /**
- * Whether this retained set has reached the point where honouring the period would retire a receipt
- * the period still covers, and the figures that say so. Null means serve.
+ * Whether this retained set, beside the completions already admitted ahead of the one asking, has
+ * reached the point where honouring the period would retire a receipt the period still covers, and the
+ * figures that say so. Null means serve.
  *
  * Four early returns, and each is one of the states that would otherwise refuse a quiet deployment.
  * Growing past the guard is an opt-in read first, because a deployment that took it has refused this
  * decision rather than asked for it later. One bound alone is not a pairing. A retained set that has
- * not reached the configured point of the bound is shedding nothing, however slow it is, and a store
- * that has filed fewer than two receipts, or was given no period, has measured no rate for the count
- * to be derived from. And a retained set at its bound whose stamps already span the period is holding
- * what it asked for at the traffic it carries, which is the case the opening lets through and this
- * must too.
+ * not reached the configured point of the bound, counting what is already in flight toward it, is
+ * shedding nothing however slow it is, and a store that has filed fewer than two receipts, or was
+ * given no period, has measured no rate for the count to be derived from. And a retained set at its
+ * bound whose stamps already span the period is holding what it asked for at the traffic it carries,
+ * which is the case the opening lets through and this must too.
  *
  * What survives those four is the pairing itself, and the answer is the store's own arithmetic:
  * `receiptsNeededForWindow` is the function `assertWindowHeldable` refuses by, imported rather than
  * copied so the two moments cannot drift apart and an operator cannot be told one count by a banner
  * and another by a refusal.
+ *
+ * The threshold is the one figure in here that a claim moves, and the count `needed` is derived from
+ * moves with it. A retained set of three under a bound of four has room for exactly one more receipt,
+ * and two completions admitted in the same breath each arrive while that room is still whole: judged
+ * on the store's answer alone, both pass, and the second one's receipt retires the oldest the period
+ * still covers. So both arms weigh the retained set beside the completions already admitted, and a
+ * claim covers a completion from the moment this answers until its receipt is visible in the set the
+ * next answer reads. What stays the store's own is the span: the rate is measured over the stamps a
+ * file holds, never over an instant a promise names.
  *
  * How much of the retained set a suspension keeps is not arithmetic this function can do: it reads a
  * window of bounds and a count, and the index the question is about belongs to the store that handed
@@ -874,6 +938,7 @@ export function intakeGuardRefusal(
   guard: ReceiptIntakeGuard,
   held: RetainedWindow,
   retainedBySuspension = 0,
+  reserved = 0,
 ): IntakeGuardFigures | null {
   if (guard.growPastGuard === true) return null;
   const periodSeconds = guard.retention?.maxAgeSeconds;
@@ -887,12 +952,19 @@ export function intakeGuardRefusal(
   // `growPastGuard` is for, and it is named and banners.
   const refusesAt =
     Number.isFinite(fraction) && fraction > 0 ? Math.min(bound, Math.ceil(fraction * bound)) : bound;
-  if (held.count < refusesAt) return null;
+  // The threshold and the count the period is weighed against both take the claims, because a receipt
+  // a completion has been admitted to file is a receipt this bound has to hold; the span those counts
+  // are measured over stays the store's own, since nobody has measured the rate of a burst that has
+  // not landed. Weighed without them, two completions admitted in the same breath each see a set that
+  // neither has grown, and the second one's put retires the oldest the period still covers.
+  const effective = held.count + reserved;
+  if (effective < refusesAt) return null;
   const source = guard.retention?.time ?? HOST_CLOCK_SOURCE;
-  const needed = receiptsNeededForWindow(periodSeconds, held, source);
+  const needed = receiptsNeededForWindow(periodSeconds, { ...held, count: effective }, source);
   if (needed === null || needed <= bound) return null;
   return {
     retained: held.count,
+    reserved,
     refusesAt,
     bound,
     spanSeconds: held.to - held.from,
@@ -920,7 +992,13 @@ function intakeGuardDetail(figures: IntakeGuardFigures): string {
     // raised, and a set an instruction grew is answered by that instruction or by a wider bound, never
     // by a wait. Zero says the sentence belongs to the first of those.
     `${figures.retainedBySuspension} of them kept by a suspension the store was handed rather than by ` +
-    `the bounds it was configured with, refusing from ${figures.refusesAt} of them, those stamps span ` +
+    `the bounds it was configured with, refusing from ${figures.refusesAt} of them, ` +
+    // The claims go in beside the threshold they were counted against, because an operator told to
+    // raise a bound has to be able to see whether a short set was the traffic or the moment: a refusal
+    // naming three completions in flight reads as a burst to spread, and one naming none reads as a
+    // steady rate the deployment is simply under.
+    `${figures.reserved} ${figures.reserved === 1 ? 'completion is' : 'completions are'} admitted ahead ` +
+    `of this one and counted beside them, those stamps span ` +
     `${figures.spanSeconds} seconds as read from ${sourcePhrase(figures)}, which is ` +
     `${figures.spanSupportSeconds} seconds a rate can be ` +
     `derived from, while ` +
@@ -1222,6 +1300,25 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
     options.requestBodyBudgetBytes ?? requestBodyBudgetFromEnvironment() ?? DEFAULT_REQUEST_BODY_BUDGET_BYTES;
   const residentBodies = new ResidentBodyBudget(requestBodyBudgetBytes);
 
+  /**
+   * Completions this process has admitted and not yet answered, counted as receipts its durability
+   * bound has to hold.
+   *
+   * The intake guard weighs a count the store reports, and the store cannot report a receipt that has
+   * not been filed yet, so the gap between admitting a completion and filing its receipt is bounded by
+   * nothing on the store's side. This is that gap, held on the process for the same reason the
+   * resident-body budget is: it is a fact about one process's in-flight work, memory only, never
+   * written down, and it states no obligation that survives a restart.
+   *
+   * It is one integer rather than a second bucket beside the budget's bytes because the two answer
+   * different questions at the same moments, and a deployment reading a refusal has to be able to tell
+   * which of them it ran out of. What they share, and what makes them one story rather than two that
+   * can disagree, is the life of the request they are both charged on: the same two events that end a
+   * response give back both, and a completion that files hands its claim back at the filing, when the
+   * retained set starts carrying it.
+   */
+  let intakeReservations = 0;
+
   // The bound on how long this process waits out an upload it has already refused, read the same three ways.
   // It belongs beside the budget rather than behind either of them because it is what makes the arrival bound
   // safe to hold a caller at all: the drain is the answer's cost, and an unbounded one is a socket this
@@ -1521,6 +1618,13 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
      */
     residentBytes: number;
     /**
+     * True while this completion holds its claim on the intake capacity, and false from the moment that
+     * claim is given back. The capacity is a count of requests rather than a sum of bytes, and it is
+     * exactly-once the same way the byte charge is: held on the request that took it, which is what lets
+     * every release site be reached twice without moving the figure twice.
+     */
+    reservesReceipt: boolean;
+    /**
      * How this exchange ended, as the route last knew it. `served` is what a request starts with, because delivery
      * is the ordinary ending; a route whose caller stops consuming before the answer ends says `abandoned`, and one
      * that ends the response itself says `destroyed`. The access line carries this figure rather than a reading
@@ -1536,10 +1640,51 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
   }
 
   /**
-   * Give back whatever this request still holds of the budget, if it holds anything.
+   * Take this completion's claim on the intake capacity, and hold it on the request that took it.
    *
-   * One site, because the defect class this is written against is a leak: a charge released on the paths a
-   * reviewer thought of and not on the others leaves the resident figure higher than the process is holding,
+   * The claim is taken before the store is read rather than after the guard answers, and the reading
+   * the guard weighs subtracts this request's own claim. That order is the whole of the concurrency
+   * fix: a completion that claimed after it read could be missed by a second one that read first and
+   * claimed second, which is exactly the pair this refuses, while a claim taken first is visible to
+   * every reading that follows it. A claim taken and then refused by any of the checks behind it is
+   * given back on the same site as every other ending, so declining to file costs the process nothing.
+   */
+  function claimIntakeReservation(request: FastifyRequest): void {
+    const state = stateOf(request);
+    if (state === undefined || state.reservesReceipt) return;
+    state.reservesReceipt = true;
+    intakeReservations += 1;
+  }
+
+  /** Claims held by completions admitted ahead of this one, which is the figure the guard weighs. */
+  function reservationsAheadOf(request: FastifyRequest): number {
+    const state = stateOf(request);
+    return state !== undefined && state.reservesReceipt ? intakeReservations - 1 : intakeReservations;
+  }
+
+  /**
+   * Give back this completion's claim on the intake capacity, once, at the moment its receipt enters
+   * the retained set the next reading will report.
+   *
+   * From the filing onward the store carries the receipt the claim stood for, so holding both would
+   * bill one receipt to one bound twice and refuse a completion the durability policy has room for.
+   * Reaching this twice, or never, is safe: the figure is cleared on the request as it is handed back,
+   * and a completion whose write refused leaves its claim to the response's own ending below, which is
+   * the other arm of the same exactly-once rule.
+   */
+  function releaseIntakeReservation(request: FastifyRequest): void {
+    const state = stateOf(request);
+    if (state === undefined || !state.reservesReceipt) return;
+    state.reservesReceipt = false;
+    intakeReservations -= 1;
+  }
+
+  /**
+   * Give back whatever this request still holds: its bytes of the resident-body budget, and its claim
+   * on the intake capacity if the completion it was admitted for never filed.
+   *
+   * One site for both, because the defect class each is written against is a leak: a charge released on the paths
+   * a reviewer thought of and not on the others leaves the resident figure higher than the process is holding,
    * every request adds to it, and the deployment reaches a state where a budget refuses everything while the
    * traffic looks merely heavy. So the release is attached to the two events a response's death is announced
    * with, the same pair the access line is flushed on for the same reason, and the request's own charge is
@@ -1554,12 +1699,18 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
    * is the only thing between a served completion and a budget that stayed spent. A request that was never
    * charged reaches either site and gives back zero.
    */
-  function releaseResidentBytes(request: FastifyRequest): void {
+  function releaseRequestHolds(request: FastifyRequest): void {
     const state = stateOf(request);
-    if (state === undefined || state.residentBytes === 0) return;
-    const bytes = state.residentBytes;
-    state.residentBytes = 0;
-    residentBodies.release(bytes);
+    if (state === undefined) return;
+    if (state.residentBytes !== 0) {
+      const bytes = state.residentBytes;
+      state.residentBytes = 0;
+      residentBodies.release(bytes);
+    }
+    if (state.reservesReceipt) {
+      state.reservesReceipt = false;
+      intakeReservations -= 1;
+    }
   }
 
   /**
@@ -1623,12 +1774,14 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       deny: null,
       end: 'served',
       residentBytes: 0,
+      reservesReceipt: false,
     });
     // Hijacked replies bypass onSend, so close and finish join the shared append. The same two events end a
-    // request's hold on the budget, and the release goes first: a writer that throws or rejects has to leave
-    // this process's arithmetic settled, and the line it failed to write is reported by the warning below.
+    // request's hold on this process, on both figures it was charged to, and the release goes first: a writer
+    // that throws or rejects has to leave this process's arithmetic settled, and the line it failed to write is
+    // reported by the warning below.
     reply.raw.once('finish', () => {
-      releaseResidentBytes(request);
+      releaseRequestHolds(request);
       flush(request, reply).catch(() => undefined);
     });
     reply.raw.once('close', () => {
@@ -1640,7 +1793,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       if (state !== undefined && state.end === 'served' && !reply.raw.writableEnded) {
         state.end = 'abandoned';
       }
-      releaseResidentBytes(request);
+      releaseRequestHolds(request);
       flush(request, reply).catch(() => undefined);
     });
   });
@@ -1684,23 +1837,42 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       // preference. Only a route that issues one is read at all, which is what keeps verification,
       // receipts already filed, and handover serving while intake refuses.
       //
-      // The store reports its retained set asynchronously, so the wait is here and nothing has been
-      // written about the admission yet: a refusal leaves `cred` to the error's own field below, and
-      // `auth` and `scope` null, because what the refusal says did not happen is the issuing of a
+      // The store reports its retained set asynchronously, so the wait is here, and the claim above is
+      // what makes the wait safe to take: a refusal below still leaves `cred` to the error's own field,
+      // and `auth` and `scope` null, because what the refusal says did not happen is the issuing of a
       // receipt and not the verifying of a key.
       if (admitted.scope === 'complete') {
+        // The claim goes in before the store is read, so every reading that starts after this line
+        // sees this completion as a receipt the bound has to hold, including the two below. Reading
+        // first and claiming after would let two completions both decide against a retained set that
+        // neither had grown, which is the pair that leaves the store shedding a receipt its period
+        // still covers; claiming first can only ever over-count, and only for as long as a completion
+        // that filed is waiting to be told it need not be counted twice.
+        claimIntakeReservation(request);
         // The suspension count travels with the window, because one sentence answers two different
         // deployments and an operator reading a shortfall needs to know whether the bound or an
         // instruction handed to the store is what grew the set beside it. A store handed no suspension
         // answers it without a walk, so the read costs nothing where there is nothing to report.
-        const refusal = intakeGuardRefusal(
-          intakeGuard,
-          await receipts.window(),
-          await receipts.retainedBySuspension(),
-        );
-        if (refusal !== null) {
+        let figures: IntakeGuardFigures | null;
+        try {
+          figures = intakeGuardRefusal(
+            intakeGuard,
+            await receipts.window(),
+            await receipts.retainedBySuspension(),
+            reservationsAheadOf(request),
+          );
+        } catch (err) {
+          // A store that could not answer is a completion that files nothing, so its claim goes back
+          // here rather than waiting for a response this hook never builds.
+          releaseIntakeReservation(request);
+          throw err;
+        }
+        if (figures !== null) {
+          // Refused on capacity, so no receipt follows and the claim is spent on nothing: given back
+          // before the answer goes out, which is the moment the next completion reads the figures.
+          releaseIntakeReservation(request);
           throw new AccessError('RECEIPT_WINDOW_UNHOLDABLE', {
-            detail: intakeGuardDetail(refusal),
+            detail: intakeGuardDetail(figures),
             credentialId: admitted.credentialId ?? undefined,
           });
         }
@@ -1749,7 +1921,8 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
   // The document this deployment publishes about its own keys, in one of the two shapes a deployment can be
   // in. With a journal beside its store, the history in that journal is the document's `keys[]`: every epoch
   // this deployment has signed under, the key it held then, and the instant it began accepting signatures
-  // from that key. Without one, the manifest carries the single key this process stands on and states no
+  // from that key, each row digesting the rows above it so a reader can check the history entry by entry.
+  // Without one, the manifest carries the single key this process stands on and states no
   // window at all, which is what every deployment before the journal served and what a reader answers as
   // "this document declares no epochs" rather than as a key that has always been the key.
   //
@@ -1770,13 +1943,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
     keys:
       journal === undefined
         ? [{ kid: toHex(deployment.key.kid), alg: 'Ed25519', publicKey: toBase64Url(deployment.key.publicKey) }]
-        : journal.entries.map((entry: EpochJournalEntry) => ({
-            kid: entry.kid,
-            alg: 'Ed25519',
-            publicKey: entry.publicKey,
-            epk: entry.epk,
-            validFrom: entry.validFrom,
-          })),
+        : journaledKeys(journal.entries),
     models: deployment.models.map((model) => ({ id: model.id, wts: toHex(model.wts) })),
     meas: { tee: deployment.tee, m: toHex(deployment.measurement) },
   };
@@ -1804,6 +1971,8 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
 
   async function issue(args: {
     id: string;
+    /** The completion this receipt is filed for, so the filing can hand back the claim that stood for it. */
+    request: FastifyRequest;
     identity: PayloadIdentity;
     responseHash: Uint8Array;
     framing: FramedItemStamps;
@@ -1869,6 +2038,9 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
     // How long this stays fetchable is the store's decision, so the gateway hands over the
     // timestamp the decision is made from rather than making it here.
     await receipts.put(args.id, issueReceipt(payload, deployment.key), iat);
+    // The receipt is in the set the guard reads from here, so the claim that stood for it is spent:
+    // held any longer it would bill this one completion to the bound twice.
+    releaseIntakeReservation(args.request);
   }
 
   // The document, in whichever of the two shapes this deployment is able to produce.
@@ -2144,6 +2316,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       const framing = stampedBufferedItem(stamp, response.contentType, sent);
       await issue({
         id: receiptId,
+        request,
         identity,
         responseHash: sha256(sent),
         framing,
@@ -2289,6 +2462,7 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
       // Sign the whole prepared sequence before its completion signal is observable.
       await issue({
         id,
+        request,
         identity,
         responseHash: new Uint8Array(hasher.digest()),
         // Read after every outgoing frame is prepared, including the mark and terminal tail.
@@ -2333,5 +2507,6 @@ export function buildGateway(options: GatewayOptions): GatewayInstance {
   return Object.assign(app, {
     scopeCheckedRoutes: (): string[] => [...checkedPaths].sort(),
     residentBodyBytes: (): number => residentBodies.residentBytes,
+    intakeReservations: (): number => intakeReservations,
   });
 }

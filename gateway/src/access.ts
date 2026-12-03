@@ -671,6 +671,11 @@ export function deriveReceiptNamespaceKey(seed: Uint8Array): Uint8Array {
 /**
  * The minting and the checking half of one rule, held by the gateway that serves the receipts. One
  * instance per process, built from the deployment the receipts are signed with.
+ *
+ * Because the key is derived from the seed rather than stored beside the ids, retiring the seed retires the
+ * namespace with it: a successor built on a different seed computes a different tag for every credential in
+ * the file, and refuses every id the retired seed minted at the tag check, whatever its store holds. The
+ * refusal, and what a holder of an old receipt is told by it, is section 4.7 of `docs/receipt-spec.md`.
  */
 export class ReceiptNamespace {
   private readonly key: Uint8Array;

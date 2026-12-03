@@ -32,11 +32,13 @@ import { ReceiptError } from './errors.js';
  * `dataLines` split and the event walk in `gateway/src/upstream.ts`, which meter the usage a completion
  * carried, and `frameLineSpans` in this package, which names the span `mk.d` digests, each break a line
  * at a carriage return as well as at a line feed, so a stream framed either way gives all of them the
- * same frames. `gateway/src/marking.ts` reads them from the other end: its `sentinelStart` steps back over
- * a trailing carriage return before it compares, so `data: [DONE]\r` is the sentinel there, here, and to a
- * client holding the bytes. The agreement is not a claim in a comment either, it is a table:
- * `gateway/test/response-frame-readers.test.ts` feeds one body through all four and states what each one
- * concludes about it.
+ * same frames. The client in `packages/sdk/src/client.ts` reads them through `ResponseItemWalk` itself
+ * rather than restating a rule of its own, so a stream framed in bare carriage returns yields the customer
+ * the chunks the receipt names rather than a refusal. `gateway/src/marking.ts` reads them from the other
+ * end: its `sentinelStart` steps back over a trailing carriage return before it compares, so
+ * `data: [DONE]\r` is the sentinel there, here, and to a client holding the bytes. The agreement is not a
+ * claim in a comment either, it is a table: `gateway/test/response-frame-readers.test.ts` feeds one body
+ * through all four and states what each one concludes about it.
  *
  * What is left between them is a difference of question and not of reading. This file walks lines, so it
  * attests a `data:` frame whose event was never dispatched, including the last frame of a body that ends
@@ -144,19 +146,33 @@ export function frameResponse(contentType: string, body: Uint8Array): ResponseIt
 }
 
 /**
- * The reading both readers of these bytes take, walked once.
+ * The reading every reader of these bytes takes, walked once.
  *
  * One response's frames, as its bytes arrive: the walk holds back whatever no line ending has closed, ends
  * a line at a carriage return, a line feed, or that pair together, lifts the payload out of each `data:`
  * line it ends, passes the one framing space, hands back the sentinel as the terminator it is, and reads
  * what the buffer still holds as the last line the response sent. What is *kept* of a framed item is not
  * the walk's business: `take` is called with the item's bytes and the walk counts the item, which is the
- * whole difference between the two readers built on it. That is deliberate. A reader that answered the same
+ * whole difference between the readers built on it. That is deliberate. A reader that answered the same
  * response differently from the published one would put two stories about one byte string inside one
  * document, and the difference the estate cannot afford is between bytes, not between two widths of the
  * same walk.
+ *
+ * It is exported because a live reader needs the boundary and not the answer. `ResponseItemFramer` and
+ * `ResponseItemDigestFramer` both withhold their items until `finish()`, which is the right shape for a
+ * process that has the whole response in hand and the wrong one for a caller that yields chunks as they
+ * arrive: `packages/sdk/src/client.ts` feeds this walk each read of a streamed completion's body and yields
+ * the item it was handed, so the chunks a customer prints are framed by the rule their receipt attests.
+ *
+ * `take` is handed a view of the bytes as they stand, valid for the call and for nothing after it: the walk
+ * keeps no copy of what it has already framed, and the fragment it holds back is re-copied when the next
+ * chunk arrives, so a reader that keeps an item keeps its own copy, which is what `ResponseItemFramer`
+ * does and what the SDK's decode-then-yield does by handing the text on.
+ *
+ * `reader` is the name the refusal of a late chunk quotes, so that the sentence sends a caller to the
+ * class it should have taken rather than to whichever of the two this walk happens to serve.
  */
-class ResponseItemWalk {
+export class ResponseItemWalk {
   // Assigned in the constructor rather than declared as parameter properties, because the offline replay
   // runs this file through Node's built-in type stripping, which refuses that shorthand outright.
   private readonly streamed: boolean;
@@ -181,8 +197,8 @@ class ResponseItemWalk {
   /**
    * Take the next piece of the response, framing what of it is complete and holding the rest back.
    *
-   * Refused once the answer has been read, which is the enforcement of one reader per response for both
-   * readers built here: the framing a response produced is a statement about the bytes that produced it,
+   * Refused once the answer has been read, which is the enforcement of one reader per response for every
+   * reader built on it: the framing a response produced is a statement about the bytes that produced it,
    * and a chunk of the next response's bytes belongs to a reading nobody has taken yet.
    */
   feed(chunk: Uint8Array): void {

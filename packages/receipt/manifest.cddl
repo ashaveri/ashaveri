@@ -62,18 +62,35 @@ Ashaveri-Manifest-Protected-Header = {
 ; The manifest's parser is open. A member `v: 1` does not name is read as nothing and dropped, at the
 ; top level and inside each entry of `keys`, which is deliberate and is what makes the key epoch
 ; windows an addition rather than a new version: a deployment can publish which key held which epoch
-; and from when, and a client that predates those two members goes on parsing the same document it
-; parsed before and enforces no epoch, exactly as it enforced none until they arrived. A receipt
+; and from when, and which epochs came before it, and a client that predates `epk`, `validFrom` and
+; `prev` goes on parsing the same document it parsed before and enforces no epoch, exactly as it
+; enforced none until they arrived. A receipt
 ; payload closes, and the two documents part ways for one reason. A payload is evidence about one
 ; response and a silent extra member in it would be a claim a reader never checked, while a manifest
 ; is a deployment's own current statement about itself and the only way it can grow without every
 ; client updating in step is for a reader to be permitted to leave what it does not know alone.
 ;
 ; The epoch members, named here so the container and the document it carries can be read together:
-; each entry of `keys` either carries both `epk` and `validFrom` or carries neither, all entries agree
-; which of the two shapes they have, an `epk` appearing on two entries names the same `validFrom`
-; twice, and epochs ascend in the order their starts do. `validFrom` is unix seconds, the first instant
-; a deployment accepts signatures from that epoch, and the last is the start of the next epoch up,
-; open-ended for the highest one published. The window is half-open in the same direction the pack's
-; span is: a receipt stamped at exactly a successor's start belongs to the successor.
+; each entry of `keys` either carries all of `epk`, `validFrom` and `prev` or carries none of the
+; three, all entries agree which of the two shapes they have, an `epk` appearing on two entries names
+; the same `validFrom` twice, and epochs ascend in the order their starts do. `validFrom` is unix
+; seconds, the first instant a deployment accepts signatures from that epoch, and the last is the
+; start of the next epoch up, open-ended for the highest one published. The window is half-open in the
+; same direction the pack's span is: a receipt stamped at exactly a successor's start belongs to the
+; successor.
+;
+; `prev` is what turns the list above into a chain a reader can check entry by entry, and it is the one
+; member whose bytes are fixed here as well as in section 4.4, because two implementations that render
+; it differently disagree about every history. It is lowercase hex sha256 over `JSON.stringify` of an
+; array holding one object per declared entry above this one, in published order, each object carrying
+; exactly `kid`, `publicKey`, `epk` and `validFrom` in that order and nothing else: no `alg`, which the
+; rule above pins, and no `prev`, which names the position rather than being an input to it. The first
+; entry of a history states the digest of no entries at all, which is sha256 over the two characters
+; `[]` and is the constant
+;
+;     4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+;
+; written out in section 4.4 and pinned by `layout.genesisPrev` in the published suite. An entry naming
+; no epoch states no digest either, and a reader recomputes every position from the rows it holds: a
+; history that stops reproducing is refused, and nothing about it is adopted.
 ; ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ import {
   policyFromManifest,
   type AshaveriCredential,
 } from '../src/index.js';
+import { TEST_STREAM_LIMITS } from './mock-gateway.js';
 
 // This suite has to reach a listening socket rather than Fastify's in-process injector, so it cannot
 // use the gateway test harness. One credential stands in for whatever `--credentials-path` would
@@ -43,7 +44,7 @@ const MESSAGES = [{ role: 'user', content: 'hello ashaveri' }];
 
 describe('sdk against a signerd --mock gateway', () => {
   it('verifies a non-streaming completion end to end', async () => {
-    const client = new AshaveriClient({ baseUrl: base, credential });
+    const client = new AshaveriClient({ streamLimits: TEST_STREAM_LIMITS, baseUrl: base, credential });
     const { completion, receipt } = await client.chat.completions.create({ messages: MESSAGES });
     expect(completion.object).toBe('chat.completion');
     expect(completion.model).toBe('mock-model-1');
@@ -58,7 +59,7 @@ describe('sdk against a signerd --mock gateway', () => {
   });
 
   it('verifies a streaming completion end to end', async () => {
-    const client = new AshaveriClient({ baseUrl: base, credential });
+    const client = new AshaveriClient({ streamLimits: TEST_STREAM_LIMITS, baseUrl: base, credential });
     const stream = await client.chat.completions.stream({ messages: MESSAGES });
     const chunks = [];
     for await (const chunk of stream) {
@@ -78,6 +79,7 @@ describe('sdk against a signerd --mock gateway', () => {
   it('accepts the deployment in receipt mode with a policy built from its manifest', async () => {
     const manifest = parseManifest(await (await signedFetch(`${base}/deployment-manifest`)).json());
     const client = new AshaveriClient({
+      streamLimits: TEST_STREAM_LIMITS,
       baseUrl: base,
       credential,
       verify: 'receipt',
@@ -91,6 +93,7 @@ describe('sdk against a signerd --mock gateway', () => {
   it('refuses the mock deployment in strict mode: it attests no hardware', async () => {
     const manifest = parseManifest(await (await signedFetch(`${base}/deployment-manifest`)).json());
     const client = new AshaveriClient({
+      streamLimits: TEST_STREAM_LIMITS,
       baseUrl: base,
       credential,
       verify: 'strict',
@@ -111,7 +114,7 @@ describe('sdk against a signerd --mock gateway', () => {
       }
       return response;
     };
-    const client = new AshaveriClient({ baseUrl: base, credential, fetch: mitm });
+    const client = new AshaveriClient({ streamLimits: TEST_STREAM_LIMITS, baseUrl: base, credential, fetch: mitm });
     await expect(client.chat.completions.create({ messages: MESSAGES })).rejects.toMatchObject({
       code: 'RESPONSE_HASH_MISMATCH',
     });

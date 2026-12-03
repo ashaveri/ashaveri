@@ -10,6 +10,7 @@ export type {
   ChatCompletionUsage,
   ChunkStream,
   CompletionResult,
+  StreamLimits,
   VerificationOutcome,
   VerifyMode,
 } from './client.js';
