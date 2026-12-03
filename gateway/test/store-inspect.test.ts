@@ -6,13 +6,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  decodeReceipt,
-  hashRequest,
-  issueReceipt,
-  signingKeyFromSeed,
-  type ReceiptPayloadV1,
-} from '@ashaveri/receipt';
+import { decodeReceipt } from '@ashaveri/receipt';
 import {
   HOST_CLOCK_SOURCE,
   inspectFileReceiptStore,
@@ -33,6 +27,7 @@ import {
   type TrimEvent,
 } from '../src/store.js';
 import { noteSpawn, spawnCeilingForCalls } from './support/spawn-budget.js';
+import { receiptStampedBy } from './helpers.js';
 
 /**
  * An inspection of a receipt store directory, by a reader that has no way to write one.
@@ -199,13 +194,13 @@ const RECORDED_WRITE_CALLS = [
 ];
 
 /**
- * One synthetic issuer, and the receipts it signs. Every record these cases carry is a document this
- * build's decoder reads, because a walk over a copy states each record's own disclosure and reads it
- * off the payload; bytes no decoder admits are their own case below, not an accident of the fixture.
- * The disclosure names a source that is not this machine's clock, which is the pair a carried copy
- * has to keep apart: the stamping source travelled inside the record, the reading machine is here.
+ * The clocks and bounds the receipts below disclose. Every record these cases carry is a document this
+ * build's decoder reads and is signed by `receiptStampedBy` in `helpers.ts`, because a walk over a copy
+ * states each record's own disclosure and reads it off the payload; bytes no decoder admits are their own
+ * case below, not an accident of the fixture. The disclosure names a source that is not this machine's
+ * clock, which is the pair a carried copy has to keep apart: the stamping source travelled inside the
+ * record, the reading machine is here.
  */
-const fixtureKey = signingKeyFromSeed(hashRequest(Buffer.from('store-inspect:fixture')));
 const STAMPING_SOURCE = 'stratum clock';
 /** The second clock a mixed log discloses, so one record's name cannot stand in for the other's. */
 const OTHER_STAMPING_SOURCE = 'harbour clock';
@@ -215,26 +210,8 @@ const DISCLOSED_BOUND = 3;
 /** The other record's disclosed bound, so a carried one is a number the record never stated. */
 const OTHER_DISCLOSED_BOUND = 7;
 
-function issuedUnder(iat: number, name: string, uncertaintySeconds: number): Uint8Array {
-  const digest = hashRequest(Buffer.from(`store-inspect:${String(iat)}`));
-  const payload: ReceiptPayloadV1 = {
-    v: 1, iss: 'inspect-fixture', ins: 'copy-under-test', epk: 0, iat,
-    nce: new Uint8Array(16), req: digest, res: digest, mdl: 'inspect-model', wts: digest,
-    meas: { tee: 'software', m: digest },
-    att: { d: digest, ts: iat, url: 'mock://inspect-fixture' }, tok: { p: 1, c: 1 },
-    mk: { sch: 'none', d: hashRequest(new Uint8Array()) },
-    sd: { name, uncertaintySeconds },
-    cva: {
-      collateral: { presence: 'not-taken-in', reason: 'synthetic fixture' },
-      validity: { presence: 'not-taken-in', reason: 'synthetic fixture' },
-    },
-    itm: [{ t: iat, d: digest }],
-  };
-  return issueReceipt(payload, fixtureKey);
-}
-
 function issuedReceipt(iat: number): Uint8Array {
-  return issuedUnder(iat, STAMPING_SOURCE, DISCLOSED_BOUND);
+  return receiptStampedBy({ name: STAMPING_SOURCE, uncertaintySeconds: DISCLOSED_BOUND }, iat);
 }
 
 const RECEIPT = issuedReceipt(STAMP);
@@ -938,8 +915,11 @@ describe('an inspection that cannot write', () => {
     // still states its own disclosure, the pair differ from each other, and neither is this machine's
     // clock, which the copy has no way to have travelled with. The bounds differ too, so the number the
     // walk holds back is each record's own rather than the first one's.
-    const early = issuedUnder(STAMP, STAMPING_SOURCE, DISCLOSED_BOUND);
-    const late = issuedUnder(STAMP + 60, OTHER_STAMPING_SOURCE, OTHER_DISCLOSED_BOUND);
+    const early = receiptStampedBy({ name: STAMPING_SOURCE, uncertaintySeconds: DISCLOSED_BOUND }, STAMP);
+    const late = receiptStampedBy(
+      { name: OTHER_STAMPING_SOURCE, uncertaintySeconds: OTHER_DISCLOSED_BOUND },
+      STAMP + 60,
+    );
     const { log } = await sealedLogOf([
       ['rcpt_first', early, STAMP],
       ['rcpt_second', late, STAMP + 60],
@@ -1121,6 +1101,12 @@ describe('an inspection that cannot write', () => {
     expect((seen.refusal as Error).message, 'the refusal names the record an operator has to go and read').toContain(
       'rcpt_blind',
     );
+    // Which reader declined is half of the sentence an operator acts on: a copy handed over is not a store
+    // that lost one of its own records, and this handle cannot write a byte to either.
+    expect(
+      (seen.refusal as Error).message,
+      'the refusal does not say an inspection declined, so it reads as the answer of a live store',
+    ).toContain('so an inspection of this copy can state no claim');
     expect(DECODER_REFUSAL, 'the fixture bytes state no decoder refusal, so there is no reason to carry').not.toBeNull();
     expect(
       (seen.refusal as Error).message,

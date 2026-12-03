@@ -2,11 +2,14 @@ import { writeFile, utimes } from 'node:fs/promises';
 import {
   EMPTY_BODY_SHA256_HEX,
   POP_NONCE_BYTES,
+  hashRequest,
+  issueReceipt,
   sha256Hex,
   signPopAuthorization,
   signingKeyFromSeed,
   toBase64Url,
   type PopFields,
+  type ReceiptPayloadV1,
 } from '@ashaveri/receipt';
 import { buildGateway, type GatewayInstance, type GatewayOptions } from '../src/server.js';
 import {
@@ -19,7 +22,7 @@ import {
   type Scope,
 } from '../src/access.js';
 import { openMemoryAccessLog, type AccessLog, type MemoryAccessLog } from '../src/aclog.js';
-import { type TimeSource } from '../src/store.js';
+import { type StampDeclaration, type TimeSource } from '../src/store.js';
 import { sha256 } from '../src/digest.js';
 
 export const CLOCK_SECONDS = 1_772_000_000;
@@ -43,6 +46,42 @@ export function fixedClock(read: () => number, uncertaintySeconds: number | null
  */
 export async function storeGoesQuiet(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 400));
+}
+
+/** The issuer of every fixture receipt: one synthetic key, held by no deployment. */
+const receiptKey = signingKeyFromSeed(hashRequest(Buffer.from('test-helpers:receipt-fixture')));
+
+/**
+ * One receipt carrying one disclosure about the clock its stamp came from.
+ *
+ * A store states beside each served record the source that record's payload discloses, and refuses to
+ * state one for a record no decoder of this build reads, so a fixture that walks a served range owes the
+ * store bytes with a disclosure inside them. A filler pattern is not such a payload: it is a record whose
+ * own source nobody knows, which is a case of its own rather than a stand-in for any receipt.
+ *
+ * The disclosure is handed in rather than derived from a clock the process holds, because the state a
+ * rotated deployment is in has no other shape: a record has to state a source this process never read,
+ * and a case that opens its store on the same source passes the pair it holds. The instant inside the
+ * payload is passed apart from the stamp the store files the record under, so a case can age a stamp
+ * without moving the second the disclosure is measured from.
+ */
+export function receiptStampedBy(stamped: StampDeclaration, iat: number): Uint8Array {
+  const { name, uncertaintySeconds } = stamped;
+  const digest = hashRequest(Buffer.from(`test-helpers:receipt:${String(iat)}:${name}`));
+  const payload: ReceiptPayloadV1 = {
+    v: 1, iss: 'fixture-issuer', ins: 'fixture-instance', epk: 0, iat,
+    nce: new Uint8Array(16), req: digest, res: digest, mdl: 'fixture-model', wts: digest,
+    meas: { tee: 'software', m: digest },
+    att: { d: digest, ts: iat, url: 'mock://fixture' }, tok: { p: 1, c: 1 },
+    mk: { sch: 'none', d: hashRequest(new Uint8Array()) },
+    sd: { name, uncertaintySeconds },
+    cva: {
+      collateral: { presence: 'not-taken-in', reason: 'synthetic fixture' },
+      validity: { presence: 'not-taken-in', reason: 'synthetic fixture' },
+    },
+    itm: [{ t: iat, d: digest }],
+  };
+  return issueReceipt(payload, receiptKey);
 }
 
 /**

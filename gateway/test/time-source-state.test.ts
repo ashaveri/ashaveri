@@ -23,7 +23,7 @@ import {
   TimeSourceStateError,
   type TimeSourceStateHandle,
 } from '../src/time-source-state.js';
-import { generated, harness, type Harness } from './helpers.js';
+import { generated, harness, receiptStampedBy, type Harness } from './helpers.js';
 import { noteSpawn, spawnCeilingForCalls } from './support/spawn-budget.js';
 
 /**
@@ -543,7 +543,7 @@ describe('what the cached source answers between reads', () => {
     const handle = await openFixture(path, { mono: monotonicFixture() });
     const stamp = handle.source.nowSeconds();
     const store: ReceiptStore = openMemoryReceiptStore({ retention: { time: handle.source } });
-    await store.put('rcpt_01', Uint8Array.from([1, 2, 3]), stamp);
+    await store.put('rcpt_01', receiptStampedBy(handle.source, stamp), stamp);
     // The same two fields `declarationOf` puts into a payload's `sd`, read off the store that filed the record.
     expect(store.timeSource()).toEqual({ name: SOURCE, uncertaintySeconds: 12 });
     const seen: number[] = [];

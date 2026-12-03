@@ -558,10 +558,12 @@ export interface StoredReceipt {
 
 /**
  * A stamp's source, as that source is stated: a name, and how far its readings can be from the instants
- * they name. A live store states the one it reads; a walk over a carried copy states the one each
- * record's payload discloses, which is the same two fields read from a different witness. Null is not a
- * small bound. It says nobody measured, and every report that carries it has to say so rather than let
- * the absence read as accuracy.
+ * they name. `timeSource()` states the pair for a live store, from the source its configuration names. A
+ * served record states the pair its own payload discloses, which is the witness that outlives a rotated
+ * time source and the only one a carried copy holds. An inspection of a copy states that record's name
+ * and no width, because the copy carries no reading of the source a bound would be measured on. Null is
+ * not a small bound. It says nobody measured, and every report that carries it has to say so rather than
+ * let the absence read as accuracy.
  */
 export interface StampDeclaration {
   readonly name: string;
@@ -580,11 +582,13 @@ export interface StampDeclaration {
  * for": the stamp is further from both edges than the source's own resolution, so no reading of that
  * source could have put the record elsewhere. `at-edge` says the nearest edge is inside what the source
  * can resolve, so the record may or may not belong to the span and nothing in the store can say which.
- * `bound-unknown` says no bound of the source stands behind an edge verdict here: the source was never
- * measured, which is the shipped case, or the record reached the reader inside a carried copy whose
- * walk names the stamping source off the payload and holds no live reading of it to weigh an edge
- * against. Either way this is neither of the two states above, and it is never reported as a satisfied
- * claim.
+ * `bound-unknown` says no bound stands behind an edge verdict here, and which witness was missing is a
+ * different sentence on each arm. A served record disclosing no measurement answers with it, because the
+ * claim is written from the record and the shipped source discloses none, so a stamp taken under it is
+ * weighed against nothing. An inspection of a carried copy answers with it for every record, a stated
+ * bound or none, because that walk names the stamping source off a payload and holds no live reading of
+ * it to weigh an edge against. Either way this is neither of the two states above, and it is never
+ * reported as a satisfied claim.
  */
 export type WindowClaim =
   | { readonly state: 'inside-window'; readonly stamped: StampDeclaration }
@@ -800,6 +804,29 @@ export interface ReceiptStoreReader {
    *
    * The set is the store's retained set intersected with the interval, whatever the serving bound is:
    * the bound sizes a walk's working set and does not choose which receipts a caller is told about.
+   *
+   * Two clock questions are settled on this path and they have different witnesses, so a reader is
+   * better off not conflating them. Whether a record is named at all is the store's own reading of its
+   * clock: the retained set is cut by the instant this opening's source reads and by the age and count
+   * bounds it was configured with, and neither cut weighs a stamp against a declared width, so a record
+   * this store keeps is named whatever its payload says about where its stamp came from.
+   *
+   * What the claim beside a named record states depends on which of the three readers answers, and the
+   * three say different things on purpose. The file engine and the memory engine are the two live arms:
+   * each carries the source the record's payload discloses and weighs the nearer edge against the width
+   * that same disclosure states, so a store that rotated its time source serves the earlier records under
+   * the clock they were stamped from rather than under the one now configured. The handle
+   * `inspectFileReceiptStore` hands back is the third answer: it states the name a record carries and
+   * declines the width, because a copy holds no live reading of that source to weigh an edge against, so
+   * its claim is `bound-unknown` with a null bound even where the record states one.
+   *
+   * A name beside a record that differs from what `timeSource()` answers is what a healthy rotation looks
+   * like on the two live arms, and neither of them reconciles it. The handle an inspection hands back
+   * answers no `timeSource()` at all, which is why its claim states a name and declines a width.
+   *
+   * A record whose payload this build cannot decode stops the walk naming it, after the records proved on
+   * the way there have been handed over: a claim has no honest source to state for a stamp no reader can
+   * open, and the configured clock is not one that record was read from.
    */
   range(from: number, to: number): AsyncIterable<StoredReceipt>;
 
@@ -994,13 +1021,16 @@ export interface ReceiptStore extends ReceiptStoreReader {
   /**
    * The source this store reads, as it was declared when the store opened.
    *
-   * A stamp is this source's claim, so whoever needs the bound a record was issued under asks the store
-   * and reads it beside the record. It cannot travel inside the record: the framing in section 5.2 of
-   * `docs/receipt-spec.md` has no byte for a source's uncertainty, those bytes are published as
-   * conformance vectors, and a bound belongs to the store's declaration rather than to the signed
-   * payload. The period a bounded receipt record carries is a different thing and has its own byte: it
-   * states how long the record is kept, which is the store's decision about that record, and never how
-   * far the stamp on it can be from the instant it names.
+   * Two witnesses state where a stamp's instant came from, and this member is the deployment's half of
+   * the pair rather than the record's. The signed payload carries the other: section 5.2 of
+   * `docs/receipt-spec.md` states that the payload holds the source and its bound beside the instant in
+   * `sd`, so the pair a served claim is written from is read out of the record's own bytes, and a
+   * `range()` walk needs nothing handed to it beside them. This member answers what the opening was
+   * configured to read: the instant that ages the retained set, and the width an opening weighs a held
+   * window against. Where the two differ, this deployment changed its clock after a stamp was taken, and
+   * neither answer corrects the other. The period a bounded receipt record carries is a third thing and
+   * has its own byte: it states how long the record is kept, which is the store's decision about that
+   * record, and never how far the stamp on it can be from the instant it names.
    */
   timeSource(): StampDeclaration;
 
@@ -3571,7 +3601,16 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
                   const receipt = read.bytes[at];
                   // Retired by retention while this walk ran, which the window has already said it kept.
                   if (receipt !== null && receipt !== undefined) {
-                    yield { id, iat: where.iat, receipt, claim: windowClaim(source, where.iat, from, to) };
+                    // The window is this store's, and the stamp inside it is the issuance's: the claim is
+                    // built from what the record states, so a rotated time source renames no stamp that
+                    // came before it. Membership above was decided by this opening's own clock reading and
+                    // its age and count bounds, which read no disclosure.
+                    yield {
+                      id,
+                      iat: where.iat,
+                      receipt,
+                      claim: windowClaim(servedSourceOf(receipt, id), where.iat, from, to),
+                    };
                   }
                 }
                 // The walk stops at the record it could not check, after the records it proved on the way
@@ -3625,33 +3664,77 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
 }
 
 /**
+ * The disclosure one record carries about the clock its stamp came from, or the refusal that names the
+ * record these bytes are filed under.
+ *
+ * `answerer` is the half of the sentence that says who is declining, because two readers take a stamp's
+ * source out of the same bytes for two different callers: a handle over a carried copy reports a log it
+ * cannot complete, and a store answers a query it was asked to serve. What both refuse is one act, stating
+ * a claim for a record whose own statement of its source they could not read.
+ */
+function stampDisclosureOf(receipt: Uint8Array, id: string, answerer: string): StampDeclaration {
+  try {
+    return decodeReceipt(receipt).payload.sd;
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(
+      `record ${id} carries bytes this build cannot read a stamp source from, so ${answerer} can state no ` +
+        `claim for it rather than borrow one: ${reason}`,
+    );
+  }
+}
+
+/**
  * The source one record states it was stamped from, read off the bytes the caller is about to hold.
  *
  * `sd` is the issuance's own disclosure of where its `iat` came from, and a carried copy keeps that
  * answer inside each record while it keeps none of the reading deployment's configuration, so the
  * source beside a stamp on this path is the stamp's own. The view reaches `windowClaim` with a null
  * bound: the disclosure states what the source said of itself where it was read, which is not a bound
- * this inspection can weigh a window edge against, so the walk answers `bound-unknown` and the reading
- * function is never reached. A payload this build's decoder refuses stops the walk at the record that
- * carries it, naming it, rather than answering for it with a clock the record never saw: `get` still
- * hands a caller those bytes, and the scan that settled the held set reads frames rather than payloads.
+ * this inspection can weigh a window edge against, so the walk answers `bound-unknown`. That function
+ * takes a name and a bound and reads no clock, so the reading member here is reached by nothing this
+ * build does: it refuses as a guard against a later caller that weighed an edge off a copy, and not as a
+ * branch of this walk. A payload this build's decoder refuses stops the walk at the record that carries
+ * it, naming it, rather than answering for it with a clock the record never saw: `get` still hands a
+ * caller those bytes, and the scan that settled the held set reads frames rather than payloads.
  */
 function stampedSourceOf(receipt: Uint8Array, id: string): TimeSource {
-  let name: string;
-  try {
-    name = decodeReceipt(receipt).payload.sd.name;
-  } catch (cause) {
-    const reason = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(
-      `record ${id} carries bytes this build cannot read a stamp source from, so an inspection of this ` +
-        `copy can state no claim for it rather than borrow one: ${reason}`,
-    );
-  }
   return {
-    name,
+    name: stampDisclosureOf(receipt, id, 'an inspection of this copy').name,
     uncertaintySeconds: null,
     nowSeconds: () => {
       throw new Error(`record ${id} states the source it was stamped from: an inspection reads no clock beside it`);
+    },
+  };
+}
+
+/**
+ * The source one served record states it was stamped from, in both of the two fields a claim needs.
+ *
+ * A window claim names a source and weighs the nearer edge against that source's declared width, so both
+ * halves come from the record the claim travels beside. Read from this opening's configuration instead,
+ * a store whose time source was rotated after a stamp was taken states a clock that never made it and
+ * weighs the edge against a width that record never declared. What the configuration does decide is
+ * untouched here: this opening's own clock reading, together with its age and count bounds, chooses the
+ * served set, and `timeSource()` still answers what this deployment reads. A claim whose `stamped` names
+ * a source apart from that is the expected shape of a store that outlived a rotation rather than a
+ * disagreement to reconcile.
+ *
+ * The width is the issuance's statement of how far its source can stand from the instants it names, which
+ * is what an edge verdict here is weighed against: a record disclosing no measurement gives
+ * `bound-unknown`, and one disclosing a bound gives the same arithmetic a live reading of that source
+ * would. Nothing on this path reads a clock beside a record, so the reading member of the view is a guard
+ * against a later caller rather than a branch this build answers. A payload this build's decoder refuses
+ * stops the walk naming the record, after the records proved on the way there have been handed over,
+ * because the alternative is a claim resting on a clock this record was never read from.
+ */
+function servedSourceOf(receipt: Uint8Array, id: string): TimeSource {
+  const stated = stampDisclosureOf(receipt, id, 'this store');
+  return {
+    name: stated.name,
+    uncertaintySeconds: stated.uncertaintySeconds,
+    nowSeconds: () => {
+      throw new Error(`record ${id} states the source it was stamped from: a served claim reads no clock beside it`);
     },
   };
 }
@@ -3990,7 +4073,10 @@ export function openMemoryReceiptStore(options: {
                 id,
                 iat: where.iat,
                 receipt: where.receipt,
-                claim: windowClaim(source, where.iat, from, to),
+                // The same rule the durable engine serves under: the interval was matched against this
+                // opening's own clock reading and its age and count bounds, and the claim beside the
+                // record is written from the record.
+                claim: windowClaim(servedSourceOf(where.receipt, id), where.iat, from, to),
               };
             }
           }

@@ -5,6 +5,7 @@ import { appendFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  HOST_CLOCK_SOURCE,
   openFileReceiptStore,
   readReceiptStoreCheckpoint,
   RECEIPT_OWNER_FILE,
@@ -14,7 +15,7 @@ import {
   type ReceiptRecordKind,
   type ReceiptRetention,
 } from '../src/store.js';
-import { fixedClock, storeGoesQuiet } from './helpers.js';
+import { fixedClock, receiptStampedBy, storeGoesQuiet } from './helpers.js';
 
 /**
  * The disposable sidecar index a durable receipt store keeps beside `receipts.log`, and the checkpoint
@@ -31,11 +32,20 @@ import { fixedClock, storeGoesQuiet } from './helpers.js';
  * each other about a byte neither was told to write.
  */
 
-const RECEIPT = Uint8Array.from(Array.from({ length: 64 }, (_, i) => (i * 7) % 256));
-const OTHER_RECEIPT = Uint8Array.from(Array.from({ length: 48 }, (_, i) => (i * 11) % 256));
-/** Receipt bytes one away from `RECEIPT` at every byte, so a replacement file holds equal frames. */
-const FOREIGN = Uint8Array.from(RECEIPT, (byte) => (byte + 1) % 256);
+/** The instant every record here is filed at, and the disclosure each one states about its stamp. */
 const STAMP = 1_780_000_000;
+/**
+ * The receipts these fixtures file, sixty seconds apart so a walk can tell them by their bytes.
+ *
+ * They are signed documents and not a filler pattern because a served range states each record's own
+ * stamping source and refuses to state one for bytes no decoder of this build reads, which is what every
+ * walk in `answer()` asks the store. The disclosure is the shipped fallback's, since no case here weighs a
+ * claim: the cases that do live beside the clock that decides them.
+ */
+const RECEIPT = receiptStampedBy(HOST_CLOCK_SOURCE, STAMP);
+const OTHER_RECEIPT = receiptStampedBy(HOST_CLOCK_SOURCE, STAMP + 60);
+/** A receipt of the same framed width as `RECEIPT`, so a replacement file holds equal frames. */
+const FOREIGN = receiptStampedBy(HOST_CLOCK_SOURCE, STAMP + 1);
 const IDS = ['rcpt_01', 'rcpt_02', 'rcpt_03'];
 /** A bounded store's configuration, and the one period every case below states in its records. */
 const BOUNDED: ReceiptRecordKind = { kind: 'bounded', boundSeconds: 300 };
@@ -454,6 +464,13 @@ describe('a sidecar that does not agree with the store file is discarded', () =>
     expect(readSidecar(await sidecarBytes(dir)).entries.map((entry) => entry.id)).toEqual(IDS);
     return dir;
   }
+
+  // The two cases below that rewrite a store file in place read a whole replacement rather than a short
+  // one, which holds only while `FOREIGN` is framed at `RECEIPT`'s width. A signed record one second away
+  // crosses a wider CBOR integer encoding at a stamp nobody chose, so the width is asserted and not assumed.
+  it('files its foreign receipt at the width the original one holds', () => {
+    expect(FOREIGN.length).toBe(RECEIPT.length);
+  });
 
   /** Every opening of the poisoned directory answers what the walk alone answers. */
   async function agreesWithWalk(dir: string): Promise<void> {
