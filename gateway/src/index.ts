@@ -145,6 +145,9 @@ export {
   MAX_ACCESS_FILE_BYTES,
   MINIMUM_RETENTION_DAYS,
   RETENTION_SWEEP_NAME,
+  // The reader goes out beside the writer because inspecting a log directory is a separate program's work,
+  // and one that could not name the type it was handed could not be checked against what a log answers.
+  inspectFileAccessLog,
   openFileAccessLog,
   openMemoryAccessLog,
   parseAccessLine,
@@ -152,13 +155,17 @@ export {
   type AccessLog,
   type AccessLogHold,
   type AccessLogOptions,
+  type AccessLogReader,
   type AccessRecord,
   type AccessWindow,
   type MemoryAccessLog,
 } from './aclog.js';
 // The journal family's name travels for the same reason: the erasure tool opens the undrained half
-// of the family from its own copy, and one test reads both copies from here.
+// of the family from its own copy, and one test reads both copies from here. The part reference goes out
+// beside it because an inspection hands that shape back by name, and a caller that could not spell it would
+// restate it, and a restated part drifts from the family the sweep matches with no compile error to say so.
 export { JOURNAL_PART_NAME } from './journal.js';
+export type { JournalPartRef } from './journal.js';
 // The one decision about a window and a stated period is part of the entry point because more than one
 // program configures a window, and a comparison written twice is one renamed constant away from answering
 // one pairing two ways. Whoever sets a bound has to be able to read the rule it is weighed against, in the

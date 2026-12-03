@@ -58,8 +58,14 @@ export interface JournalPartRef {
   seq: number;
 }
 
-export async function scanJournalPartNames(dir: string): Promise<JournalPartRef[]> {
-  const names = await readdir(dir).catch(whenNotFound<string[]>([]));
+/**
+ * The journal parts one listing names, ordered as a replay takes them.
+ *
+ * Read off names and nothing else, so a caller holding a listing of a volume gets the same family out of it that
+ * a caller asking for one does. Whether a volume that refuses a listing is forgiven is a question about the
+ * caller, not about the name shape, so it belongs to whoever took the listing rather than to this match.
+ */
+export function journalPartsNamed(names: Iterable<string>): JournalPartRef[] {
   const parts: JournalPartRef[] = [];
   for (const name of names) {
     const match = JOURNAL_PART_NAME.exec(name);
@@ -69,6 +75,16 @@ export async function scanJournalPartNames(dir: string): Promise<JournalPartRef[
     parts.push({ name, seq: Number(seq) });
   }
   return parts.sort((left, right) => left.seq - right.seq);
+}
+
+/**
+ * The journal parts of a volume, where a volume that is not there is read as holding none.
+ *
+ * The forgiveness belongs to the writer: a run that made this directory may conclude its journal is empty, and
+ * the parts it goes on to append are its own. A reading that made nothing asks for its own listing instead.
+ */
+export async function scanJournalPartNames(dir: string): Promise<JournalPartRef[]> {
+  return journalPartsNamed(await readdir(dir).catch(whenNotFound<string[]>([])));
 }
 
 export interface AccessJournal {
