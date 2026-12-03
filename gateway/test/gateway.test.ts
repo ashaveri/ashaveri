@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GatewayOptions } from '../src/server.js';
-import { openFileReceiptStore, openMemoryReceiptStore, type ReceiptStore } from '../src/store.js';
+import { openFileReceiptStore, openMemoryReceiptStore, type ReceiptStoreReader } from '../src/store.js';
 import { toBase64Url } from '../src/b64.js';
 import { decodeReceipt, hashRequest, signingKeyFromSeed, toHex } from '@ashaveri/receipt';
 import {
@@ -459,7 +459,7 @@ describe('the issuance clock', () => {
   }
 
   /** What the store filed a receipt under, read through its own half-open range. */
-  async function filed(store: ReceiptStore): Promise<{ id: string; iat: number }[]> {
+  async function filed(store: ReceiptStoreReader): Promise<{ id: string; iat: number }[]> {
     const seen: { id: string; iat: number }[] = [];
     for await (const item of store.range(0, 4_000_000_000)) {
       seen.push({ id: item.id, iat: item.iat });

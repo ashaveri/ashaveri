@@ -12,7 +12,7 @@ import {
   readingsApart,
   RECEIPT_STORE_FILE,
   type ReceiptRetention,
-  type ReceiptStore,
+  type ReceiptStoreReader,
   type RetainedWindow,
   type TimeSource,
   type WindowClaim,
@@ -66,7 +66,7 @@ function marginOf(iat: number, from: number, to: number): number {
   return Math.min(iat - from + 1, to - iat);
 }
 
-async function claimOf(store: ReceiptStore, from: number, to: number): Promise<WindowClaim> {
+async function claimOf(store: ReceiptStoreReader, from: number, to: number): Promise<WindowClaim> {
   const seen: WindowClaim[] = [];
   for await (const item of store.range(from, to)) {
     seen.push(item.claim);

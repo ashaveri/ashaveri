@@ -26,6 +26,7 @@ import {
   type ReceiptRetention,
   type ReceiptServing,
   type ReceiptStore,
+  type ReceiptStoreReader,
   type RetainedWindow
 } from '../src/store.js';
 import { RECEIPT_ID_CHARS } from '../src/access.js';
@@ -1921,7 +1922,7 @@ describe('the serving bound', () => {
   }
 
   /** Every receipt a walk over the whole store hands back, in the order it hands them back. */
-  async function walked(store: ReceiptStore): Promise<string[]> {
+  async function walked(store: ReceiptStoreReader): Promise<string[]> {
     const seen: string[] = [];
     for await (const item of store.range(0, 2_000_000_000)) {
       seen.push(item.id);
@@ -2159,7 +2160,7 @@ describe('a rewrite landing underneath a walk', () => {
   }
 
   /** Every receipt a walk hands over, id and bytes together, because the bytes are the claim here. */
-  async function served(store: ReceiptStore): Promise<{ id: string; receipt: Uint8Array }[]> {
+  async function served(store: ReceiptStoreReader): Promise<{ id: string; receipt: Uint8Array }[]> {
     const out: { id: string; receipt: Uint8Array }[] = [];
     for await (const item of store.range(0, 2_000_000_000)) {
       out.push({ id: item.id, receipt: item.receipt });
