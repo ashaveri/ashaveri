@@ -165,3 +165,15 @@ export { JOURNAL_PART_NAME } from './journal.js';
 // same source the run that refuses uses, so the function and the shape it returns are both handed out.
 export { decideDutyWindow } from './duty-window.js';
 export type { DutyWindowGap } from './duty-window.js';
+// The journal's reader is part of the entry point for the same reason the store's is: the program that explains
+// a deployment's keys to an operator is not the process that signs with them, so it needs the history without
+// the standing to extend it. One function takes the volume and names the file itself, which is what keeps a
+// second copy of that name away from whoever reads it, and the entry shape travels with it because an answer a
+// caller cannot spell is an answer it restates, and a restated entry drifts from the bytes the chain digests
+// with no compile error anywhere to say so. The opening is not added beside it, and the rule is one a reviewer
+// reads off the emitted declaration: the journal's own lines there name the reading function and the entry
+// shape and nothing that appends, which no wider claim about that file is meant to cover. Inside `src` the only
+// call of the opening is `recordEpochForRun`, which is the run that stands on a signing key and is meant to
+// extend a history it is qualified to sign.
+export { readEpochJournal } from './epoch-journal.js';
+export type { EpochJournalEntry } from './epoch-journal.js';
