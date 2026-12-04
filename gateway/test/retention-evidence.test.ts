@@ -35,17 +35,18 @@ import { fixedClock } from './helpers.js';
  *
  * The second and third blocks hold the door to what it owes the directory it reads and the document it hands
  * back. It is a reading of the operator's store rather than a second opening of it, so it writes neither a
- * claim nor a log nor an index nor a cut end, which a listing taken before and after a read is able to show.
- * That a directory still holds an index is a different answer from that a reading believes it, and the last
- * pair here drives both arms over one set of bytes: a carried copy holds the same log, the same index and the
- * same names, and answers under another file number, which is the term the index is believed on. The pair
+ * claim nor a log nor an index nor a cut end. The case that holds that sentence reads through a directory
+ * carried by copy off the store this file wrote, and asks the listing, the log's length and the bytes of both
+ * store files before and after one reading, so the sentence is witnessed on a copy and not on the volume that
+ * made it. That a directory still holds an index is a different answer from that a reading believes it, and the
+ * last pair here drives both arms over one set of bytes: a carried copy holds the same log, the same index and
+ * the same names, and answers under another file number, which is the term the index is believed on. The pair
  * keeps the door's sentence about reading an index it would not write from being read as a promise that a
  * deployment keeping one is always seen to keep one. The deployment's durability bound is not carried into any
- * walk either: the window the evidence states is the
- * volume's held set, which is wider than what a bounded deployment serves, and the bound is named beside it so
- * that difference is stated rather than silently read as the deployment's own keeping. Where the caller gave
- * the reader neither a period nor a count, the evidence says so itself, because a span read from a file nobody
- * bounded is not the deployment's own duty.
+ * walk either: the window the evidence states is the volume's held set, which is wider than what a bounded
+ * deployment serves, and the bound is named beside it so that difference is stated rather than silently read as
+ * the deployment's own keeping. Where the caller gave the reader neither a period nor a count, the evidence
+ * says so itself, because a span read from a file nobody bounded is not the deployment's own duty.
  */
 
 const RECEIPT = Uint8Array.from(Array.from({ length: 64 }, (_, i) => (i * 7) % 256));
@@ -228,45 +229,87 @@ describe('what the door owes the directory it reads', () => {
   });
 
   /**
-   * The one directory an operator brings to a reading: a log whose last append never finished, the index
-   * that log earned, and no claim, because the claim names a process on the volume it came from.
+   * The one directory an operator brings to a reading: a recursive copy of a store this file wrote, a log whose
+   * last append never finished, the index that log earned, and no claim, because the claim names a process on
+   * the volume it came from.
    *
-   * The claim is removed rather than never written because every fixture opening here writes one, and a
-   * door handed a directory that already holds its own claim would be asked to leave a file it found.
+   * The crossing is the point of the helper. Every byte and every name of the writer's directory arrives in the
+   * copy, the residue past the last whole record among them, and only the claim is taken back out: an opening
+   * this file ran wrote it, and a door handed a directory that already holds a claim would be asked to leave a
+   * file it found rather than one it wrote. The two digests returned are the source's own, read before the
+   * crossing, so the case below can tell a copy that carried these bytes from a copy that carried others. What
+   * no copy brings across is the number the volume happens to have for the log, and that number is a term the
+   * index states, so a reading taken through the copy is answered without a checkpoint.
    */
-  async function carriedCopy(dir: string): Promise<{ readonly log: string; readonly bytes: Buffer; readonly digest: string }> {
+  async function carriedCopy(dir: string): Promise<{
+    readonly dir: string;
+    readonly log: string;
+    readonly index: string;
+    readonly bytes: Buffer;
+    readonly digest: string;
+    readonly indexDigest: string;
+  }> {
     await fileWith(dir, IDS, false);
-    const log = join(dir, RECEIPT_STORE_FILE);
-    await appendFile(log, RESIDUE);
-    const bytes = await readFile(log);
-    const digest = createHash('sha256').update(bytes).digest('hex');
-    await rm(join(dir, RECEIPT_OWNER_FILE));
-    return { log, bytes, digest };
+    const sourceLog = join(dir, RECEIPT_STORE_FILE);
+    await appendFile(sourceLog, RESIDUE);
+    const bytes = await readFile(sourceLog);
+    const sourceIndex = await readFile(join(dir, RECEIPT_SIDECAR_FILE));
+    const carried = join(await emptyDir(), 'carried');
+    await cp(dir, carried, { recursive: true });
+    await rm(join(carried, RECEIPT_OWNER_FILE), { force: true });
+    return {
+      dir: carried,
+      log: join(carried, RECEIPT_STORE_FILE),
+      index: join(carried, RECEIPT_SIDECAR_FILE),
+      bytes,
+      digest: createHash('sha256').update(bytes).digest('hex'),
+      indexDigest: createHash('sha256').update(sourceIndex).digest('hex'),
+    };
   }
 
   it('leaves a carried directory exactly as it found it', async () => {
-    // An opening answers a directory's questions by writing to it: it takes the claim beside the log, and it
-    // cuts whatever will not chain off the end. Both are right for the process that means to append, and
-    // both are answers about a store this door is not going to become, so the listing and the log's own
-    // bytes are asked about here, before and after one reading.
+    // An opening answers a directory's questions by writing to it: it takes the claim beside the log, it cuts
+    // whatever will not chain off the end, and it rewrites the index it had to re-derive. Each of those is
+    // right for the process that means to append, and each is an answer about a store this door is not going to
+    // become, so the listing, the log's length and the bytes of both files are asked about here, before and
+    // after one reading taken through the carried directory rather than the one this file wrote.
     const dir = await emptyDir();
     const carried = await carriedCopy(dir);
-    const before = await listing(dir);
+    const before = await listing(carried.dir);
+    expect(
+      before,
+      'the copy arrived holding something other than the log and the index the writer left',
+    ).toEqual([RECEIPT_STORE_FILE, RECEIPT_SIDECAR_FILE]);
+    expect(
+      createHash('sha256').update(await readFile(carried.log)).digest('hex'),
+      'the copy carried other log bytes than the ones the writer left',
+    ).toBe(carried.digest);
+    expect(
+      createHash('sha256').update(await readFile(carried.index)).digest('hex'),
+      'the copy carried no index under the name this reader asks for, so this case holds nothing to leave',
+    ).toBe(carried.indexDigest);
 
-    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
+    const evidence = await readRetentionEvidence({ dir: carried.dir, ...DECLARATION });
 
-    expect(await listing(dir), 'the reading wrote a claim into the directory it came to look at').toEqual(before);
+    expect(await listing(carried.dir), 'the reading wrote a claim into the directory it came to look at').toEqual(before);
     expect((await stat(carried.log)).size, 'the reading cut the unfinished record off the end of the log').toBe(carried.bytes.length);
     expect(
       createHash('sha256').update(await readFile(carried.log)).digest('hex'),
       'the reading left other bytes on the log than the ones it read',
     ).toBe(carried.digest);
+    expect(
+      createHash('sha256').update(await readFile(carried.index)).digest('hex'),
+      'the reading rewrote the index that crossed into the copy',
+    ).toBe(carried.indexDigest);
 
-    // What the residue costs is a count, not a rewrite: the sealed records are answered, the unfinished
-    // bytes are neither served nor counted, and the checkpoint the index already states reaches the
-    // coverage without the door earning one.
+    // What the residue costs is a count, not a rewrite: the sealed records are answered and the unfinished
+    // bytes are neither served nor counted. The index crossed whole and is still not believed, because it names
+    // the number the source's volume had for its own log, so the coverage states the span the copy's records
+    // support and the checkpoint the writer earned stays in the directory that earned it.
     expect(evidence.retained).toEqual({ from: STAMP, to: STAMP + 120, count: IDS.length });
-    expect(evidence.coverage.checkpoints).toHaveLength(1);
+    expect(evidence.coverage.checkpoints).toEqual([]);
+    expect(evidence.coverage.observedHead).toBeNull();
+    expect(evidence.coverage.span).not.toBeNull();
   });
 
   it('asks a directory that holds no log to stay without one', async () => {

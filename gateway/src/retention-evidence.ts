@@ -54,9 +54,8 @@ import {
  * kept one: a copy can carry its index under the very name this reader asks for and still be answered no
  * checkpoint, and the reader leaves that index where it found it, byte for byte. Third, where the caller gave
  * the reader neither a period nor a count, the evidence says so of itself, so that a span nobody bounded cannot
- * read outward as the deployment's own duty. That statement
- * rides beside the scope and the coverage rather than inside the scope, whose members and version belong to the
- * published document and not to this reader.
+ * read outward as the deployment's own duty. That statement rides beside the scope and the coverage rather than
+ * inside the scope, whose members and version belong to the published document and not to this reader.
  */
 
 /** An inclusive range of intake sequences, or of unix seconds for a period and a span. */
