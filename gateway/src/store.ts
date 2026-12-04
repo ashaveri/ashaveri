@@ -115,8 +115,8 @@ const KIND_TRIM = 1;
  * tolerated and reported. `KIND_TRIM` markers are not a mixture and are not counted as a kind of
  * receipt record: a trim is the store's own bookkeeping about a prefix it retired, it addresses no
  * receipt, and it is refused for sitting anywhere but at the front of the file for reasons that have
- * nothing to do with which receipt kind the store runs. That is why the check below compares a record's
- * kind against the kind this store writes and never asks how many distinct kinds it has met: the second
+ * nothing to do with which receipt kind the reading was made under. That is why the check below compares a
+ * record's kind against that kind and never asks how many distinct kinds it has met: the second
  * reading would have to remember which trims it passed to keep a retirement out of the tally, and a
  * rule that depends on what a scan happened to see first is an accident of ordering rather than a rule.
  */
@@ -468,7 +468,7 @@ export const MINIMUM_RETENTION_SECONDS = 184 * 24 * 60 * 60;
  * Which kind of receipt record a store appends, and the period the bounded kind states in every one of
  * them.
  *
- * The two arms are the two questions a reader of a store file can be answered, and one reading cannot
+ * The two arms are the two answers a reader of a store file can be given, and one reading cannot
  * carry both. `{ kind: 'receipt' }` writes the layout that has always been published: a record whose
  * payload is the receipt bytes and which states nothing about how long it is kept. `{ kind: 'bounded',
  * boundSeconds }` writes the same frame with the period ahead of the receipt bytes, so the answer to
@@ -644,18 +644,19 @@ function windowClaim(source: TimeSource, iat: number, from: number, to: number):
  * was opened with cannot both be honoured at the traffic the file has already carried. It says which
  * bound is short and by how much, and it is refused at the opening rather than left for whoever reads
  * the shortfall out of the retained window afterwards.
- * `STORE_RECEIPT_KIND_MISMATCH` is about a file and a configuration that do not belong to each other:
- * the log holds a receipt record of a kind this store does not write, so its payload is not the receipt
- * and its retention is not the one the store states. Refused at the reading, at the record where the
- * disagreement first shows, because the mixture is the state where the deployment's retention answer
- * stops being readable off the artifact.
+ * `STORE_RECEIPT_KIND_MISMATCH` is about a file and a configuration that do not belong to each other: the log
+ * holds a receipt record of a kind the reading was not made under, so its payload is not the receipt the
+ * reading was made for and a period read out of it belongs to the other kind. Refused at the reading, at
+ * the record where the disagreement first shows, because the mixture is the state where the deployment's
+ * retention answer stops being readable off the artifact.
  * `RECORD_BOUND_OUT_OF_RANGE` and `RECORD_BOUND_REDUNDANT` are both about the one number a bounded
  * record states, and they are kept apart because the operator's fix is different for each: one is a
  * number no 4 byte field can hold, the other is a number at or above the store's own durability window,
  * which is what retires the record, so the file drops it no later than the instant the record claims to
  * still be kept and a bound stated that way could never be seen to bind. The first is refused for the
- * same reason `RECORD_STAMP_OUT_OF_RANGE` is: a value the layout cannot state is not a value the store
- * can be believed for, and a saturating write would publish a period nobody chose.
+ * same reason `RECORD_STAMP_OUT_OF_RANGE` is: a value the layout cannot state is not a value a reading
+ * of these bytes can be believed for, and on either arm that appends, a saturating write would publish a
+ * period nobody chose.
  * `STORE_DIRECTORY_OWNED` and `STORE_OWNER_UNCLEAR` are both about the directory rather than about a
  * byte in it, and they are kept apart because the operator's road out is different for each. The first
  * names a holder the caller can see is running: two processes appending to one log fork the chain, so
@@ -874,10 +875,11 @@ export interface ReceiptStoreReader {
  *
  * The accounts are not added to each other anywhere. `held` is what this reading found chained in the
  * file, `served` is one entry per compaction the file wrote down, and the three names of
- * `undeterminable` are what no byte of a copy can say. Section 5.3 of `docs/receipt-spec.md` already
- * refuses the sum for a manifest's `retained.count` and `retired.byAge` on the same ground this shape
- * does: a store that gave receipts back and a store that never held them are two states a deployment
- * answers for differently, and one integer across both is a figure nobody can weigh against a volume.
+ * `undeterminable` are what no byte of a copy can say. Section 5.3 of `docs/receipt-spec.md` keeps a
+ * manifest's `retained` and `retired` apart as two members for the same reason this shape does: one states
+ * what the store holds and the other what left, so a store that gave receipts back and a store that never
+ * held them are two states a deployment answers for differently, and one integer across both is a figure
+ * nobody can weigh against a volume.
  */
 export interface StoreInspection {
   /**
@@ -1036,9 +1038,9 @@ export interface ReceiptStore extends ReceiptStoreReader {
    * The source this store reads, as it was declared when the store opened.
    *
    * Two witnesses state where a stamp's instant came from, and this member is the deployment's half of
-   * the pair rather than the record's. The signed payload carries the other: section 5.2 of
-   * `docs/receipt-spec.md` states that the payload holds the source and its bound beside the instant in
-   * `sd`, so the pair a served claim is written from is read out of the record's own bytes, and a
+   * the pair rather than the record's. The signed payload carries the other: section 3's member table in
+   * `docs/receipt-spec.md` states `sd` as where the issuance instant came from and what that source declares
+   * about itself, so the pair a served claim is written from is read out of the record's own bytes, and a
    * `range()` walk needs nothing handed to it beside them. This member answers what the opening was
    * configured to read: the instant that ages the retained set, and the width an opening weighs a held
    * window against. Where the two differ, this deployment changed its clock after a stamp was taken, and
@@ -1117,8 +1119,9 @@ function kindSentence(kindByte: number, boundSeconds: number | null): string {
 }
 
 /**
- * What this store's configuration says it writes, in the same sentence a record's bytes are given. A
- * refusal states both sides because one of the two is wrong and the file cannot say which: name only the
+ * What the reading was made under, in the same sentence a record's bytes are given. Both readers reach this
+ * sentence, so it names no actor: an opening states the kind it appends, an inspection the kind its caller named.
+ * A refusal states both sides because one of the two is wrong and the file cannot say which: name only the
  * record and an operator goes looking for an edit in the log, name only the configuration and they go
  * looking in their own config.
  */
@@ -1297,10 +1300,11 @@ interface Scan {
   readonly records: Map<string, Location>;
   readonly trims: TrimEvent[];
   /**
-   * The kind of receipt record the store running this scan writes, which is the kind every receipt
-   * record in its file has to state. Carried on the scan rather than re-derived from what the scan has
-   * met, because the refusal is about the configuration and the byte, not about which record a reader
-   * happened to reach first: a trim record is not one of the two kinds and is not counted against this.
+   * The kind of receipt record this scan was made under, which on the writing arm is the kind the store
+   * appends and every receipt record in its file has to state. Carried on the scan rather than re-derived
+   * from what the scan has met, because the refusal is about the configuration and the byte, not about
+   * which record a reader happened to reach first: a trim record is not one of the two kinds and is not
+   * counted against this.
    */
   readonly receiptKind: ReceiptRecordKind;
   /** What the next receipt has to name as its predecessor: the newest seam while the run lasts, then a digest. */
@@ -1398,14 +1402,14 @@ function chainStateOf(state: StoreState): ChainState {
  * where the file holds it, not by where the buffer this scan was handed starts.
  *
  * From the first byte the chain has three rules and they are checked here, nowhere else: a receipt
- * record is of the kind this store writes, a receipt names the digest of the record the chain runs
+ * record is of the kind the reading was made under, a receipt names the digest of the record the chain runs
  * through, and a trim names the digest of the record physically in front of it. All three are checked
  * against what the bytes say, so a hole in the middle of the chain, an edited digest and a log holding
  * two kinds of receipt record are refusals rather than a shorter history or a payload read from the
  * wrong offset.
  */
 function parseRecords(bytes: Buffer, base: number, scan: Scan, entries: CheckpointEntry[] | null): void {
-  // What this store writes, settled once: the configuration does not change record to record, and the
+  // The kind this walk was made under, settled once: it does not change record to record, and the
   // refusal below reads a record's kind against it rather than against whatever the scan has met.
   const writes = receiptKindByte(scan.receiptKind);
   const writesSentence = configuredKindSentence(scan.receiptKind);
@@ -1466,15 +1470,16 @@ function parseRecords(bytes: Buffer, base: number, scan: Scan, entries: Checkpoi
       const payloadBytes = payloadEnd - payloadStart;
       // How much of this record's payload belongs to the period it states rather than to the receipt,
       // read off the byte in the frame rather than off the configuration: this record's width is a fact
-      // about its own bytes, and the store that does not run this kind still has to know how wide the
+      // about its own bytes, and a walk made under the other kind still has to know how wide the
       // period it claims is before it can say whether the frame is telling the truth about itself.
       const boundBytes = boundBytesOf(kind);
       if (payloadBytes < boundBytes) {
         throw new StoreError('STORE_CHAIN_BROKEN', `receipt store chain is broken at byte ${position}: a bounded receipt record carries ${payloadBytes} payload bytes, which is fewer than the ${BOUND_BYTES} its own period needs`);
       }
-      // The kind is settled before the chain link, because a record this store does not run is not a
-      // record whose predecessor anything can interpret, and an operator told the file is broken when
-      // the file belongs to a different kind of store would go looking for an edit that never happened.
+      // The kind is settled before the chain link, because a record of the kind this walk was not made
+      // under is not a record whose predecessor anything can interpret, and an operator told the file is
+      // broken when the file belongs to a different kind of store would go looking for an edit that
+      // never happened.
       if (kind !== writes) {
         throw new StoreError(
           'STORE_RECEIPT_KIND_MISMATCH',
