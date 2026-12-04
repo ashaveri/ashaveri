@@ -87,7 +87,19 @@ export interface EvidenceExpectedHead {
   readonly reason: string | null;
 }
 
-/** The declared scope, copied from the deployment's request. */
+/**
+ * The declared scope, copied from the deployment's request.
+ *
+ * `checkpoint.eachCompletedBatch` is the schedule's own word, and a completed batch is a sealed block of the
+ * store's index: the run of records a sealing chains, whose witness is the checkpoint that sealing leaves behind.
+ * Sealing has two actors. The append path closes a block once `SIDECAR_BLOCK_RECORDS` entries stand pending, and
+ * every act that re-reads the log through `scan` writes the index whole, which is an opening and a compaction's
+ * re-scan after it moves the file over its own temp. So a sealed block is a batch whatever its length, since a
+ * re-scan of a store bounded below the block size seals one short run, and what is not a batch is the tail no
+ * sealing has reached: it carries no witness until some sealing leaves one, and none leaves one here, because this
+ * door writes nothing. The checkpoint this coverage reports is the one the index already holds, and an index a
+ * reading had widened would no longer be the state a writer left behind.
+ */
 export interface EvidenceScope {
   readonly subject: { readonly kind: 'deployment' | 'provider'; readonly id: string };
   readonly duty: { readonly article: '19(1)' | '19(2)' | '26(6)'; readonly requiredSeconds: number };
@@ -156,7 +168,7 @@ export interface RetentionEvidence {
 /** What a caller hands this reader: the directory to read and the scope the deployment declares about it. */
 export interface ReadRetentionEvidenceRequest {
   readonly dir: string;
-  /** The receipt record kind the store writes, so the checkpoint is read for the right log. */
+  /** The receipt record kind this reading is made under, so the checkpoint is read for the right log. */
   readonly receiptKind?: ReceiptRecordKind;
   /**
    * The deployment's durability bound, stated to the evidence rather than carried into an opening.

@@ -144,6 +144,20 @@ state is acceptable is a verifier's policy, reached beside the bound on the stam
 refusal it gives, and the payload carries no field for it because a producer that decides the standard is
 grading its own work.
 
+Three readings weigh that pair and they answer three questions. A claim served beside a record comes off the
+record: it carries that record's own `sd`, its name and its declared width together, so a deployment that
+rotated its clock after a stamp was taken states the source that record names rather than the one it reads
+now, and the width an edge verdict is measured against is the width the issuance declared about its own
+source. The deployment states the other half: `timeSource()` on either live arm answers the source that
+deployment was configured to read, which is the clock its retained set is cut by and the pair a caller on
+the issuance side hands over with the stamp. A copy answers a third way and declines one of the two fields:
+an inspection of one names the source each record discloses and states no width for it, even where that
+record states one, because the copy carries the issuance's disclosure and none of the deployment's
+configuration, and an edge weighed against a bound this reader never held would be a verdict about a
+deployment it never met. None of the three turns a count into another count: what a copy holds and what a
+deployment retired stand in separate members, the separation section 5.3 publishes as a manifest's
+`retained` and `retired` blocks, one naming what the store holds and the other what left.
+
 All integers are non-negative. Every one of them is a CBOR integer as well: the payload is decoded
 where no floating-point number may appear, at any depth, so a `tok.p` written as the float `128.0` and
 an `iat` written as the half-precision negative zero `f9 80 00` are malformed payloads (`BAD_PAYLOAD`)
@@ -1493,7 +1507,7 @@ beside the log, `receipts.log.owner` (`RECEIPT_OWNER_FILE` in the same module), 
 directory and carries no receipt byte. The claim is taken before the log is opened, because an opening prunes
 what has aged out and pruning is writing, so a second process finds the directory held rather than finding a
 log it has already moved: the refusal is `STORE_DIRECTORY_OWNED`, and it names the file it read and the holder
-it found there, by process id and by host. Where a claim is present and states no holder this process can
+it found there, by process id and by host. Where a claim is present and states no holder this opening can
 establish, the answer is `STORE_OWNER_UNCLEAR` rather than a takeover, because a claim overwritten on a guess
 is the same fork the claim exists to keep out, and that code's row in [error-codes.md](error-codes.md)
 enumerates what counts as no holder. A claim whose holder has exited on this host is taken over, with the
@@ -1643,10 +1657,12 @@ same frame: a `bounded` record's receipt begins four bytes behind where a `recei
 those four bytes are inside the digest the chain folds. One file holding both therefore has no single
 reading: which offset a record's receipt sits at, and how long that record says it is kept, would depend
 on which record a reader picked up. So a store's log holds receipt records of one kind, chosen when the
-store opens and stated in every record it appends, and an opening that meets a receipt record of the
-other kind refuses with `STORE_RECEIPT_KIND_MISMATCH`, naming that record's id and the byte its frame
+store opens and stated in every record it appends, and a reading that meets a receipt record of the other
+kind refuses with `STORE_RECEIPT_KIND_MISMATCH`: an opening under the kind it writes, an inspection of a
+carried copy under the kind its caller named, since a copy's reader files no record. The message names that
+record's id and the byte its frame
 starts at, which is where the disagreement first shows. The kind is settled before the predecessor link
-is checked, because a record of the kind this store does not run has no predecessor anything can
+is checked, because a record of the kind this reading was not made under has no predecessor anything can
 interpret, and an operator told the file is broken would hunt for an edit that never happened. A `trim`
 is not one of the two receipt kinds and never makes a mixture, and no rule about kinds turns on the
 order a scan met its records: a store reading a run of trims ahead of its receipts is reading one kind of
@@ -1766,11 +1782,12 @@ expected to reproduce all four:
 - `frame-length-too-short`: a `len` claiming fewer bytes than the header needs, so the reader stops at
   the size and never reaches the digest.
 
-A log holding a receipt record of the kind the store does not write raises the second of the two codes,
+A log holding a receipt record of the kind the reading was not made under raises the second of the two codes,
 `STORE_RECEIPT_KIND_MISMATCH`, and names the record's id beside its byte, because the mixture is a fact
 about one record and an operator has to be told which one the file does not run. Two images in
-`chain-v1.json` show the two ways a reading can disagree with a file, each row stating the receipt kind
-its opening writes: `bounded-record-in-a-receipt-log` is an unbounded file with one bounded record
+`chain-v1.json` show the two ways a reading can disagree with a file, one row stating the receipt kind its opening
+writes and the other stating none, so the refusal is the file's answer rather than a configuration's:
+`bounded-record-in-a-receipt-log` is an unbounded file with one bounded record
 appended behind it, refused for that appended record, and `receipt-log-opened-as-bounded` is a published
 unbounded file, byte for byte as the store that wrote it left it, read by an opening configured for the
 bounded kind and refused at its first record. The first is two files' bytes concatenated, so the record it
