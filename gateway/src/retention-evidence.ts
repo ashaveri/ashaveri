@@ -46,9 +46,15 @@ import {
  * away, that set is wider than what the deployment serves. The evidence names the bound it was handed rather
  * than leaving that difference to inference. It declines the sidecar index outright and still reads one the
  * volume holds, which are the two halves of owing a directory nothing: a reader has no member that writes an
- * index, so no ask could change either answer, and a deployment that keeps one is seen to keep it. Third,
- * where the caller gave the reader neither a period nor a count, the evidence says
- * so of itself, so that a span nobody bounded cannot read outward as the deployment's own duty. That statement
+ * index, so no ask could change either answer. Which of the two coverage shapes the evidence takes is the
+ * `present` member of what `readReceiptStoreCheckpoint` answers, and `present` states that an index was
+ * believed rather than that one was kept: one term of believing is that the index names the file number the
+ * log it speaks for answers under, so a copy carried off its volume states no checkpoint and the coverage
+ * falls back to a span. That refusal is about the number the index names and not about whether the volume
+ * kept one: a copy can carry its index under the very name this reader asks for and still be answered no
+ * checkpoint, and the reader leaves that index where it found it, byte for byte. Third, where the caller gave
+ * the reader neither a period nor a count, the evidence says so of itself, so that a span nobody bounded cannot
+ * read outward as the deployment's own duty. That statement
  * rides beside the scope and the coverage rather than inside the scope, whose members and version belong to the
  * published document and not to this reader.
  */
