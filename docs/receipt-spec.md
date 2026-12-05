@@ -1502,19 +1502,33 @@ each record's position and digest with a checkpoint naming how much of the log i
 opening reads the tail it has not seen instead of re-walking the bytes it has. Its header also names which
 receipt kind the records under it are, because an entry states a payload's width and nothing about the
 kind that width belongs to, and an index taken for records of the other kind would shave four bytes off
-every receipt served from it. That second file is an accelerator and nothing more: it is accepted only
-where it ties back to the log, which the opening checks
-by reading the prefix's trim records from the log and hashing the record the checkpoint ends on as though
+every receipt served from it. Since layout version 3 the same header states two more facts about the run
+beneath it, each of which no entry carries a witness of on its own: the chain head those records chain
+from, and the disclosure pair every one of them carries in its own payload, spelled as a name of no bytes
+when the sealing found the run mixed two sources or held a payload this build's decoder does not open. A
+served walk reads that pair off the header instead of opening each record to find it, which is why the
+pair sits where the kind and the identity already sit; a run no single pair covers costs its walk the
+per-record decode it paid before a header could state one, and nothing else. That second file is an
+accelerator and nothing more: it is accepted only where it ties back to the log, which the opening checks
+by reading the prefix's trim records from the log, weighing the head they state against the head the
+header binds its run to, and hashing the record the checkpoint ends on as though
 it were about to serve it, and it is discarded and rewritten from the log at any disagreement. It can be
 declined outright by `sidecarIndex: false`, and no byte of it enters the framing below. An inspection of a
-carried copy reports that second file without believing it: its answer carries an `index` member, stating
-`for-this-log` where the header declares the layout, the record kind and the log number this reading met,
-`for-another-file` where it declares anything else, an index whose bytes crossed unchanged from the volume
-that wrote it among them, `beside-no-log` where the copy holds that index and no log at all, so the number
-the header states belongs to a file this reading never met the number of, and `absent` where the directory
-answered a listing of itself and named no such entry. No figure beside that member is read from it: an index
+carried copy reports that second file without reading a figure out of it: its answer carries an `index`
+member, stating `for-this-log` where the header declares the layout, the record kind and the number this
+reading met the log under, `for-another-file` where it declares anything else, an index whose bytes
+crossed unchanged from the volume that wrote it among them, `beside-no-log` where the copy holds that
+index and no log at all, so there is neither a number to weigh nor a head to weigh a binding against, and
+`absent` where the directory answered a listing of itself and named no such entry. Those four words state
+a fact about naming and not a verdict on belief: the door that reads a checkpoint believes an index whose
+stated head is the head these bytes recompute, whichever file the bytes sit in, so a copy that carried the
+index and the chain with it keeps the witness its source earned. Where the binding matches no head the
+reading reached there is no word at all: the inspection refuses with `STORE_SIDECAR_SEAL_UNMATCHED`,
+naming the head the index binds to and the head this log states, and leaves the copy byte for byte as it
+arrived, because an inspection writes nothing, re-derives the whole chain to answer at all, and has no
+walk to fall back to. No figure beside that member is read from the index either way: an index
 is accepted by a reader that can chain the blocks beneath its header and re-hash the record its checkpoint
-ends on, and an inspection writes nothing and proves neither, so it names the witness and declines it. One
+ends on, and an inspection proves neither of those about records it does not serve. One
 listing of the directory is what both absences are owed: where the log is the file that is missing, the same
 listing that says so is the one the index answer reads, and a directory that answers no listing at all is
 refused for both files rather than answered for either. A third file

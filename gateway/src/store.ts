@@ -284,6 +284,10 @@ interface StoreState {
    * compares its handle against this before it takes any bytes, which is what lets one handle stand
    * where an open per record would otherwise be, and what lets a walk follow the file a compaction
    * moved into this path instead of refusing it. It is not a statement about the bytes: see `serialOf`.
+   * It is no longer what an index is believed for, either. The header states the chain head the records
+   * beneath it chain from, and a reading weighs that against the head the log recomputes to, which is a
+   * fact about content this number cannot carry and a copy does not lose: what is left here is which
+   * file the sealing had open, an allocator's answer that a transfer cannot move and no reader trusts.
    */
   identity: string;
   /** The position the next chained record takes, which is one past the last record ever written. */
@@ -960,13 +964,17 @@ export interface ReceiptStoreReader {
  * What one inspection says the bytes of a copy are, in three accounts kept apart on purpose.
  *
  * A report states what one handle did to a directory. This states what a directory holds, and every figure
- * in it is answered from the whole log rather than from anything the volume saved about it: the index beside
- * a log is a witness an inspection declines. One member is read off that saved state and decides no other:
- * `index` states which file sits beside the log and what that file's own header claims it speaks for. A
- * copy whose index still names this log, a copy whose index crossed from the volume that wrote it and
- * names the number that volume held, and a copy whose listing names no index at all are three answers
- * there and one answer in every figure beside it, because the witness a reading declines moves no number
- * it reports.
+ * in it is answered from the whole log rather than from anything the volume saved about it: no figure here
+ * is read out of the index beside that log. One member is read off that saved state and decides no other:
+ * `index` states which file the header names, and which chain it binds itself to, as two facts about bytes
+ * this reading neither wrote nor weighed a number against. It is not a verdict on whether the witness is
+ * believed. Belief belongs to the door that reads a checkpoint, and it rests on the head the header states
+ * agreeing with the head this log's own bytes recompute, which is why a copy whose index crossed unchanged
+ * from the volume that wrote it answers `for-another-file` about the file the header names and is still
+ * believed for its chain. The three quiet arms say what was met rather than what was trusted: this log's
+ * number, another file's number, and no log whose number to ask. Where the binding matches no head this
+ * reading reached, there is no arm, because the answer is a refusal naming the two heads: an inspection
+ * writes nothing, re-derives the whole chain to answer at all, and has no walk to fall back to.
  *
  * The accounts are not added to each other anywhere. `held` is what this reading found chained in the
  * file, `served` is one entry per compaction the file wrote down, and the three names of
