@@ -1072,19 +1072,22 @@ export interface StoreInspection {
    * file that listing names. `'absent'` carries the one witness `log` carries its own absence on, that the
    * directory answered a listing of itself and named no such entry. `'for-this-log'` states that a header
    * this reading met declares this layout, the record kind this reading was made under, and the number this
-   * volume carries for the log it read. `'for-another-file'` is every other header the reading met: one
-   * naming another file, one stating a version or a kind this build reads no entries for, one too short to
-   * state either. `'beside-no-log'` is a header that states this layout and this kind and has no log here
+   * volume carries for the log it read, and that the chain head it binds its run to is the head these bytes
+   * recompute. `'for-another-file'` is every other header the reading met: one naming another file while
+   * stating this copy's own chain, one stating a version or a kind this build reads no entries for, one too
+   * short to state either. `'beside-no-log'` is a header that states this layout and this kind and has no log here
    * to be weighed against: the copy holds the second file and not the first, so the number in that header is
    * a claim about a file this reading never met the number of. An entry the listing named and this reading
    * could not open or read is refused and names the errno, which is the same rule `log` states a mistake
    * under, and a directory that gave up no listing is refused the same way for both files at once.
    *
-   * Nothing in this answer is weighed against what the index says the log holds. Believing one takes
-   * chaining every block beneath this header and re-hashing the record its checkpoint ends on, which is
-   * what an opening holding the claim on the directory does and what a reading that writes no byte never
-   * will. So this member states that a witness sits here, and leaves what it witnesses to a reader that
-   * can complete the proof.
+   * Nothing in this answer is read out of what the index says the log holds. One thing is weighed against
+   * it: the head a version 3 header binds its run to, against the head this reading recomputes from the
+   * log's own bytes, and a binding that matches no head this copy reached is refused by name rather than
+   * answered with a word. Believing an index for its entries takes chaining every block beneath this header
+   * and re-hashing the record its checkpoint ends on, which is what an opening holding the claim on the
+   * directory does and what a reading that writes no byte never will. So this member states that a witness
+   * sits here, and leaves what it witnesses to a reader that can complete the proof.
    */
   readonly index: 'for-this-log' | 'for-another-file' | 'beside-no-log' | 'absent';
 
@@ -2060,7 +2063,7 @@ async function readCheckpoint(file: FileHandle, path: string, fileSize: number, 
   if (stated === null) {
     return null;
   }
-  const { headerEnd } = stated;
+  const { headerEnd, sealed } = stated;
   // Whether an index worth walking follows this header is a question about the blocks rather than about
   // the header, so the reader that walks them asks it. An inspection of a carried copy reads the header
   // and no block, and the two readers must not disagree about what a well-formed header is.
