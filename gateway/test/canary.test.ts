@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -18,6 +18,7 @@ import {
 } from '../src/aclog.js';
 import { buildGateway, type GatewayInstance } from '../src/server.js';
 import { generated } from './helpers.js';
+import { releaseVolumes } from './support/volume-release.js';
 
 /**
  * Two strings that must never be found in the log, one for each way a completion can be answered:
@@ -78,8 +79,12 @@ let dir: string;
 let log: AccessLog;
 let app: GatewayInstance;
 
+/** The volume this file drew, held from the moment it exists rather than from the end of a passing boot. */
+const swept: string[] = [];
+
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'ashaveri-canary-'));
+  swept.push(dir);
   log = await openFileAccessLog({ dir });
   app = buildGateway({
     access: new CredentialStore({ file: { version: 1, credentials: [KEY.record] } }),
@@ -88,9 +93,21 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await app.close();
-  await log.close();
-  await rm(dir, { recursive: true, force: true });
+  // Each hand-back stands on its own. A boot that never reached the gateway leaves `app` and `log` unset, and the
+  // error that answers then must not be the reason a directory stays on the volume, so the volume goes back
+  // before anything is reported, and every failure gathered is reported after it.
+  const faults: string[] = [];
+  const step = async (what: string, work: () => Promise<unknown>): Promise<void> => {
+    try {
+      await work();
+    } catch (error) {
+      faults.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  await step('the gateway did not close', () => app.close());
+  await step('the access log did not close', () => log.close());
+  await releaseVolumes(swept);
+  if (faults.length > 0) throw new Error(`canary teardown: ${faults.join('; ')}`);
 });
 
 /** Every byte the access parts wrote, read back off the volume rather than out of a test double. */
