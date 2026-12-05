@@ -292,7 +292,11 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    say(`drill: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+    const text = error instanceof Error ? error.message : String(error);
+    // A refusal arrives already written in this command's own voice, so it is
+    // printed as it stands. Anything else is a failure nobody wrote a sentence
+    // for, and its attribution and its frames are the evidence a reader needs.
+    say(text.startsWith('drill: ') ? text : `drill: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
     process.exitCode = 1;
   },
 );

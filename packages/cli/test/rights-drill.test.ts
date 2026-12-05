@@ -474,6 +474,33 @@ describe('the rights exercise drill', () => {
     expect(result.stderr).not.toContain('\n    at ');
   });
 
+  it('says a refused argument once, in the words the script chose, with no code frame', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    const result = spawnSync(process.execPath, [DRILL, '--bogus'], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout).toBe(1);
+    // Every refusal in this script is written with its own `drill: ` lead, so the
+    // handler that prints one adds nothing: a doubled prefix and a stack turn an
+    // operator's forgotten flag into what reads as a crash.
+    expect(result.stdout).toBe('drill: unexpected argument \'--bogus\'\n');
+    expect(result.stdout).not.toContain('Error:');
+    expect(result.stdout).not.toContain('\n    at ');
+  });
+
+  it('keeps the frame and the attribution for a failure no message was written for', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    // A name whose parent is a regular file reaches the record write with an errno
+    // no `drill:` sentence exists for, and that one is this script's defect to show.
+    const blocked = join(tempDir, 'not-a-directory');
+    writeFileSync(blocked, 'a file where a directory was asked for');
+    const result = spawnSync(process.execPath, [DRILL, '--only', '6', '--record', join(blocked, 'nested', 'record.json')], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout).toBe(1);
+    expect(result.stdout).toContain('drill: ');
+    expect(result.stdout).toMatch(/ENOTDIR|EEXIST|EPERM|ENOTFILE/u);
+    expect(result.stdout).toContain('\n    at ');
+  });
+
   it('runs one leg at a time and reports only that leg', { timeout: CEILING }, () => {
     const { status, record, stdout } = runDrill('one-leg', ['--only', '6']);
     expect(status, stdout).toBe(0);
