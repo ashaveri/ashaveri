@@ -39,6 +39,10 @@ import {
  * so a run that was not told where to file it refuses: a path the platform chose would be a path the
  * platform is free to clean. Nothing the run builds for itself is written inside the repository, and no
  * identity is a person's.
+ *
+ * The run hands that store back whatever its legs reported, and a store the volume will not give back is a
+ * failure of the run rather than a footnote: printed on stderr, named as the verdict on the screen, and
+ * answered with a non-zero exit, because evidence filed over a store nobody can re-take is not evidence.
  */
 
 /** What this run expects to be true of each leg, so a verdict that moved is a failure it reports. */
@@ -109,6 +113,19 @@ function parseArgs(argv: readonly string[]): Options {
 const say = (text: string): void => {
   process.stdout.write(`${text}\n`);
 };
+
+/**
+ * How the run gives its store back.
+ *
+ * `RELEASE_ATTEMPTS` is the number of asks, not of retries, because a removal that answers `force: true` for a
+ * directory already gone is a success: what is being waited out is a handle the platform has not finished
+ * closing, which lets go within a few hundred milliseconds or not at all. The wait is a timer rather than a
+ * spin, so a run on a loaded runner costs a child nothing it would not have spent anyway.
+ */
+const RELEASE_ATTEMPTS = 3;
+const RELEASE_WAIT_MS = 150;
+
+const wait = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms); });
 
 /**
  * The pause an operator asked for, and only where an operator is present.
@@ -203,88 +220,121 @@ async function main(argv: readonly string[]): Promise<number> {
   const here = fileURLToPath(new URL('.', import.meta.url));
   const cli = resolve(here, '../../dist/cli.js');
   const root = await mkdtemp(join(tmpdir(), 'ashaveri-rights-drill-'));
-  const startedAt = new Date();
-  const warnings: { code: string; message: string }[] = [];
-  process.on('warning', (warning) => {
-    warnings.push({ code: 'code' in warning ? String(warning.code) : warning.name, message: warning.message });
-  });
-  const run: Run = {
-    dir(name: string): string {
-      const dir = join(root, name);
-      mkdirSync(dir, { recursive: true });
-      return dir;
-    },
-    shipped(args: readonly string[]): Promise<ChildResult> {
-      return shipped(cli, args);
-    },
-  };
+  // The store belongs to the run rather than to its verdict. Two questions decide the exit status: did every
+  // leg report what the code did, and did the run get its volume back. A leg, the table or the record write
+  // that throws still hands the directory back here, so nothing an operator reads as a clean run can be
+  // resting on a store nobody has to give an account of.
+  let verdict = 1;
+  let stranded: string | null = null;
+  try {
+    const startedAt = new Date();
+    const warnings: { code: string; message: string }[] = [];
+    process.on('warning', (warning) => {
+      warnings.push({ code: 'code' in warning ? String(warning.code) : warning.name, message: warning.message });
+    });
+    const run: Run = {
+      dir(name: string): string {
+        const dir = join(root, name);
+        mkdirSync(dir, { recursive: true });
+        return dir;
+      },
+      shipped(args: readonly string[]): Promise<ChildResult> {
+        return shipped(cli, args);
+      },
+    };
 
-  say(`rights exercise drill, synthetic identities only, started ${startedAt.toISOString()}`);
-  say(`${hostLine()}`);
-  say(`temporary store: ${root}`);
+    say(`rights exercise drill, synthetic identities only, started ${startedAt.toISOString()}`);
+    say(`${hostLine()}`);
+    say(`temporary store: ${root}`);
 
-  const legs: LegOutcome[] = [];
-  for (const entry of ORDER) {
-    if (options.only !== null && !options.only.includes(entry.leg)) continue;
-    if (entry.pauseBefore.length > 0) await pauseIfAsked(options.step, entry.pauseBefore);
-    try {
-      legs.push(await entry.run(run));
-    } catch (error) {
-      legs.push({
-        leg: entry.leg,
-        name: entry.name,
-        built: LEGS.find((one) => one.leg === entry.leg)!.built,
-        verdict: 'NOT EXERCISED',
-        summary: 'the leg stopped before its observations were complete',
-        checks: [{ name: 'the leg completes', expect: 'no exception', observed: error instanceof Error ? error.message : String(error), passed: false }],
-        commands: [],
-        notes: [],
-        missing: [],
-      });
+    const legs: LegOutcome[] = [];
+    for (const entry of ORDER) {
+      if (options.only !== null && !options.only.includes(entry.leg)) continue;
+      if (entry.pauseBefore.length > 0) await pauseIfAsked(options.step, entry.pauseBefore);
+      try {
+        legs.push(await entry.run(run));
+      } catch (error) {
+        legs.push({
+          leg: entry.leg,
+          name: entry.name,
+          built: LEGS.find((one) => one.leg === entry.leg)!.built,
+          verdict: 'NOT EXERCISED',
+          summary: 'the leg stopped before its observations were complete',
+          checks: [{ name: 'the leg completes', expect: 'no exception', observed: error instanceof Error ? error.message : String(error), passed: false }],
+          commands: [],
+          notes: [],
+          missing: [],
+        });
+      }
+    }
+
+    const settled = legs.map((leg) => ({ ...leg, verdict: verdictOf(leg, (LEGS.find((one) => one.leg === leg.leg) ?? { built: leg.built }).built) }));
+    printTable(settled);
+
+    const finishedAt = new Date();
+    const counts = {
+      legs: settled.length,
+      exercised: settled.filter((one) => one.verdict === 'EXERCISED').length,
+      not_built: settled.filter((one) => one.verdict === 'NOT BUILT').length,
+      failed: settled.filter((one) => one.verdict === 'NOT EXERCISED').length,
+      checks: settled.reduce((sum, one) => sum + one.checks.length, 0),
+      checks_failed: settled.reduce((sum, one) => sum + one.checks.filter((each) => !each.passed).length, 0),
+    };
+    const missing = settled.flatMap((one) => one.missing);
+    await mkdir(join(recordPath, '..'), { recursive: true });
+    await writeFile(
+      recordPath,
+      `${JSON.stringify({
+        started: startedAt.toISOString(),
+        finished: finishedAt.toISOString(),
+        duration_ms: Math.round(finishedAt.getTime() - startedAt.getTime()),
+        host: hostLine(),
+        argv: [...argv],
+        store: options.keep ? root : `${root} (removed at the end of the run)`,
+        counts,
+        scope: 'Synthetic observations only. Quiesced erasure does not require coordinated erasure. Missing legs remain NOT BUILT; privacy and operations approval of a custody offer is separate.',
+        warnings,
+        legs: settled,
+        missing,
+      }, null, 2)}\n`,
+      'utf8',
+    );
+    say(counts.failed === 0 ? `verdict: every leg reported what the code did (${String(counts.exercised)} exercised, ${String(counts.not_built)} not built)` : `verdict: ${String(counts.failed)} leg(s) did not report as pinned`);
+    say(`record: ${recordPath}`);
+    verdict = counts.failed === 0 ? 0 : 1;
+  } finally {
+    if (!options.keep) {
+      // A handle the platform has not finished closing answers EBUSY or EPERM for a moment and then lets go,
+      // so the hand-back asks a few times before the run calls the store stranded. What is not waited out is
+      // an accident this command owns rather than the host's: the record filed above states that the store
+      // went, so a run that cannot make that true has filed evidence no one can re-take, and it says so on
+      // stderr, restates it as the verdict, and refuses to report a clean run.
+      let fault: unknown = null;
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          rmSync(root, { recursive: true, force: true });
+          fault = null;
+          break;
+        } catch (error) {
+          fault = error;
+          if (attempt >= RELEASE_ATTEMPTS) break;
+          await wait(RELEASE_WAIT_MS);
+        }
+      }
+      if (fault !== null) {
+        verdict = 1;
+        const code = typeof fault === 'object' && fault !== null && 'code' in fault ? `${String(fault.code)} ` : '';
+        stranded = `${code}${fault instanceof Error ? fault.message : String(fault)}`;
+      }
     }
   }
-
-  const settled = legs.map((leg) => ({ ...leg, verdict: verdictOf(leg, (LEGS.find((one) => one.leg === leg.leg) ?? { built: leg.built }).built) }));
-  printTable(settled);
-
-  const finishedAt = new Date();
-  const counts = {
-    legs: settled.length,
-    exercised: settled.filter((one) => one.verdict === 'EXERCISED').length,
-    not_built: settled.filter((one) => one.verdict === 'NOT BUILT').length,
-    failed: settled.filter((one) => one.verdict === 'NOT EXERCISED').length,
-    checks: settled.reduce((sum, one) => sum + one.checks.length, 0),
-    checks_failed: settled.reduce((sum, one) => sum + one.checks.filter((each) => !each.passed).length, 0),
-  };
-  const missing = settled.flatMap((one) => one.missing);
-  await mkdir(join(recordPath, '..'), { recursive: true });
-  await writeFile(
-    recordPath,
-    `${JSON.stringify({
-      started: startedAt.toISOString(),
-      finished: finishedAt.toISOString(),
-      duration_ms: Math.round(finishedAt.getTime() - startedAt.getTime()),
-      host: hostLine(),
-      argv: [...argv],
-      store: options.keep ? root : `${root} (removed at the end of the run)`,
-      counts,
-      scope: 'Synthetic observations only. Quiesced erasure does not require coordinated erasure. Missing legs remain NOT BUILT; privacy and operations approval of a custody offer is separate.',
-      warnings,
-      legs: settled,
-      missing,
-    }, null, 2)}\n`,
-    'utf8',
-  );
-  if (!options.keep) {
-    try {
-      rmSync(root, { recursive: true, force: true });
-    } catch (error) {
-      say(`store left on the volume: the run could not remove ${root}: ${error instanceof Error ? error.message : String(error)}`);
-    }
+  if (stranded !== null) {
+    // One line on the screen is what a reader of the run gets beside the exit status, which is what a caller
+    // that reads neither has to go on. The path is named because the directory is still there.
+    process.stderr.write(`store left on the volume: the run could not remove ${root}: ${stranded}\n`);
+    say(`verdict: the store this run drew is still on the volume at ${root}, and the record filed above says it was removed, so this run is a failure whatever its legs reported`);
   }
-  say(counts.failed === 0 ? `verdict: every leg reported what the code did (${String(counts.exercised)} exercised, ${String(counts.not_built)} not built)` : `verdict: ${String(counts.failed)} leg(s) did not report as pinned`);
-  say(`record: ${recordPath}`);
-  return counts.failed === 0 ? 0 : 1;
+  return verdict;
 }
 
 main(process.argv.slice(2)).then(

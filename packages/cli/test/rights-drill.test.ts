@@ -499,6 +499,48 @@ describe('the rights exercise drill', () => {
     expect(result.stdout).toContain('drill: ');
     expect(result.stdout).toMatch(/ENOTDIR|EEXIST|EPERM|ENOTFILE/u);
     expect(result.stdout).toContain('\n    at ');
+    // The throw this case drives sits between the drawing of the store and the statement that removed it, so
+    // it is the shape the hand-back exists for: a run that never filed its record still owes the volume it
+    // drew, and the store it printed is gone by the time the process answers.
+    const store = result.stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
+    expect(store, result.stdout).toBeDefined();
+    expect(existsSync(store ?? ''), `a drill whose record write threw left its store at ${String(store)}`).toBe(false);
+  });
+
+  it('refuses a clean verdict over a store the volume would not give back', { timeout: CEILING }, () => {
+    // Only the store root answers EBUSY. Every directory a leg builds sits inside it, so the legs report what
+    // the code did and nothing stands between this run and a clean one but the volume the drill drew itself.
+    const source = `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const real = fs.rmSync;
+      const drawn = /[\\\\/]ashaveri-rights-drill-[0-9A-Za-z]{6}$/;
+      fs.rmSync = (path, ...rest) => {
+        if (drawn.test(String(path))) {
+          throw Object.assign(new Error('resource busy or locked, rmSync'), { code: 'EBUSY' });
+        }
+        return real(path, ...rest);
+      };
+      syncBuiltinESMExports();
+    `;
+    const { status, stdout, stderr, record } = runInjectedDrill('stuck-store', 6, source);
+    const store = stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
+    expect(store, stdout).toBeDefined();
+    try {
+      expect(record.counts.failed, stdout).toBe(0);
+      // The record is filed before the hand-back is attempted, which is why it states the removal as a fact.
+      // Held here against a directory that is demonstrably still on the volume, that member is the reason a
+      // stranded store cannot ride out on a passing run: the evidence says something the host contradicts.
+      expect(record.store, JSON.stringify(record)).toBe(`${String(store)} (removed at the end of the run)`);
+      expect(existsSync(store ?? ''), 'the store was removed after all, so nothing here was stranded').toBe(true);
+      expect(stderr, `${stdout}\n${stderr}`).toContain(`store left on the volume: the run could not remove ${String(store)}`);
+      expect(stderr).toContain('EBUSY');
+      expect(stdout, `${stdout}\n${stderr}`).toContain('the store this run drew is still on the volume');
+      expect(status, `a drill that left its store on the volume reported a clean run:\n${stdout}\n${stderr}`).toBe(1);
+    } finally {
+      if (store !== undefined) rmSync(store, { recursive: true, force: true });
+    }
+    expect(existsSync(store ?? ''), 'the store this case stranded stayed behind').toBe(false);
   });
 
   it('runs one leg at a time and reports only that leg', { timeout: CEILING }, () => {
