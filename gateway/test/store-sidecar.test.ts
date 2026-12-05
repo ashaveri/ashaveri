@@ -530,10 +530,22 @@ describe('a sidecar that does not agree with the store file is discarded', () =>
     expect(await answer(dir, { ids: IDS })).toBe(truth);
   });
 
-  it('discards one naming a file the store file is not', { timeout: CASE_TIMEOUT }, async () => {
+  it('discards one whose header was edited, because the first block chains from those bytes', {
+    timeout: CASE_TIMEOUT,
+  }, async () => {
+    // Where this poison lands is the whole of the claim. The fixed header runs to byte 48, so byte 49 is
+    // inside the identity field and byte 10, the offset this case used while the header was nine bytes,
+    // sits inside the chain head the header states. Neither offset can decline an index for what it names:
+    // every byte of the header is inside the digest the first block chains from, so an edit anywhere in it
+    // is a broken block before it is anything else. The checkpoint answer below is that break, and the
+    // belief an index earns or loses on one header field is the other case's subject, stated apart from it.
     const dir = await prepared();
     expect(readSidecar(await sidecarBytes(dir)).identity).toBe(await serial(storeFile(dir)));
-    await poison(sidecarFile(dir), 10);
+    await poison(sidecarFile(dir), HEAD_BYTES + 1);
+    expect(
+      (await readReceiptStoreCheckpoint(dir)).present,
+      'an index whose header was edited was believed',
+    ).toBe(false);
     await agreesWithWalk(dir);
   });
 
@@ -678,6 +690,138 @@ describe('a sidecar that does not agree with the store file is discarded', () =>
         'rcpt_04',
         'rcpt_05',
       ]);
+    },
+  );
+});
+
+/**
+ * What one header field is worth to a reading, stated apart from the block that chains from it.
+ *
+ * The case above shows why these cases cannot be a byte flip: a header edit left standing declines at the
+ * first block's check and never reaches the terms an opening weighs an index on. Each case here restates one
+ * header field and recomputes every block check beneath it, so the index stays internally consistent and the
+ * answer belongs to that field alone.
+ */
+describe('an index is believed for the chain it states and not for the file it names', () => {
+  /** Three receipts filed by a store that kept its index, which is the state a header binds a run in. */
+  async function sealed(): Promise<string> {
+    const dir = await emptyDir();
+    await fileWith(dir, IDS);
+    expect(readSidecar(await sidecarBytes(dir)).entries.map((entry) => entry.id)).toEqual(IDS);
+    return dir;
+  }
+
+  /**
+   * Writes the sidecar `edit` left in the buffer, with each block check re-chained from the header it now
+   * holds. The entries, the checkpoint each block states and the store file are untouched, so the only
+   * thing a reading can object to is what the header says about these bytes.
+   */
+  async function resealed(dir: string, edit: (bytes: Buffer) => void): Promise<Buffer> {
+    const bytes = Buffer.from(await sidecarBytes(dir));
+    edit(bytes);
+    const headerEnd = HEAD_BYTES + bytes.readUInt16BE(7) + bytes.readUInt16BE(SOURCE_LEN_AT);
+    let previous = Buffer.from(sha256(bytes.subarray(0, headerEnd)));
+    let at = headerEnd;
+    while (at + 12 <= bytes.length) {
+      const count = bytes.readUInt32BE(at);
+      const bodyStart = at;
+      at += 12;
+      for (let i = 0; i < count; i++) {
+        at += 30 + bytes.readUInt16BE(at + 28) + 32;
+      }
+      previous = Buffer.from(sha256(Buffer.concat([previous, bytes.subarray(bodyStart, at)])));
+      previous.copy(bytes, at);
+      at += 32;
+    }
+    await writeFile(sidecarFile(dir), bytes);
+    return bytes;
+  }
+
+  it('believes an index naming a file the store file is not', { timeout: CASE_TIMEOUT }, async () => {
+    // The pair a header carries for its store file is which file the sealing had open, an allocator's
+    // answer a copy cannot carry and no reader trusts. Moved here on its own, with the head these entries
+    // chain from left stating this log's own, it is the one header field that decides nothing: a reading
+    // that weighed it, as it did before this layout, would decline and say nothing about the chain.
+    const dir = await sealed();
+    const before = readSidecar(await sidecarBytes(dir));
+    expect(before.identity).toBe(await serial(storeFile(dir)));
+
+    const named = Buffer.from(before.identity, 'utf8');
+    const other = `${before.identity.slice(0, -1)}${String(((Number(before.identity.slice(-1)) + 1) % 10))}`;
+    const bytes = await resealed(dir, (file) => {
+      Buffer.from(other, 'utf8').copy(file, HEAD_BYTES);
+    });
+    const stated = readSidecar(bytes);
+    expect(Buffer.byteLength(other)).toBe(named.length);
+    expect(stated.identity).toBe(other);
+    expect(stated.identity).not.toBe(await serial(storeFile(dir)));
+    expect(stated.sealHead).toBe(before.sealHead);
+    expect(stated.entries.map((entry) => entry.id)).toEqual(IDS);
+
+    expect(
+      (await readReceiptStoreCheckpoint(dir)).present,
+      'an opening declined an index for the file its header named',
+    ).toBe(true);
+    expect(await answer(dir, { ids: IDS })).toBe(await answer(dir, { declined: true, ids: IDS }));
+  });
+
+  it(
+    'walks the store file for an index binding its run to another chain, and states no checkpoint',
+    { timeout: CASE_TIMEOUT },
+    async () => {
+      // The term belief rests on, isolated: the blocks chain, the entries speak for these records, the
+      // layout and the kind and the name are all this build's, and the head the header binds the sealed run
+      // to belongs to another chain. What the opening answers is what a declined index has always cost, so
+      // the case states the answer rather than a refusal: the file walked, no checkpoint stated for the
+      // witness, and a re-derived index left behind stating the head these bytes recompute.
+      const dir = await sealed();
+      const bytes = await resealed(dir, (file) => {
+        file.writeUInt8((file[SEAL_HEAD_AT]! ^ 0xff) & 0xff, SEAL_HEAD_AT);
+      });
+      expect(readSidecar(bytes).sealHead).not.toBe('00'.repeat(32));
+      expect(
+        readSidecar(bytes).identity,
+        'the fixture moved a field besides the head it means to state',
+      ).toBe(await serial(storeFile(dir)));
+
+      expect(
+        (await readReceiptStoreCheckpoint(dir)).present,
+        'an index bound to another chain was believed',
+      ).toBe(false);
+      const truth = await answer(dir, { declined: true, ids: IDS });
+      expect(JSON.parse(truth).refused).toBeNull();
+      expect(await answer(dir, { ids: IDS })).toBe(truth);
+      expect(readSidecar(await sidecarBytes(dir)).sealHead).toBe('00'.repeat(32));
+      expect(
+        (await readReceiptStoreCheckpoint(dir)).present,
+        'the index the walk re-derived was not believed',
+      ).toBe(true);
+    },
+  );
+
+  it(
+    'walks the store file for an index stating a layout version this build does not read',
+    { timeout: CASE_TIMEOUT },
+    async () => {
+      // Version 2 stated no pair and no head, so it is refused as a layout rather than reinterpreted by a
+      // parser guessing at what an absent byte meant. Re-chaining the blocks is what makes this a case
+      // about the version check: the bytes underneath the refused field are a well formed index whose chain
+      // this log states, so widen the check and this index is believed on a head no version 2 sealing could
+      // have written. Refusing is not a dead end, and the last line is the repair.
+      const dir = await sealed();
+      const bytes = await resealed(dir, (file) => {
+        file.writeUInt16BE(SIDECAR_LAYOUT_VERSION - 1, 4);
+      });
+      expect(readSidecar(bytes).version).toBe(SIDECAR_LAYOUT_VERSION - 1);
+      expect(readSidecar(bytes).sealHead).toBe('00'.repeat(32));
+
+      expect(
+        (await readReceiptStoreCheckpoint(dir)).present,
+        'a header stating a layout this build refuses was believed',
+      ).toBe(false);
+      const truth = await answer(dir, { declined: true, ids: IDS });
+      expect(await answer(dir, { ids: IDS })).toBe(truth);
+      expect(readSidecar(await sidecarBytes(dir)).version).toBe(SIDECAR_LAYOUT_VERSION);
     },
   );
 });

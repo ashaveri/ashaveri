@@ -2490,6 +2490,46 @@ describe('what an inspection says about bytes it could not use', () => {
     },
   );
 
+  it(
+    'an index stating a layout version this build does not read is answered as another file',
+    { timeout: spawnCeilingForCalls(1, PROBE_DEADLINE_MS) + CASE_TIMEOUT },
+    async () => {
+      // The word for a header this reading has no layout for. The index arrived here from the store that
+      // sealed it, so its binding, its kind and both names are this copy's own, and the one byte moved is
+      // the version the header states for the bytes beneath it. An inspection reads a header and no block,
+      // so unlike the opening this refusal needs no chain re-computed around it: the answer is the arm
+      // word, and the copy is left exactly as it arrived.
+      const { dir, index } = await heldIndexDir();
+      const sealed = await driveMembers(
+        await inspected(dir),
+        ['rcpt_01', 'rcpt_02'],
+        STAMP - 1,
+        STAMP + 600,
+      );
+      expect(
+        sealed.inspection.index,
+        'the index this volume sealed does not answer as its own before the version moves',
+      ).toBe('for-this-log');
+      const listed = await listing(dir);
+
+      const retired = Buffer.from(index);
+      retired.writeUInt16BE(2, 4);
+      await writeFile(join(dir, RECEIPT_SIDECAR_FILE), retired);
+      const seen = await driveMembers(await inspected(dir), ['rcpt_01', 'rcpt_02'], STAMP - 1, STAMP + 600);
+      const record = watched();
+
+      expect(
+        seen.inspection.index,
+        'a version this build reads no layout for was answered as a header it weighed',
+      ).toBe('for-another-file');
+      expectNoWrites(record, dir, 'the log');
+      expect(await readFile(join(dir, RECEIPT_SIDECAR_FILE)), 'the reading rewrote the header it refused').toEqual(
+        retired,
+      );
+      expect(await listing(dir), 'the refused version moved an entry of the copy').toEqual(listed);
+    },
+  );
+
   it.runIf(symlinksBind)(
     'an index a listing named and no open can reach is refused at the open',
     { timeout: spawnCeilingForCalls(1, PROBE_DEADLINE_MS) + CASE_TIMEOUT },
