@@ -95,6 +95,34 @@ export function receiptStampedBy(stamped: StampDeclaration, iat: number, label?:
 }
 
 /**
+ * A receipt this build signs over a response that framed no item, which its own reader refuses.
+ *
+ * `itm` is required and never empty, and the writer signs the list it is handed, so these are bytes that
+ * chain, file and serve and state no payload this build reads. The code is `BAD_PAYLOAD`, the answer the
+ * published table gives for a payload member the format carries no value for. It is not the answer a run
+ * of filler bytes gives: those stop at the framing and never reach a payload, so a case that means to hold
+ * a served walk to a *payload* refusal is owed bytes shaped like this one.
+ */
+export function receiptWithNoItems(stamped: StampDeclaration, iat: number): Uint8Array {
+  const { name, uncertaintySeconds } = stamped;
+  const digest = hashRequest(Buffer.from(`test-helpers:receipt:no-items:${String(iat)}:${name}`));
+  const payload: ReceiptPayloadV1 = {
+    v: 1, iss: 'fixture-issuer', ins: 'fixture-instance', epk: 0, iat,
+    nce: new Uint8Array(16), req: digest, res: digest, mdl: 'fixture-model', wts: digest,
+    meas: { tee: 'software', m: digest },
+    att: { d: digest, ts: iat, url: 'mock://fixture' }, tok: { p: 1, c: 1 },
+    mk: { sch: 'none', d: hashRequest(new Uint8Array()) },
+    sd: { name, uncertaintySeconds },
+    cva: {
+      collateral: { presence: 'not-taken-in', reason: 'synthetic fixture' },
+      validity: { presence: 'not-taken-in', reason: 'synthetic fixture' },
+    },
+    itm: [],
+  };
+  return issueReceipt(payload, receiptKey);
+}
+
+/**
  * The one seed rule behind every fixture key pair: the id's own bytes, so two fixtures whose ids
  * happen to be the same length still hold different keys. A seed read off the length let either of
  * them sign as the other, and an assertion about one credential's admission would then have been

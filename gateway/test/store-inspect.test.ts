@@ -6,7 +6,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decodeReceipt } from '@ashaveri/receipt';
+import { decodeReceipt, ReceiptError } from '@ashaveri/receipt';
 import {
   HOST_CLOCK_SOURCE,
   inspectFileReceiptStore,
@@ -219,19 +219,19 @@ const OTHER_RECEIPT = issuedReceipt(STAMP + 60);
 /** Bytes that chain, seal and serve, yet are no receipt this build's decoder admits. */
 const UNDECODABLE = Uint8Array.from(Array.from({ length: 64 }, (_, i) => (i * 7) % 256));
 /**
- * What this build's decoder says about those bytes, in its own sentence rather than this file's.
+ * What this build's decoder answers about those bytes, as a published code rather than this file's words.
  *
- * The refusal an inspection raises on an unreadable record is expected to carry it, which is a claim
- * about the walk's message and not about the decoder's, so the expectation is taken from the decoder and
- * compared against what the walk said. A refusal that named the record and dropped the reason is the
- * shape no case in this file could yet see.
+ * The refusal an inspection raises on an unreadable record is expected to carry it, which is a claim about
+ * the walk's answer and not about the decoder's, so the expectation is taken from the decoder and compared
+ * against what the walk gave. A refusal that named the record and dropped the code is the shape no case in
+ * this file could yet see.
  */
-const DECODER_REFUSAL = (() => {
+const DECODER_CODE = (() => {
   try {
     decodeReceipt(UNDECODABLE);
     return null;
   } catch (error) {
-    return (error as Error).message;
+    return error instanceof ReceiptError ? error.code : null;
   }
 })();
 /** Two durable appends and one child are the cost of these cases; none of them is a deadline. */
@@ -1107,11 +1107,11 @@ describe('an inspection that cannot write', () => {
       (seen.refusal as Error).message,
       'the refusal does not say an inspection declined, so it reads as the answer of a live store',
     ).toContain('so an inspection of this copy can state no claim');
-    expect(DECODER_REFUSAL, 'the fixture bytes state no decoder refusal, so there is no reason to carry').not.toBeNull();
+    expect(DECODER_CODE, 'the fixture bytes state no decoder refusal, so there is no code to carry').not.toBeNull();
     expect(
-      (seen.refusal as Error).message,
-      'the refusal states that a record is unreadable and never says what the decoder found',
-    ).toContain(DECODER_REFUSAL!);
+      (seen.refusal as ReceiptError).code,
+      'the refusal carries no code, so the wrapper threw away what the decoder answered',
+    ).toBe(DECODER_CODE!);
     expect(Array.from(seen.got[1]!), 'the unreadable record keeps its own bytes').toEqual(Array.from(UNDECODABLE));
     expect(seen.window, 'the held set is what the scan found, unreadable or not').toEqual({
       from: STAMP,

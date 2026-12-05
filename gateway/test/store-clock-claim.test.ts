@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { decodeReceipt } from '@ashaveri/receipt';
+import { decodeReceipt, ReceiptError } from '@ashaveri/receipt';
 import {
   HOST_CLOCK_SOURCE,
   openFileReceiptStore,
@@ -12,7 +12,7 @@ import {
   type StoredReceipt,
   type TimeSource,
 } from '../src/store.js';
-import { receiptStampedBy } from './helpers.js';
+import { receiptStampedBy, receiptWithNoItems } from './helpers.js';
 
 /**
  * What a served range states about the clock behind a stamp.
@@ -67,19 +67,12 @@ const CASE_TIMEOUT = 15_000;
 /** Bytes that chain, file and serve, yet are no receipt this build's decoder admits. */
 const UNREADABLE = Uint8Array.from(Array.from({ length: 64 }, (_, i) => (i * 7) % 256));
 /**
- * What the decoder says about those bytes, in its own sentence.
+ * The code the decoder answers those bytes with, taken off the reader rather than written here.
  *
- * A refusal that names a record and drops the reason it could not read it is a different answer from one
- * that carries both, so the expectation is taken off the decoder rather than written here.
+ * A refusal that names a record and drops the published answer its decoder gave is a different answer from
+ * one that carries both, so the expectation the served cases hold is the reader's own code.
  */
-const DECODER_REFUSAL = (() => {
-  try {
-    decodeReceipt(UNREADABLE);
-    return null;
-  } catch (error) {
-    return (error as Error).message;
-  }
-})();
+const DECODER_CODE = refusalCodeOf(UNREADABLE);
 
 const created: string[] = [];
 
@@ -159,6 +152,22 @@ async function walked(store: ReceiptStore, from: number, to: number): Promise<{ 
 /** The disclosure a record carries, read off its own bytes by this file rather than by the store. */
 function disclosed(receipt: Uint8Array): { name: string; uncertaintySeconds: number | null } {
   return decodeReceipt(receipt).payload.sd;
+}
+
+/**
+ * The code this build's decoder answers a record with, taken off the reader rather than written here.
+ *
+ * A case that holds a served refusal to a code is holding it to the reader's own answer, so the expectation
+ * has to come from that reader: a constant spelled in this file would stay green while the package moved the
+ * code and the walk followed it. Null is the failure this case states before it asks the store anything.
+ */
+function refusalCodeOf(receipt: Uint8Array): string | null {
+  try {
+    decodeReceipt(receipt);
+    return null;
+  } catch (error) {
+    return error instanceof ReceiptError ? error.code : null;
+  }
 }
 
 describe('the source a served range names beside a stamp', () => {
@@ -253,7 +262,7 @@ describe('the source a served range names beside a stamp', () => {
     // is about, arrived at from the other side: not a rotation the deployment forgot, a record it cannot
     // read at all. The walk therefore stops there and names it, after the records it proved on the way
     // there have been handed over, which is what the inspection's walk already does for a copy.
-    expect(DECODER_REFUSAL, 'the fixture bytes state no decoder refusal, so there is no reason to carry').not.toBeNull();
+    expect(DECODER_CODE, 'the fixture bytes state no decoder refusal, so there is no code to carry').not.toBeNull();
     for (const engine of SERVED) {
       const store = await engine.open({});
       await store.put(
@@ -278,9 +287,10 @@ describe('the source a served range names beside a stamp', () => {
         sentence,
         `${engine.label}: the refusal does not say the store declined, so it reads as the inspection's answer`,
       ).toContain('so this store can state no claim');
-      expect(sentence, `${engine.label}: the refusal states that a record is unreadable and never says why`).toContain(
-        DECODER_REFUSAL!,
-      );
+      expect(
+        (refusal as ReceiptError).code,
+        `${engine.label}: the refusal carries no code, so the wrapper threw the decoder's answer away`,
+      ).toBe(DECODER_CODE!);
       expect(seen.map((one) => one.id), `${engine.label}: the record proved before it was withheld`).toEqual([
         'rcpt_first',
       ]);
@@ -297,6 +307,41 @@ describe('the source a served range names beside a stamp', () => {
       expect(await store.get('rcpt_blind'), `${engine.label}: the unreadable record lost its own bytes`).toEqual(
         UNREADABLE,
       );
+    }
+  });
+
+  it('a refused payload answers with the code its decoder stated', { timeout: CASE_TIMEOUT }, async () => {
+    // The walk above is stopped by bytes that are no CBOR document at all. These are the other half: a
+    // receipt this build's writer signed, whose payload states an item list the format carries no value
+    // for. The refusal `decodeReceipt` answers with is a published one, `BAD_PAYLOAD`, and the wrapper that
+    // turned it into a sentence threw the code away, so an operator holding the answer could read that a
+    // record was unreadable and not which question about it the reader could not answer.
+    const blind = receiptWithNoItems({ name: FIRST_SOURCE, uncertaintySeconds: NARROW_BOUND }, STAMP);
+    expect(
+      refusalCodeOf(blind),
+      'the fixture bytes state no payload refusal, so there is no code to carry',
+    ).toBe('BAD_PAYLOAD');
+    for (const engine of SERVED) {
+      const store = await engine.open({});
+      await store.put('rcpt_first', receiptStampedBy({ name: FIRST_SOURCE, uncertaintySeconds: NARROW_BOUND }, STAMP), STAMP);
+      await store.put('rcpt_blind', blind, STAMP + 1);
+
+      const { seen, refusal } = await walked(store, WINDOW_FROM, WINDOW_TO);
+      expect(refusal, `${engine.label}: a refused payload was served with a borrowed clock`).toBeInstanceOf(Error);
+      expect(
+        (refusal as ReceiptError).code,
+        `${engine.label}: the refusal carries no code, so the wrapper threw the decoder's answer away`,
+      ).toBe('BAD_PAYLOAD');
+      expect((refusal as Error).message, `${engine.label}: the refusal does not name the record it stopped at`).toContain(
+        'rcpt_blind',
+      );
+      expect(
+        (refusal as Error).message,
+        `${engine.label}: the refusal does not say the store declined, so it reads as the inspection's answer`,
+      ).toContain('so this store can state no claim');
+      expect(seen.map((one) => one.id), `${engine.label}: the record proved before it was withheld`).toEqual([
+        'rcpt_first',
+      ]);
     }
   });
 });

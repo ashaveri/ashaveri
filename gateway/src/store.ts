@@ -2,7 +2,7 @@ import { appendFile, open, readdir, readFile, rename, rm, truncate, type FileHan
 import type { Stats } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { decodeReceipt } from '@ashaveri/receipt';
+import { decodeReceipt, ReceiptError } from '@ashaveri/receipt';
 import { sha256 } from './digest.js';
 
 /**
@@ -3750,16 +3750,22 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
  * source out of the same bytes for two different callers: a handle over a carried copy reports a log it
  * cannot complete, and a store answers a query it was asked to serve. What both refuse is one act, stating
  * a claim for a record whose own statement of its source they could not read.
+ *
+ * A refusal this build's decoder answers with a published code travels with that code: `ReceiptError` carries
+ * the one the reader stated, so a caller branches on the answer rather than on a sentence. A cause that
+ * states no code is quoted as it arrived, because the text is all this site was given.
  */
 function stampDisclosureOf(receipt: Uint8Array, id: string, answerer: string): StampDeclaration {
   try {
     return decodeReceipt(receipt).payload.sd;
   } catch (cause) {
-    const reason = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(
+    const sentence =
       `record ${id} carries bytes this build cannot read a stamp source from, so ${answerer} can state no ` +
-        `claim for it rather than borrow one: ${reason}`,
-    );
+      'claim rather than borrow one';
+    if (cause instanceof ReceiptError) {
+      throw new ReceiptError(cause.code, sentence);
+    }
+    throw new Error(`${sentence}: ${cause instanceof Error ? cause.message : String(cause)}`);
   }
 }
 
