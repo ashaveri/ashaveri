@@ -1539,7 +1539,9 @@ describe('an inspection that cannot write', () => {
     await writeFile(join(heldDir, RECEIPT_STORE_FILE), bounded.log);
     const heldBefore = await listing(heldDir);
     const held = await inspected(heldDir, BOUNDED_KIND);
-    expect(Array.from(await held.get('rcpt_b1')), 'the same bytes refused the kind they hold').toEqual(
+    const heldReceipt = await held.get('rcpt_b1');
+    expect(heldReceipt, 'the same bytes refused the kind they hold').not.toBeNull();
+    expect(Array.from(heldReceipt!), 'the bounded record came back with its period bytes').toEqual(
       Array.from(RECEIPT),
     );
     const heldRecord = watched();
