@@ -1712,7 +1712,9 @@ interface SidecarHeader {
  * the index's own statement of what it sits beside and an index that says nothing about that was not
  * written by this store. `boundState` and the bound beside it are read as one statement: a header that
  * says nobody measured and carries a number anyway states two, and the reader that guessed between them
- * would be choosing a claim about a clock.
+ * would be choosing a claim about a clock. Nothing here asks whether a block follows the names: that is a
+ * question about what the file holds beyond the header, and only the reader that goes on to walk blocks
+ * has an interest in it.
  */
 function readSidecarHeader(bytes: Buffer, receiptKind: ReceiptRecordKind): SidecarHeader | null {
   if (
@@ -1731,7 +1733,6 @@ function readSidecarHeader(bytes: Buffer, receiptKind: ReceiptRecordKind): Sidec
   const unmeasured = boundState === SIDECAR_BOUND_UNMEASURED && boundSeconds === 0;
   if (
     identityLength === 0 ||
-    bytes.length < headerEnd + SIDECAR_BLOCK_HEAD_BYTES ||
     (boundState !== SIDECAR_BOUND_MEASURED && !unmeasured) ||
     (sourceLength === 0 && !unmeasured)
   ) {
@@ -2052,6 +2053,12 @@ async function readCheckpoint(file: FileHandle, path: string, fileSize: number, 
     return null;
   }
   const { headerEnd, sealed } = stated;
+  // Whether an index worth walking follows this header is a question about the blocks rather than about
+  // the header, so the reader that walks them asks it. An inspection of a carried copy reads the header
+  // and no block, and the two readers must not disagree about what a well-formed header is.
+  if (bytes.length < headerEnd + SIDECAR_BLOCK_HEAD_BYTES) {
+    return null;
+  }
   // How many payload bytes of an indexed record belong to the period its kind states rather than to the
   // receipt. The declaration above is what makes this one answer good for every entry in the index.
   const boundBytes = boundBytesOf(receiptKindByte(receiptKind));
