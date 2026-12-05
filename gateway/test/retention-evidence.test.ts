@@ -303,13 +303,17 @@ describe('what the door owes the directory it reads', () => {
     ).toBe(carried.indexDigest);
 
     // What the residue costs is a count, not a rewrite: the sealed records are answered and the unfinished
-    // bytes are neither served nor counted. The index crossed whole and is still not believed, because it names
-    // the number the source's volume had for its own log, so the coverage states the span the copy's records
-    // support and the checkpoint the writer earned stays in the directory that earned it.
+    // bytes are neither served nor counted. The index crossed whole and is believed, because the chain it
+    // binds to is the chain these bytes state rather than the number this volume happens to hold for them,
+    // so the checkpoint the writer earned travels with the records it was earned over.
     expect(evidence.retained).toEqual({ from: STAMP, to: STAMP + 120, count: IDS.length });
-    expect(evidence.coverage.checkpoints).toEqual([]);
-    expect(evidence.coverage.observedHead).toBeNull();
-    expect(evidence.coverage.span).not.toBeNull();
+    expect(evidence.coverage.checkpoints).toHaveLength(1);
+    // The head observed and the span are the same question answered twice: a believed checkpoint is the
+    // index's own account of the run it sealed, which this copy carried with the bytes, so the coverage
+    // states one sequence run with an observed head and builds no span beside it. The unfinished record
+    // at the end of the log costs the residue count, which is what the assertions above are for.
+    expect(evidence.coverage.observedHead).not.toBeNull();
+    expect(evidence.coverage.span).toBeNull();
   });
 
   it('asks a directory that holds no log to stay without one', async () => {
@@ -370,10 +374,11 @@ describe('what the door owes the directory it reads', () => {
     return carried;
   }
 
-  it('believes the index whose log still answers under the number that index names', async () => {
-    // The believed arm, stated with the term belief rests on. A directory left where its writer left it
-    // answers the log under the number the index carries, so the checkpoint the store states reaches the
-    // coverage as one sequence run with an observed head, and no span is built beside it.
+  it('believes the index whose binding the log beside it recomputes to', async () => {
+    // The believed arm, stated with the term belief rests on. The header names the chain head its records
+    // chain from, the log in front of it states that head out of its own bytes, and the two agree, so the
+    // checkpoint the store states reaches the coverage as one sequence run with an observed head, and no
+    // span is built beside it.
     const dir = await emptyDir();
     await fileWith(dir, IDS, false);
 
@@ -386,12 +391,12 @@ describe('what the door owes the directory it reads', () => {
     expect(evidence.coverage.span).toBeNull();
   });
 
-  it('declines the index of a copy whose log answers under another number, reporting a span', async () => {
-    // The other arm, one term away from the first. The log's bytes and the index's bytes cross to the copy
-    // unchanged and the index arrives under the name this reader asks for, so what the copy is answered is
-    // not an absent witness: it is a witness that names a file it is not on, and belief is the number's
-    // rather than the directory's. The refusal costs the temporal half of the evidence and nothing else,
-    // which is why the held set the copy carries is asserted to be the set the volume holds.
+  it('believes the index of a copy whose log answers under another number', async () => {
+    // The arm the volume's number used to decide on its own. The log's bytes and the index's bytes cross
+    // to the copy unchanged and the index arrives under the name this reader asks for, so what moved is
+    // the number an allocator hands out for a file and nothing about the chain beneath it. Belief rests
+    // on the head the header states agreeing with the head these bytes recompute, so the copy is answered
+    // with the checkpoint the source earned and the span a refused reading fell back to is not built.
     const dir = await emptyDir();
     await fileWith(dir, IDS, false);
     const carried = await carriedBeside(dir);
@@ -412,21 +417,17 @@ describe('what the door owes the directory it reads', () => {
     ).toEqual(await readFile(join(dir, RECEIPT_SIDECAR_FILE)));
 
     const checkpoint = await readReceiptStoreCheckpoint(carried);
-    expect(checkpoint.present).toBe(false);
-    // Zero here is the stated absence the reader answers with when it believes nothing, not a measurement of
-    // the residue past the last whole block: the index it could not believe still holds one it never read.
-    expect(checkpoint.tornBlockBytes).toBe(0);
-    expect(checkpoint.head).toBe('');
+    const earned = await readReceiptStoreCheckpoint(dir);
+    expect(checkpoint.present, 'a copy carrying the same chain was refused for a number').toBe(true);
+    // Every figure the source's own door states is the copy's, because the two directories hold the same
+    // bytes. What a copy cannot carry across is the number the volume holds for the file, and the number
+    // decides nothing here: the torn residue and the head come from the index and the log between them.
+    expect(checkpoint).toEqual(earned);
 
     const evidence = await readRetentionEvidence({ dir: carried, ...DECLARATION });
-    expect(evidence.coverage.checkpoints).toEqual([]);
-    expect(evidence.coverage.observedHead).toBeNull();
-    expect(evidence.coverage.span).toEqual({
-      from: STAMP,
-      to: STAMP + 120,
-      oldestHead: expect.any(String),
-      newestHead: expect.any(String),
-    });
+    expect(evidence.coverage.checkpoints).toHaveLength(1);
+    expect(evidence.coverage.observedHead).not.toBeNull();
+    expect(evidence.coverage.span).toBeNull();
     expect(evidence.retained).toEqual({ from: STAMP, to: STAMP + 120, count: IDS.length });
   });
 });
