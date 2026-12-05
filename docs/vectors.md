@@ -190,8 +190,19 @@ specific to that case.
   read whole by a store configured for the bounded kind, refused for its first record. A refusal row
   states the receipt kind its opening writes wherever that is not the receipt kind, because a
   disagreement between a file and a configuration is not reproducible without the configuration. Each
-  carries the refusal the reader gave, and your reader has to refuse them too. Its sentence may
-  differ; the fact that it stops may not. `tails` states an append that never finished, which is the
+  carries the refusal the reader gave, and your reader has to refuse them too. Two members of a
+  refusal row carry different weight. `code` is contract: your reader has to refuse that image, and it
+  has to answer with that code. `message` is illustrative: it is the shipped reader's own wording,
+  published so a refusal can be read against the rule that raised it, and your sentence may differ
+  while your code may not. The wording is not free inside this repository either, because the chain
+  suite compares each published `message` whole, in the per-row cases named `is refused the way the
+  file states` in `packages/fixtures/test/chain-vectors.test.ts`. That comparison is why a refusal
+  sentence the reader changes moves the published bytes instead of sitting unnoticed in the source,
+  and why the moved bytes are what the code produced rather than prose somebody typed. A port that
+  read `message` as a contract loses no behaviour when one of those strings moves: the `code`, the
+  image, the record and the byte it stops at, and the configuration the row names, are all published
+  unchanged, so the difference is wording, and `What a mismatch means` settles wording as it settles
+  the rest of a disagreement here. `tails` states an append that never finished, which is the
   one case a reader repairs rather than refuses.
 - **Technical export.** Decode the base64url document, hand your reader the arguments the case's `read`
   block states, which are the companion bytes it was given, the endpoints it already holds, and the key it
