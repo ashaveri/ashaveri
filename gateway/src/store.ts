@@ -564,11 +564,18 @@ export interface StoredReceipt {
  * are the names in the order the chain reached them, and `count` is theirs. A caller that has to weigh what
  * it got against what the file holds adds this count to the records it was handed and reads those names
  * from the file, which is what `get` still answers byte for byte.
+ *
+ * `reader` names which of the two readers this seam hands out declined, because a caller holding a
+ * `ReceiptStoreReader` holds no handle that says which it was given, and the two are different things to go
+ * and fix: a store that cannot read one of its own records has a volume to look at, and a copy whose record
+ * arrived unreadable has a transfer to redo. One walk declines in one voice, so the name is the same beside
+ * every entry of one answer, and entries from two walks stay tellable once they are filed together.
  */
 export interface ReceiptRangeRefusal {
   readonly code: ReceiptErrorCode;
   readonly count: number;
   readonly ids: readonly string[];
+  readonly reader: 'store' | 'inspection';
 }
 
 /**
@@ -1010,8 +1017,11 @@ export interface StoreInspection {
    * this reading met declares this layout, the record kind this reading was made under, and the number this
    * volume carries for the log it read. `'for-another-file'` is every other header the reading met: one
    * naming another file, one stating a version or a kind this build reads no entries for, one too short to
-   * state either. An entry the listing named and this reading could not open or read is refused and names
-   * the errno, which is the same rule `log` states a mistake under.
+   * state either. `'beside-no-log'` is a header that states this layout and this kind and has no log here
+   * to be weighed against: the copy holds the second file and not the first, so the number in that header is
+   * a claim about a file this reading never met the number of. An entry the listing named and this reading
+   * could not open or read is refused and names the errno, which is the same rule `log` states a mistake
+   * under, and a directory that gave up no listing is refused the same way for both files at once.
    *
    * Nothing in this answer is weighed against what the index says the log holds. Believing one takes
    * chaining every block beneath this header and re-hashing the record its checkpoint ends on, which is
@@ -1019,7 +1029,7 @@ export interface StoreInspection {
    * will. So this member states that a witness sits here, and leaves what it witnesses to a reader that
    * can complete the proof.
    */
-  readonly index: 'for-this-log' | 'for-another-file' | 'absent';
+  readonly index: 'for-this-log' | 'for-another-file' | 'beside-no-log' | 'absent';
 
   /**
    * The three things a copy cannot be asked, named rather than left absent.
@@ -3682,7 +3692,7 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
       // own clock states and a receipt that ages partway through the walk is not cut out from under a
       // caller that was admitted the set before it left.
       const unserved = unservedIds(snapshot, retention, now(), hold);
-      const declined = newWalkRefusals();
+      const declined = newWalkRefusals('store');
       const range: ReceiptRange = Object.freeze({
         refusal: declined.refusal,
         async *[Symbol.asyncIterator](): AsyncIterator<StoredReceipt> {
@@ -3813,9 +3823,11 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
  * cannot complete, and a store answers a query it was asked to serve. What both refuse is one act, stating
  * a claim for a record whose own statement of its source they could not read.
  *
- * A refusal this build's decoder answers with a published code travels with that code: `ReceiptError` carries
- * the one the reader stated, so a caller branches on the answer rather than on a sentence. A cause that
- * states no code is quoted as it arrived, because the text is all this site was given.
+ * A refusal this build's decoder answers with a published code leaves this site in a `ReceiptError` carrying
+ * that code, and the walk that declines the payload states the code, the record's name and its own reader in
+ * its `refusal` answer rather than a sentence, because a caller branches on those three and not on prose. A
+ * cause that states no code is quoted as it arrived, sentence and reader both, since the text is then all
+ * this site was given and the raise is where a reader's own voice is still heard.
  */
 function stampDisclosureOf(receipt: Uint8Array, id: string, answerer: string): StampDeclaration {
   try {
@@ -3894,9 +3906,10 @@ function servedSourceOf(receipt: Uint8Array, id: string): TimeSource {
  * The three range arms share this so that one walk's account cannot read differently from another's: a
  * refusal met once is recorded under the code its decoder stated, in the order the chain reached the
  * records, and settled into frozen entries the moment the walk ends. `settle` is called from the walk's own
- * `finally`, so an abandoned iterator answers for the records it reached and nothing else.
+ * `finally`, so an abandoned iterator answers for the records it reached and nothing else. `reader` is the
+ * voice the walk declines in, named once for the whole answer because one walk reads through one handle.
  */
-function newWalkRefusals(): {
+function newWalkRefusals(reader: ReceiptRangeRefusal['reader']): {
   readonly refusal: Promise<readonly ReceiptRangeRefusal[]>;
   decline(code: ReceiptErrorCode, id: string): void;
   settle(): void;
@@ -3919,7 +3932,9 @@ function newWalkRefusals(): {
     settle(): void {
       answer(
         Object.freeze(
-          [...met].map(([code, ids]) => Object.freeze({ code, count: ids.length, ids: Object.freeze([...ids]) })),
+          [...met].map(([code, ids]) =>
+            Object.freeze({ code, count: ids.length, ids: Object.freeze([...ids]), reader }),
+          ),
         ),
       );
     },
@@ -3966,32 +3981,37 @@ function claimOf(
  * The directory's own name is carried nowhere in the sentence. Whoever handed in an absolute path would see it
  * back in a red run, and the half an operator acts on is the entry inside the copy, so the file is named by
  * what it is called there.
+ *
+ * `entries` carries the listing back where one was made and asked for: the same answer that says no log
+ * stands here is the whole witness an index absence rests on, and `readCopyIndex` reads it instead of asking
+ * the directory a second time. Where this reading opened a log, it named none, and `entries` is null.
  */
-async function readCopyLog(dir: string, path: string): Promise<{ log: Buffer; identity: string } | null> {
+async function readCopyLog(
+  dir: string,
+  path: string,
+): Promise<{ log: Buffer | null; identity: string; entries: string[] | null }> {
   let handle: FileHandle;
   try {
     handle = await open(path, 'r');
   } catch (cause) {
     const openCode = errnoName(cause);
-    let listingCode: string | null = null;
-    try {
-      await readdir(dir);
-    } catch (listing) {
-      listingCode = errnoName(listing);
-    }
-    if (openCode === 'ENOENT' && listingCode === null) {
-      return null;
+    const listing = await readdir(dir).then(
+      (entries): { refused: null; entries: string[] } => ({ refused: null, entries }),
+      (cause: unknown): { refused: string; entries: null } => ({ refused: errnoName(cause), entries: null }),
+    );
+    if (openCode === 'ENOENT' && listing.refused === null) {
+      return { log: null, identity: '', entries: listing.entries };
     }
     throw unreadableLog(
       `refused to open with ${openCode}`,
-      listingCode === null
+      listing.refused === null
         ? 'the directory it sits in answered a listing of itself'
-        : `the directory it sits in refused a listing of itself with ${listingCode}`,
+        : `the directory it sits in refused a listing of itself with ${listing.refused}`,
     );
   }
   try {
     const identity = serialOf(await handle.stat());
-    return { log: await handle.readFile(), identity };
+    return { log: await handle.readFile(), identity, entries: null };
   } catch (cause) {
     throw unreadableLog(`opened and then refused to be read with ${errnoName(cause)}`, null);
   } finally {
@@ -4022,7 +4042,9 @@ function unreadableLog(opening: string, listing: string | null): Error {
  * Whether an index file sits beside a copy's log, and which file its own header speaks for.
  *
  * Two calls are asked and neither writes: the listing decides the absence, and the header decides the
- * naming. An entry the listing named and this reading could not reach is refused rather than answered,
+ * naming. Where the reading of the log already listed the directory to answer that the log is not here, that
+ * same listing is handed in and asked no second time, because the two absences are one account of one
+ * directory. An entry the listing named and this reading could not reach is refused rather than answered,
  * which is the rule `readCopyLog` states for the log itself, because `'absent'` is a fact about a
  * directory's listing and a reading that met no bytes has no such fact to state.
  *
@@ -4030,15 +4052,26 @@ function unreadableLog(opening: string, listing: string | null): Error {
  * version, the record kind the entries under it are, and the number the volume had for the log the index
  * was written beside; a copy reaches this reader with the log's bytes and that number, and the number is
  * not one the copy's log answers under. So the naming term is the one an ordinary transfer moves, and an
- * index whose bytes crossed unchanged is stated and declined for the same reason.
+ * index whose bytes crossed unchanged is stated and declined for the same reason. Where the directory holds
+ * no log at all, there is no number to weigh the header against and the answer says that instead of
+ * claiming the header names another file.
  */
-async function readCopyIndex(dir: string, identity: string, receiptKind: ReceiptRecordKind): Promise<StoreInspection['index']> {
+async function readCopyIndex(
+  dir: string,
+  identity: string,
+  receiptKind: ReceiptRecordKind,
+  entries: string[] | null,
+): Promise<StoreInspection['index']> {
   const path = join(dir, RECEIPT_SIDECAR_FILE);
   let listing: string[];
-  try {
-    listing = await readdir(dir);
-  } catch (cause) {
-    throw unreadableIndex(`was asked for by a listing of its directory that refused it with ${errnoName(cause)}`);
+  if (entries === null) {
+    try {
+      listing = await readdir(dir);
+    } catch (cause) {
+      throw unreadableIndex(`sits in a directory that refused a listing of itself with ${errnoName(cause)}`);
+    }
+  } else {
+    listing = entries;
   }
   if (!listing.includes(RECEIPT_SIDECAR_FILE)) {
     return 'absent';
@@ -4059,10 +4092,12 @@ async function readCopyIndex(dir: string, identity: string, receiptKind: Receipt
       head.subarray(0, 4).toString('utf8') !== SIDECAR_MAGIC ||
       head.readUInt16BE(4) !== SIDECAR_VERSION ||
       head.readUInt8(6) !== receiptKindByte(receiptKind) ||
-      identityLength === 0 ||
-      identity === ''
+      identityLength === 0
     ) {
       return 'for-another-file';
+    }
+    if (identity === '') {
+      return 'beside-no-log';
     }
     const named = Buffer.alloc(identityLength);
     if ((await handle.read(named, 0, identityLength, SIDECAR_HEADER_BYTES)).bytesRead < identityLength) {
@@ -4115,7 +4150,8 @@ function statedUnder(bound: RetentionBound): RetentionBound {
  * An opening answers what a directory holds by writing to it: it takes the claim in
  * `receipts.log.owner`, creates the log when absent, and cuts an unfinished tail off the end. Each of
  * those is right for the process that is going to append and wrong for a question about a copy, so this
- * answers the same questions from a handle opened `'r'` and touches no other file.
+ * answers the same questions from handles opened `'r'`: it reads the claim, the log and the header of the
+ * index beside the log, and writes nothing to any of them.
  *
  * The whole log is walked and its index is declined: an index is saved state written by some process
  * that held the directory, and the point of an inspection is what the bytes say now. Declining it is not
@@ -4159,12 +4195,13 @@ export async function inspectFileReceiptStore(options: {
   // A log this reading could not reach at all is not answered here: `readCopyLog` raises, because a figure
   // read out of nothing is the one answer this seam has no business giving.
   const reading = await readCopyLog(options.dir, path);
-  const log = reading === null ? Buffer.alloc(0) : reading.log;
-  const identity = reading === null ? '' : reading.identity;
+  const log = reading.log ?? Buffer.alloc(0);
+  const identity = reading.identity;
   // Asked after the log is read, because the one term the header is weighed against is the number this
-  // reading met the log under. The answer states a file on the volume and nothing about its contents: no
-  // figure below is read from it, and no byte of it is moved by asking.
-  const index = await readCopyIndex(options.dir, identity, receiptKind);
+  // reading met the log under, and the listing that decided a missing log decides a missing index from the
+  // same account where it was the one that answered. The answer states a file on the volume and nothing
+  // about its contents: no figure below is read from it, and no byte of it is moved by asking.
+  const index = await readCopyIndex(options.dir, identity, receiptKind, reading.entries);
   const scan = emptyScan(receiptKind);
   parseRecords(log, 0, scan, null);
   // Stated here rather than left for `stateOf` to infer: an unset length would report the scanned end as
@@ -4209,7 +4246,7 @@ export async function inspectFileReceiptStore(options: {
     // `scan.end` is the byte past the last record this walk chained, so everything the log holds beyond it
     // is a residue this reading counted and had no way to move: an opening cuts a tail, and this one cannot.
     residueBytes: log.length - scan.end,
-    log: reading === null ? 'absent' : 'present',
+    log: reading.log === null ? 'absent' : 'present',
     // The one member read off saved state, and read for the file's presence and its header's own claim
     // rather than for anything the entries beneath that header would have said.
     index,
@@ -4257,7 +4294,7 @@ export async function inspectFileReceiptStore(options: {
       // holds no claim on, and no serving bound is stated because no deployment's bound is in the bytes.
       const snapshot = state.records;
       const through = state.nextSeq;
-      const declined = newWalkRefusals();
+      const declined = newWalkRefusals('inspection');
       const range: ReceiptRange = Object.freeze({
         refusal: declined.refusal,
         async *[Symbol.asyncIterator](): AsyncIterator<StoredReceipt> {
@@ -4363,7 +4400,7 @@ export function openMemoryReceiptStore(options: {
       const snapshot = entries;
       const through = chainSeq;
       const unserved = unservedIds(snapshot, retention, now(), hold);
-      const declined = newWalkRefusals();
+      const declined = newWalkRefusals('store');
       const range: ReceiptRange = Object.freeze({
         refusal: declined.refusal,
         async *[Symbol.asyncIterator](): AsyncIterator<StoredReceipt> {

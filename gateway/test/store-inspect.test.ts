@@ -1,7 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFile, cp, link, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  cp,
+  link,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -116,6 +130,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     noteRead(`readFile(${target(path)})`);
     return actual.readFile(path, options as never);
   }) as typeof actual.readFile;
+  // Counted beside the two openings because a directory listing is the reading an index absence is owed,
+  // and a copy whose log went missing is answered from one listing or from two.
+  const readdir = (async (path: Parameters<typeof actual.readdir>[0], options?: unknown) => {
+    noteRead(`readdir(${target(path)})`);
+    return actual.readdir(path, options as never);
+  }) as typeof actual.readdir;
   /** A handle that reports each write it is asked for, naming the file it was opened on, and passes every read through. */
   function watching(handle: FileHandle, where: string): FileHandle {
     return new Proxy(handle, {
@@ -146,7 +166,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }
     return watching(await actual.open(path, flags, mode), target(path));
   }) as typeof actual.open;
-  const wrapped = { ...actual, open, readFile } as typeof actual & Record<string, unknown>;
+  const wrapped = { ...actual, open, readdir, readFile } as typeof actual & Record<string, unknown>;
   for (const name of WRITE_FUNCTIONS) {
     const original = wrapped[name] as (...args: unknown[]) => unknown;
     wrapped[name] = (...args: unknown[]) => {
@@ -290,10 +310,10 @@ async function emptyDir(): Promise<string> {
  * One inspection's worth of the attempt record, taken when the case has stopped asking it questions.
  *
  * `writes` is what an inspection is held to: the set of calls that could have moved a byte, which a clean
- * case answers empty and a dirty one fills in call by call, file by file. `open(r, ...)` and
- * `readFile(...)` are the only readings this reader has a use for, since a handle opened to read cannot
- * write, so `reads` is what makes an empty `writes` mean anything: a recorder holding none of the readings
- * this inspection owes has watched nothing.
+ * case answers empty and a dirty one fills in call by call, file by file. `open(r, ...)`, `readFile(...)`
+ * and `readdir(...)` are the readings this reader has a use for, since a handle opened to read cannot write,
+ * so `reads` is what makes an empty `writes` mean anything: a recorder holding none of the readings this
+ * inspection owes has watched nothing.
  */
 interface Watched {
   readonly writes: string[];
@@ -663,6 +683,69 @@ async function carriedBeside(dir: string): Promise<string> {
   await cp(dir, carried, { recursive: true });
   await rm(join(carried, RECEIPT_OWNER_FILE), { force: true });
   return carried;
+}
+
+/**
+ * Whether a permission bit is what withholds a directory listing from this process.
+ *
+ * Two conditions carry it: the host has to honour the bits at all, and the process has to be one a bit can
+ * refuse. Where a `chmod` reports a mode back and applies none, refusing a listing takes something a mode is
+ * not, and a case written against the mode would then state nothing about the reader.
+ */
+const modeRefusesListings =
+  process.platform !== 'win32' && !(typeof process.getuid === 'function' && process.getuid() === 0);
+
+/**
+ * Whether this volume lets a fixture name a file that no open can reach.
+ *
+ * A link to nothing is the one entry a listing hands back and an open refuses, which is the state the open
+ * arm of a refusal answers. Where a volume refuses the link itself, no fixture of this shape stands in that
+ * directory, and the case below is skipped rather than being carried by the read arm's answer.
+ */
+const symlinksBind = process.platform !== 'win32';
+
+/** The errno name a volume call left behind, which is the half of its answer a refusal quotes. */
+function errnoOf(cause: unknown): string {
+  const code = cause instanceof Error ? (cause as NodeJS.ErrnoException).code : undefined;
+  return code ?? 'no errno name';
+}
+
+/**
+ * Which reading of a directory this volume refuses, and with what errno.
+ *
+ * A handle asked of a directory is refused at the open on one volume and handed back there and refused at
+ * the read on another. The two are different arms of one refusal in the reader, so the cases that hold a
+ * refusal to a sentence ask the volume first: the arm and the errno returned here are what the reader owes
+ * on this run, and a volume that refuses neither cannot set either state.
+ */
+async function directoryRefusal(): Promise<{ arm: 'open' | 'read'; code: string } | null> {
+  const dir = await emptyDir();
+  const path = join(dir, 'a-directory');
+  await mkdir(path);
+  let handle: FileHandle;
+  try {
+    handle = await open(path, 'r');
+  } catch (cause) {
+    return { arm: 'open', code: errnoOf(cause) };
+  }
+  try {
+    await handle.read(Buffer.alloc(4), 0, 4, 0);
+    return null;
+  } catch (cause) {
+    return { arm: 'read', code: errnoOf(cause) };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The sentence one of the two arms of a refusal states, given the arm this volume forces. */
+function refusalSentence(arm: 'open' | 'read', code: string): string {
+  return arm === 'open' ? `refused to open with ${code}` : `refused to be read with ${code}`;
+}
+
+/** Every listing this reading asked the volume for, in the order it asked. */
+function listingsOf(seen: Watched): string[] {
+  return seen.reads.filter((call) => call.startsWith('readdir('));
 }
 
 /**
@@ -1164,7 +1247,7 @@ describe('an inspection that cannot write', () => {
     expect(
       seen.declined,
       'the walk left an operator a shorter answer with no code, no count and no name for what it refused',
-    ).toEqual([{ code: DECODER_CODE!, count: 1, ids: ['rcpt_blind'] }]);
+    ).toEqual([{ code: DECODER_CODE!, count: 1, ids: ['rcpt_blind'], reader: 'inspection' }]);
     expect(DECODER_CODE, 'the fixture bytes state no decoder refusal, so there is no code to carry').not.toBeNull();
     expect(Array.from(seen.got[1]!), 'the unreadable record keeps its own bytes').toEqual(Array.from(UNDECODABLE));
     expect(seen.window, 'the held set is what the scan found, unreadable or not').toEqual({
@@ -2094,11 +2177,15 @@ describe('what an inspection says about bytes it could not use', () => {
     'an entry that is a directory is refused, not answered as an unreadable log',
     { timeout: CASE_TIMEOUT },
     async () => {
-      // A folder carried under the log's name is the third mistake, and it is the one a volume lets an open
-      // past: `open(path, 'r')` answers a directory as readily as a file on the platform these cases run on,
-      // so the refusal arrives at the read and names the read's errno. Reported as bytes that yielded no
-      // record, it reads as a store that was opened and issued nothing; reported as an absent log, it reads
-      // as a transfer that lost a file.
+      // A folder carried under the log's name is the third mistake, and it is the one a volume answers on
+      // two different readings: some refuse the open of a directory, some hand back a handle the read then
+      // refuses. Which of the two this volume forces is asked of the volume before it is asked of the
+      // reader, so the sentence held here is the arm this run witnessed and not the arm one host happened
+      // to reach. Reported as bytes that yielded no record, it reads as a store that was opened and issued
+      // nothing; reported as an absent log, it reads as a transfer that lost a file.
+      const volume = await directoryRefusal();
+      expect(volume, 'this volume reads a directory as a file, so neither arm is reachable here').not.toBeNull();
+
       const dir = await emptyDir();
       await mkdir(join(dir, RECEIPT_STORE_FILE));
       const before = await listing(dir);
@@ -2109,7 +2196,10 @@ describe('what an inspection says about bytes it could not use', () => {
       expect(refusal, 'an inspection read a directory as though it were the log').toBeInstanceOf(Error);
       const message = (refusal as Error).message;
       expect(message, 'the refusal did not name the log inside the copy').toContain(RECEIPT_STORE_FILE);
-      expect(message, 'the refusal did not name the errno the read answered').toContain('EISDIR');
+      expect(
+        message,
+        `the refusal did not name the ${volume!.arm} arm this volume forces with ${volume!.code}`,
+      ).toContain(refusalSentence(volume!.arm, volume!.code));
       expectNoWrites(record, dir, 'the log');
       expect(await listing(dir), 'refusing a directory named as the log changed the copy').toEqual(before);
     },
@@ -2334,8 +2424,12 @@ describe('what an inspection says about bytes it could not use', () => {
     async () => {
       // The rule the log carries for its own file, held to the index: an entry this reading reached no
       // header of is not a witness the copy lacks, and a word about bytes nobody met sends an operator to
-      // re-transfer a file that was never the problem. A folder carried under the index's name is the shape
-      // a volume lets an open past, so the refusal arrives at the read and names that read's errno.
+      // re-transfer a file that was never the problem. A folder carried under the index's name is the state
+      // a volume refuses on one of the two readings, and which one it is comes from the volume rather than
+      // from the host this file was written on.
+      const volume = await directoryRefusal();
+      expect(volume, 'this volume reads a directory as a file, so neither arm is reachable here').not.toBeNull();
+
       const { dir } = await heldIndexDir();
       await rm(join(dir, RECEIPT_SIDECAR_FILE), { force: true });
       await mkdir(join(dir, RECEIPT_SIDECAR_FILE));
@@ -2347,9 +2441,112 @@ describe('what an inspection says about bytes it could not use', () => {
       expect(refusal, 'an inspection read a directory as though it were the index').toBeInstanceOf(Error);
       const message = (refusal as Error).message;
       expect(message, 'the refusal named no entry inside the copy').toContain(RECEIPT_SIDECAR_FILE);
-      expect(message, 'the refusal named no errno the volume answered').toContain('EISDIR');
+      expect(
+        message,
+        `the refusal did not name the ${volume!.arm} arm this volume forces with ${volume!.code}`,
+      ).toContain(refusalSentence(volume!.arm, volume!.code));
+      expect(message, 'the refusal carried the directory it was handed').not.toContain(dir);
       expectNoWrites(record, dir, 'the log');
       expect(await listing(dir), 'refusing an index this reading could not meet changed the copy').toEqual(before);
+    },
+  );
+
+  it.runIf(symlinksBind)(
+    'an index a listing named and no open can reach is refused at the open',
+    { timeout: spawnCeilingForCalls(1, PROBE_DEADLINE_MS) + CASE_TIMEOUT },
+    async () => {
+      // The other arm of the same refusal, reached by the entry a volume lists and will not open rather than
+      // by a directory. A link left standing at the index's name is the shape a restore produces when the
+      // file it pointed at went alone, and the reading that met it has seen no header, so it owes the open's
+      // own errno and not a word about the copy's contents.
+      const { dir } = await heldIndexDir();
+      await rm(join(dir, RECEIPT_SIDECAR_FILE), { force: true });
+      await symlink('gone-from-this-volume', join(dir, RECEIPT_SIDECAR_FILE));
+
+      const refusal = await refusedInspection(dir);
+      const record = watched();
+
+      expect(refusal, 'an inspection answered for an index no open reached').toBeInstanceOf(Error);
+      const message = (refusal as Error).message;
+      expect(message, 'the refusal named no entry inside the copy').toContain(RECEIPT_SIDECAR_FILE);
+      expect(message, 'the refusal did not name the open it was refused at').toContain('refused to open with ENOENT');
+      expect(message, 'the refusal carried the directory it was handed').not.toContain(dir);
+      expectNoWrites(record, dir, 'the log');
+    },
+  );
+
+  it.runIf(modeRefusesListings)(
+    'an index in a directory that gave up no listing is refused, not answered as absent',
+    { timeout: spawnCeilingForCalls(1, PROBE_DEADLINE_MS) + CASE_TIMEOUT },
+    async () => {
+      // The listing is the whole witness an absence is owed, so a directory that answers no listing cannot
+      // be answered with the word that means it named nothing. Mode 111 is the state an operator reaches by
+      // restoring a copy with the traversal bit set and the read bit left off: the log opens by name, so the
+      // refusal cannot be about bytes this reading could not read, and the listing is what fails.
+      const { dir } = await heldIndexDir();
+      const was = (await stat(dir)).mode & 0o777;
+      await chmod(dir, 0o111);
+      let refusal: unknown;
+      try {
+        refusal = await refusedInspection(dir);
+      } finally {
+        await chmod(dir, was);
+      }
+      const record = watched();
+
+      expect(refusal, 'an inspection stated figures for a directory that gave up no listing').toBeInstanceOf(Error);
+      const message = (refusal as Error).message;
+      expect(message, 'the refusal named no entry inside the copy').toContain(RECEIPT_SIDECAR_FILE);
+      expect(message, 'the refusal does not say the listing is what failed').toContain(
+        'refused a listing of itself with',
+      );
+      expect(message, 'the refusal carried the directory it was handed').not.toContain(dir);
+      expectNoWrites(record, dir, 'the log');
+    },
+  );
+
+  it(
+    'an index beside no log states that this copy holds no log for it to speak for',
+    { timeout: spawnCeilingForCalls(1, PROBE_DEADLINE_MS) + CASE_TIMEOUT },
+    async () => {
+      // The fourth answer, and the one a transfer that lost the log alone arrives at: the index crossed, its
+      // header is a well-formed one, and there is no file here whose number it could be weighed against.
+      // Saying `for-another-file` here would be a claim about a comparison this reading never made, and an
+      // operator told the index names another volume goes looking at the wrong source. The pair below is the
+      // proof that the word is not a restatement of a missing log: the same directory holding an index
+      // that states no layout this build reads answers the third word instead.
+      const built = await heldIndexDir();
+      await rm(join(built.dir, RECEIPT_STORE_FILE), { force: true });
+      const orphan = await driveMembers(await inspected(built.dir), ['rcpt_01'], STAMP - 1, STAMP + 600);
+      const orphanRecord = watched();
+
+      const junk = await heldIndexDir();
+      await rm(join(junk.dir, RECEIPT_STORE_FILE), { force: true });
+      await writeFile(
+        join(junk.dir, RECEIPT_SIDECAR_FILE),
+        Uint8Array.from(Array.from({ length: 64 }, (_, i) => (i * 7) % 256)),
+      );
+      const malformed = await driveMembers(await inspected(junk.dir), ['rcpt_01'], STAMP - 1, STAMP + 600);
+      const malformedRecord = watched();
+
+      expect(orphan.inspection.log, 'the fixture left a log standing beside the index').toBe('absent');
+      expect(
+        orphan.inspection.index,
+        'an index beside no log was answered as a header this reading had weighed against a file',
+      ).toBe('beside-no-log');
+      expect(orphan.inspection.held.records, 'a copy with no log holds records').toBe(0);
+      expect(
+        listingsOf(orphanRecord),
+        'the log and the index of one copy were answered from two listings of one directory',
+      ).toEqual([`readdir(${built.dir})`]);
+      expect(malformed.inspection.log, 'the second fixture left a log standing too').toBe('absent');
+      expect(
+        malformed.inspection.index,
+        'a header that states no layout this build reads is a refusal of the header, not of the missing log',
+      ).toBe('for-another-file');
+      expect(listingsOf(malformedRecord), 'the second copy was listed twice as well').toEqual([
+        `readdir(${junk.dir})`,
+      ]);
     },
   );
 

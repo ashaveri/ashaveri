@@ -1510,10 +1510,14 @@ declined outright by `sidecarIndex: false`, and no byte of it enters the framing
 carried copy reports that second file without believing it: its answer carries an `index` member, stating
 `for-this-log` where the header declares the layout, the record kind and the log number this reading met,
 `for-another-file` where it declares anything else, an index whose bytes crossed unchanged from the volume
-that wrote it among them, and `absent` where the directory answered a listing of itself and named no such
-entry. No figure beside that member is read from it: an index is accepted by a reader that can chain the
-blocks beneath its header and re-hash the record its checkpoint ends on, and an inspection writes nothing
-and proves neither, so it names the witness and declines it. A third file
+that wrote it among them, `beside-no-log` where the copy holds that index and no log at all, so the number
+the header states belongs to a file this reading never met the number of, and `absent` where the directory
+answered a listing of itself and named no such entry. No figure beside that member is read from it: an index
+is accepted by a reader that can chain the blocks beneath its header and re-hash the record its checkpoint
+ends on, and an inspection writes nothing and proves neither, so it names the witness and declines it. One
+listing of the directory is what both absences are owed: where the log is the file that is missing, the same
+listing that says so is the one the index answer reads, and a directory that answers no listing at all is
+refused for both files rather than answered for either. A third file
 beside the log, `receipts.log.owner` (`RECEIPT_OWNER_FILE` in the same module), is one process's claim on the
 directory and carries no receipt byte. The claim is taken before the log is opened, because an opening prunes
 what has aged out and pruning is writing, so a second process finds the directory held rather than finding a

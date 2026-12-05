@@ -141,8 +141,9 @@ const SERVED: readonly {
  *
  * `refusal` is a walk that raised, which is what a broken chain still does and what the served path used to
  * do for a payload it could not read. `declined` is the answer the walk states beside its records: one entry
- * per code its decoder answered with, each naming the records it refused. Both are read after the loop, and
- * a case that asked for one and not the other would miss half of what a walk owes.
+ * per code its decoder answered with, each naming the records it refused and the reader that refused them.
+ * Both are read after the loop, and a case that asked for one and not the other would miss half of what a
+ * walk owes.
  */
 async function walked(
   store: ReceiptStore,
@@ -297,7 +298,7 @@ describe('the source a served range names beside a stamp', () => {
         `${engine.label}: a refused record cut off the records the walk proved behind it`,
       ).toEqual(['rcpt_first', 'rcpt_last']);
       expect(declined, `${engine.label}: the walk stated no refusal beside the records it handed back`).toEqual([
-        { code: DECODER_CODE!, count: 1, ids: ['rcpt_blind'] },
+        { code: DECODER_CODE!, count: 1, ids: ['rcpt_blind'], reader: 'store' },
       ]);
       for (const one of seen) {
         const stated = disclosed(one.receipt);
@@ -340,9 +341,13 @@ describe('the source a served range names beside a stamp', () => {
         ['rcpt_first'],
       );
       expect(declined, `${engine.label}: the refusal states no code, so the walk threw the answer away`).toEqual([
-        { code: 'BAD_PAYLOAD', count: 1, ids: ['rcpt_blind'] },
+        { code: 'BAD_PAYLOAD', count: 1, ids: ['rcpt_blind'], reader: 'store' },
       ]);
-      expect(declined[0], `${engine.label}: a refusal an operator can rewrite is not a stated answer`).not.toBeNull();
+      // Which reader declined is a member of the answer rather than a tone in a sentence, because a caller
+      // handed a `ReceiptStoreReader` holds no handle that says which of the two it was given, and a store
+      // that cannot read one of its own records is a different fix from a copy that arrived that way.
+      expect(declined[0], `${engine.label}: a walk that refused one record stated no entry for it`).toBeDefined();
+      expect(declined[0]!.reader, `${engine.label}: the entry does not say which reader declined`).toBe('store');
       expect(Object.isFrozen(declined[0]), `${engine.label}: the refusal entry is not frozen`).toBe(true);
       expect(await store.get('rcpt_blind'), `${engine.label}: the refused record lost its own bytes`).toEqual(blind);
     }
@@ -384,8 +389,8 @@ describe('the source a served range names beside a stamp', () => {
         'rcpt_last',
       ]);
       expect(declined, `${engine.label}: the two codes were folded, or one went unreported`).toEqual([
-        { code: 'BAD_PAYLOAD', count: 2, ids: ['rcpt_no_items_a', 'rcpt_no_items_b'] },
-        { code: DECODER_CODE!, count: 1, ids: ['rcpt_not_cbor'] },
+        { code: 'BAD_PAYLOAD', count: 2, ids: ['rcpt_no_items_a', 'rcpt_no_items_b'], reader: 'store' },
+        { code: DECODER_CODE!, count: 1, ids: ['rcpt_not_cbor'], reader: 'store' },
       ]);
       const stated = declined.reduce((total, one) => total + one.count, 0);
       expect(stated, `${engine.label}: the counts do not reach the three records this walk refused`).toBe(3);
