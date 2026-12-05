@@ -123,28 +123,58 @@ const KIND_TRIM = 1;
 const KIND_RECEIPT_BOUNDED = 2;
 
 /**
- * The sidecar's own layout: `magic:4 || version:u16 || receiptKind:u8 || identityLen:u16 || identity`,
- * then blocks, each one `recordCount:u32 || checkpointBytes:u64` followed by that many entries and a
- * closing check. An entry is `recordStart:u64 || seq:u64 || iat:u64 || payloadLen:u32 || idLen:u16 || id
- * || digest:32`. Nothing is rewritten in place: a block is appended, and the whole file is replaced only
- * when the store file it speaks for has been replaced, which is the only moment its header stops being
- * true.
+ * The sidecar's own layout: `magic:4 || version:u16 || receiptKind:u8 || identityLen:u16 || sealHead:32 ||
+ * boundState:u8 || boundSeconds:u32 || sourceNameLen:u16 || identity || sourceName`, then blocks, each one
+ * `recordCount:u32 || checkpointBytes:u64` followed by that many entries and a closing check. An entry is
+ * `recordStart:u64 || seq:u64 || iat:u64 || payloadLen:u32 || idLen:u16 || id || digest:32`. Nothing is
+ * rewritten in place: a block is appended, and the whole file is replaced only when the store file it speaks
+ * for has been replaced, which is the only moment its header stops being true.
  *
- * The header also names which kind of receipt record the index speaks for, because an entry carries the
- * width of a payload and nothing about the kind that width belongs to, and a bounded record's payload is
- * four bytes wider than the receipt it carries. An index whose declaration disagrees with the
- * configuration is an index that cannot be believed for the records it indexes, so the opening falls back
- * to the store file, where the kind of every record is read off the bytes. Version 1 stated no kind, and
- * an index written under it is refused by the version check rather than reinterpreted by a parser that
- * would have to guess what the absent byte meant.
+ * The header states three facts about the run of records beneath it, each of which an entry carries no
+ * witness of on its own.
+ *
+ * It names which kind of receipt record the index speaks for, because an entry carries the width of a
+ * payload and nothing about the kind that width belongs to, and a bounded record's payload is four bytes
+ * wider than the receipt it carries. An index whose declaration disagrees with the configuration is an
+ * index that cannot be believed for the records it indexes, so the opening falls back to the store file,
+ * where the kind of every record is read off the bytes.
+ *
+ * It states the disclosure pair - the source name and the bound that source declared about itself - that
+ * every record under this header carries in its own payload. A served claim is written from that pair, so
+ * a walk that reads it here hands over 20,000 receipts without opening 20,000 payloads. The header may
+ * state it only because the sealing read it off every record it filed and found one answer throughout:
+ * a run that mixes two sources, or holds bytes this build's decoder does not open, seals a header naming
+ * no source at all, which is what leaves the per-record path standing as the fallback rather than as a
+ * guess.
+ *
+ * It states the chain head the sealed run chains from, so the index is tied to the content it sealed rather
+ * than to the number a volume happened to hold for a file. A reading recomputes that head from the log's own
+ * leading trim run and believes the index when the two agree, whichever file the bytes are sitting in.
+ *
+ * Version 1 stated no kind, version 2 stated no pair and no head, and a header under either is refused by
+ * the version check rather than reinterpreted by a parser that would have to guess what an absent byte
+ * meant: no index this repository publishes carries those bytes, and an opening that declines one re-derives
+ * the whole file from the log, which is what a declined index has always cost.
  */
 const SIDECAR_MAGIC = 'ASRI';
-const SIDECAR_VERSION = 2;
+const SIDECAR_VERSION = 3;
 /**
- * magic, version, the one byte naming the receipt kind the indexed records are, and the width of the
- * volume pair this sidecar names its store file by.
+ * magic, version, the one byte naming the receipt kind the indexed records are, the width of the volume
+ * pair this sidecar names its store file by, the head the sealed run chains from, the byte that says
+ * whether a bound was measured, the bound, and the width of the source name.
  */
-const SIDECAR_HEADER_BYTES = 4 + 2 + 1 + 2;
+const SIDECAR_HEADER_BYTES = 4 + 2 + 1 + 2 + PREV_BYTES + 1 + 4 + 2;
+/** Where the header starts stating the content it sealed, rather than the file it was written beside. */
+const SIDECAR_SEAL_HEAD_OFFSET = 9;
+/** Whether the sealing measured a bound on the source it names, which is the difference a claim turns on. */
+const SIDECAR_BOUND_STATE_OFFSET = SIDECAR_SEAL_HEAD_OFFSET + PREV_BYTES;
+const SIDECAR_BOUND_SECONDS_OFFSET = SIDECAR_BOUND_STATE_OFFSET + 1;
+const SIDECAR_SOURCE_LEN_OFFSET = SIDECAR_BOUND_SECONDS_OFFSET + 4;
+const SIDECAR_BOUND_UNMEASURED = 0;
+const SIDECAR_BOUND_MEASURED = 1;
+/** The widest source name the header's length field states; a longer name seals no pair rather than a lie. */
+const MAX_SIDECAR_SOURCE_NAME_BYTES = 0xffff;
+
 /** Everything of an entry that is not the id it names or the digest it carries. */
 const SIDECAR_ENTRY_HEAD_BYTES = 8 + 8 + 8 + 4 + 2;
 /** How many entries a block counts, and the byte of the store file the block speaks for. */
@@ -258,6 +288,15 @@ interface StoreState {
   identity: string;
   /** The position the next chained record takes, which is one past the last record ever written. */
   nextSeq: number;
+  /**
+   * The disclosure pair the store's index states in its header, and which every record this store can
+   * serve therefore carries in its own payload. A served claim is written from it without opening the
+   * record. Null is the whole of the other cases read together: no index, an index that claims no pair,
+   * an index the store stopped maintaining because a record it filed disclosed another. On null the walk
+   * reads each claim off the record it is about to hand over, which is what it did before a header could
+   * state one and is the fallback the format keeps on purpose.
+   */
+  stamped: StampDeclaration | null;
   /** Bytes the leading run of trim records occupies, so a compaction keeps them rather than eats them. */
   trimRunEnd: number;
   /** The digest the oldest surviving receipt was chained from, which is the newest seam. */
@@ -1383,6 +1422,16 @@ interface Scan {
   anchor: Buffer;
   /** The position the next record takes, which is one past the last record read. */
   seq: number;
+  /**
+   * The disclosure every receipt record this run has stated about its own stamp, or null while nothing has
+   * been read that could state one. A walk that is filing an index sets it from each record's payload and
+   * gives it up to null at the first record stating another pair, or one whose payload this build's decoder
+   * does not open: the header a sealing writes carries this value, so a served walk can name a record's
+   * stamp source off the header only where the sealing read that source off every record beneath it. A
+   * reading that files no index decodes no payload for it and leaves this null, which is why the field is
+   * settled where the entries are collected rather than at the scan.
+   */
+  sealed: StampDeclaration | null;
   trimRunEnd: number;
   /** The byte past the last complete record this scan read. */
   end: number;
@@ -1397,6 +1446,7 @@ function emptyScan(receiptKind: ReceiptRecordKind): Scan {
     expectedPrev: none,
     lastDigest: none,
     anchor: none,
+    sealed: null,
     seq: 0,
     trimRunEnd: 0,
     end: 0,
@@ -1436,6 +1486,7 @@ function stateOf(scan: Scan, identity: string, account: LogAccount): StoreState 
     size: scan.end,
     identity,
     nextSeq: scan.seq,
+    stamped: sealedOf(scan),
     trimRunEnd: scan.trimRunEnd,
     anchor: scan.anchor,
     trims: scan.trims,
@@ -1576,6 +1627,12 @@ function parseRecords(bytes: Buffer, base: number, scan: Scan, entries: Checkpoi
       scan.expectedPrev = entry.digest;
       scan.lastDigest = entry.digest;
       scan.records.set(entry.id, locationOf(entry, boundBytes));
+      // Read for an index only: a sealing that means to state one disclosure pair in its header has to
+      // have read what every record beneath that header says, and a reading that files no entries is asked
+      // for no such statement. The receipt bytes start where the period this kind states ends.
+      if (entries !== null) {
+        noteDisclosure(scan, disclosedSourceOf(bytes.subarray(payloadStart + boundBytes, payloadEnd)));
+      }
       entries?.push(entry);
       scan.seq += 1;
     }
@@ -1621,19 +1678,126 @@ async function readSpan(file: FileHandle, from: number, length: number): Promise
   return bytesRead === length ? buffer : buffer.subarray(0, bytesRead);
 }
 
+/** What one sidecar header states, read by the only two readers that weigh it. */
+interface SidecarHeader {
+  /** The byte the first block starts at, which is also what the first block chains from. */
+  readonly headerEnd: number;
+  /** The volume pair the sealing had open, in the store's own terms. A statement about a file, not about bytes. */
+  readonly identity: string;
+  /** The chain head the sealed run chains from, which is what a reading weighs its own recomputation against. */
+  readonly sealHead: Buffer;
+  /** The disclosure pair every record beneath this header states, or null when the header claims none. */
+  readonly sealed: StampDeclaration | null;
+}
+
 /**
- * The header every block chains from: which store file this index speaks for, in what layout, and which
- * kind of receipt record the entries underneath it index.
+ * Reads one sidecar header, or says that this build reads no such layout.
+ *
+ * The whole of the guard is here so that an opening resuming from an index and an inspection of a carried
+ * copy ask the same questions of the same bytes and cannot drift into two dialects about what a header
+ * states. Nothing on this path weighs the header against the log: the caller holds the log, the number, or
+ * neither, and decides what a header it can read is good for.
+ *
+ * A header naming no store file is refused rather than read as naming an empty one, because the field is
+ * the index's own statement of what it sits beside and an index that says nothing about that was not
+ * written by this store. `boundState` and the bound beside it are read as one statement: a header that
+ * says nobody measured and carries a number anyway states two, and the reader that guessed between them
+ * would be choosing a claim about a clock.
  */
-function sidecarHeader(identity: string, recordKind: number): Buffer {
+function readSidecarHeader(bytes: Buffer, receiptKind: ReceiptRecordKind): SidecarHeader | null {
+  if (
+    bytes.length < SIDECAR_HEADER_BYTES ||
+    bytes.subarray(0, 4).toString('utf8') !== SIDECAR_MAGIC ||
+    bytes.readUInt16BE(4) !== SIDECAR_VERSION ||
+    bytes.readUInt8(6) !== receiptKindByte(receiptKind)
+  ) {
+    return null;
+  }
+  const identityLength = bytes.readUInt16BE(7);
+  const sourceLength = bytes.readUInt16BE(SIDECAR_SOURCE_LEN_OFFSET);
+  const boundState = bytes.readUInt8(SIDECAR_BOUND_STATE_OFFSET);
+  const boundSeconds = bytes.readUInt32BE(SIDECAR_BOUND_SECONDS_OFFSET);
+  const headerEnd = SIDECAR_HEADER_BYTES + identityLength + sourceLength;
+  const unmeasured = boundState === SIDECAR_BOUND_UNMEASURED && boundSeconds === 0;
+  if (
+    identityLength === 0 ||
+    bytes.length < headerEnd + SIDECAR_BLOCK_HEAD_BYTES ||
+    (boundState !== SIDECAR_BOUND_MEASURED && !unmeasured) ||
+    (sourceLength === 0 && !unmeasured)
+  ) {
+    return null;
+  }
+  const identity = bytes.subarray(SIDECAR_HEADER_BYTES, SIDECAR_HEADER_BYTES + identityLength).toString('utf8');
+  if (identity === '') {
+    return null;
+  }
+  const sealHead = Buffer.from(bytes.subarray(SIDECAR_SEAL_HEAD_OFFSET, SIDECAR_SEAL_HEAD_OFFSET + PREV_BYTES));
+  const sealed =
+    sourceLength === 0
+      ? null
+      : {
+          name: bytes.subarray(SIDECAR_HEADER_BYTES + identityLength, headerEnd).toString('utf8'),
+          uncertaintySeconds: boundState === SIDECAR_BOUND_MEASURED ? boundSeconds : null,
+        };
+  return { headerEnd, identity, sealHead, sealed };
+}
+
+/**
+ * The header every block chains from: which store file this index speaks for, in what layout, which kind
+ * of receipt record the entries underneath it index, the chain head those entries chain from, and the
+ * disclosure pair every one of them states in its own payload.
+ *
+ * `sealed` is what the sealing read off the records, not what this opening's configuration reads: a header
+ * naming a source no record under it names would let a served claim state a stamp source the receipt never
+ * disclosed. Null is the honest answer for a run that mixed two sources or held bytes this build's decoder
+ * does not open, and it is spelled as a name of no bytes, which is the one spelling that keeps the
+ * per-record path in place rather than making a statement no record agrees with.
+ */
+function sidecarHeader(identity: string, recordKind: number, sealHead: Uint8Array, sealed: StampDeclaration | null): Buffer {
   const name = Buffer.from(identity, 'utf8');
-  const out = Buffer.alloc(SIDECAR_HEADER_BYTES + name.length);
+  const source = sealed === null ? EMPTY_NAME : Buffer.from(sealed.name, 'utf8');
+  const seconds = sealed === null ? null : sealed.uncertaintySeconds;
+  const out = Buffer.alloc(SIDECAR_HEADER_BYTES + name.length + source.length);
   out.write(SIDECAR_MAGIC, 0, 'utf8');
   out.writeUInt16BE(SIDECAR_VERSION, 4);
   out.writeUInt8(recordKind, 6);
   out.writeUInt16BE(name.length, 7);
+  Buffer.from(sealHead).copy(out, SIDECAR_SEAL_HEAD_OFFSET);
+  out.writeUInt8(seconds === null ? SIDECAR_BOUND_UNMEASURED : SIDECAR_BOUND_MEASURED, SIDECAR_BOUND_STATE_OFFSET);
+  out.writeUInt32BE(seconds ?? 0, SIDECAR_BOUND_SECONDS_OFFSET);
+  out.writeUInt16BE(source.length, SIDECAR_SOURCE_LEN_OFFSET);
   name.copy(out, SIDECAR_HEADER_BYTES);
+  source.copy(out, SIDECAR_HEADER_BYTES + name.length);
   return out;
+}
+
+/** The spelling of "this header names no source", which is a name of no bytes rather than a short one. */
+const EMPTY_NAME = Buffer.alloc(0);
+
+/**
+ * Whether one disclosure fits the header that would state it.
+ *
+ * Two fields bound this, and neither is allowed to saturate: a name wider than the u16 in front of it, or a
+ * bound wider than the u32 holding it, would have to be filed as a number nobody chose, which is the failure
+ * `retentionBoundsFault` refuses for a trim record's bounds. A sealing that meets either states no pair at
+ * all, which costs the served walk its fast path and costs a receipt nothing it was going to say.
+ */
+function statableInHeader(declared: StampDeclaration): boolean {
+  return (
+    Buffer.byteLength(declared.name, 'utf8') <= MAX_SIDECAR_SOURCE_NAME_BYTES &&
+    (declared.uncertaintySeconds === null ||
+      (Number.isInteger(declared.uncertaintySeconds) && declared.uncertaintySeconds <= MAX_COUNTER))
+  );
+}
+
+/** Whether two disclosures are the one statement a header can carry for a whole run of records. */
+function sameDeclaration(first: StampDeclaration, second: StampDeclaration): boolean {
+  return first.name === second.name && first.uncertaintySeconds === second.uncertaintySeconds;
+}
+
+/** Whether two headers-state-no-pair answers, or two pairs, are the same claim about a run of records. */
+function sameSealed(first: StampDeclaration | null, second: StampDeclaration | null): boolean {
+  return first === null ? second === null : second !== null && sameDeclaration(first, second);
 }
 
 function entryBytes(entry: CheckpointEntry): Buffer {
@@ -1683,6 +1847,15 @@ interface SidecarState {
    */
   readonly recordKind: number;
   /**
+   * The disclosure pair this index states in its header, which is the pair every record beneath it carries
+   * in its payload, read off those records by the sealing that wrote the header. Null says the header names
+   * no source: either the run beneath it mixed two, or held bytes this build's decoder does not open, or
+   * holds nothing. It is what the served walk reads instead of decoding a record, and an append that
+   * discloses another pair takes it away from the whole run, because a header may not state a fact about a
+   * record filed after the sealing that checked it.
+   */
+  sealed: StampDeclaration | null;
+  /**
    * The check the last block on disk closed with, which the next block chains from. Null says the
    * index is not being maintained any more, either because it was never written or because a write
    * refused, and it stays null until an opening rebuilds it from the store file.
@@ -1692,10 +1865,23 @@ interface SidecarState {
   pending: CheckpointEntry[];
 }
 
-/** Writes the index whole: a header naming the store file, then a block per run of entries. */
-async function writeSidecar(sidecar: SidecarState, identity: string, entries: readonly CheckpointEntry[]): Promise<void> {
+/**
+ * Writes the index whole: a header naming the store file, the head the sealed run chains from and the
+ * disclosure every record beneath it states, then a block per run of entries.
+ *
+ * `sealHead` is not copied out of the entries, which would make it a claim an index could support with
+ * nothing outside itself: it is the chain head the sealing recomputed from the store file's own leading
+ * trim run, the same figure the next reading recomputes to decide whether it may believe these bytes.
+ */
+async function writeSidecar(
+  sidecar: SidecarState,
+  identity: string,
+  sealHead: Uint8Array,
+  sealed: StampDeclaration | null,
+  entries: readonly CheckpointEntry[],
+): Promise<void> {
   try {
-    const header = sidecarHeader(identity, sidecar.recordKind);
+    const header = sidecarHeader(identity, sidecar.recordKind, sealHead, sealed);
     let previous: Buffer = Buffer.from(sha256(header));
     const file = await open(sidecar.path, 'w');
     try {
@@ -1709,12 +1895,14 @@ async function writeSidecar(sidecar: SidecarState, identity: string, entries: re
       await file.close();
     }
     sidecar.previous = previous;
+    sidecar.sealed = sealed;
     sidecar.pending = [];
   } catch {
     // A store whose index could not be written serves its file, which is all it ever promised. The
     // next opening reads the whole file and tries again, so a full volume is a slow start and not a
     // refusal, and nothing about the receipts depends on this having worked.
     sidecar.previous = null;
+    sidecar.sealed = null;
   }
 }
 
@@ -1733,12 +1921,32 @@ async function flushSidecar(sidecar: SidecarState): Promise<void> {
     sidecar.previous = block.check;
   } catch {
     sidecar.previous = null;
+    sidecar.sealed = null;
   }
 }
 
-/** Notes one appended record. Costs a put nothing until the entries fill a block. */
-async function noteEntry(sidecar: SidecarState | null, entry: CheckpointEntry): Promise<void> {
+/**
+ * Notes one appended record. Costs a put nothing until the entries fill a block.
+ *
+ * `stated` is the disclosure this record carries in its own payload, which the append read off the bytes it
+ * was already holding. It decides whether the index may go on stating the pair its header names: a header
+ * cannot answer for a record filed after the sealing that checked the ones beneath it, so an append
+ * disclosing anything else takes the index out of maintenance and leaves the served walk reading each claim
+ * off the record it hands over, which is what it did before a header could state a pair. The next opening
+ * re-reads the log and seals a header for the run it finds there.
+ *
+ * Declining to index is the whole of the cost. The record is filed, served, and refused for a claim exactly
+ * as it would have been beside an index that was never written, and a payload no decoder of this build
+ * opens costs the pair rather than the receipt.
+ */
+async function noteEntry(sidecar: SidecarState | null, entry: CheckpointEntry, stated: StampDeclaration | null): Promise<void> {
   if (sidecar === null || sidecar.previous === null) {
+    return;
+  }
+  if (sidecar.sealed !== null && (stated === null || !sameDeclaration(sidecar.sealed, stated))) {
+    sidecar.previous = null;
+    sidecar.sealed = null;
+    sidecar.pending = [];
     return;
   }
   sidecar.pending.push(entry);
@@ -1764,6 +1972,11 @@ interface Checkpoint {
    * file ends on a whole block. Stated rather than removed so a reader can report the gap it saw.
    */
   readonly tornBlockBytes: number;
+  /**
+   * The disclosure pair this header states, which the served walk reads in place of a record's payload, or
+   * null when the header states none and every claim has to be read off the record it travels beside.
+   */
+  readonly sealed: StampDeclaration | null;
 }
 
 /**
@@ -1773,9 +1986,9 @@ interface Checkpoint {
  * makes an opening fail, because an index that cannot be read is a store that reads its file instead.
  * That includes an error of this function's own, which is swallowed rather than reported.
  */
-async function loadSidecar(file: FileHandle, path: string, identity: string, fileSize: number, receiptKind: ReceiptRecordKind): Promise<Checkpoint | null> {
+async function loadSidecar(file: FileHandle, path: string, fileSize: number, receiptKind: ReceiptRecordKind): Promise<Checkpoint | null> {
   try {
-    return await readCheckpoint(file, path, identity, fileSize, receiptKind);
+    return await readCheckpoint(file, path, fileSize, receiptKind);
   } catch {
     return null;
   }
@@ -1805,29 +2018,25 @@ async function loadSidecar(file: FileHandle, path: string, identity: string, fil
  * is the other half of the same trade: a location out of the index is read through `readReceipt`, which
  * hashes the bytes it is about to hand over against the digest the index holds and refuses if they
  * disagree. What an index can change is what an opening refuses at the opening, never what it serves.
+ * The disclosure pair its header states is the one exception, and it is bounded by how it was obtained:
+ * only a sealing that read that pair off every record beneath the header writes it, so a served claim
+ * named from the header is a claim some earlier reading of these bytes proved record by record.
  * `FileReceiptStoreOptions.sidecarIndex` declines the sidecar index outright, which is how an operator
  * who needs the whole chain recomputed asks for it. Recomputing it is not a visit that writes nothing:
  * the same opening takes the claim on the directory, the `receipts.log.owner` beside the log, creates
  * the store file when it is absent, and cuts a partial trailing record off the end of the log it is
  * reading. The option declines the index file, and never the reading of the store file.
  */
-async function readCheckpoint(file: FileHandle, path: string, identity: string, fileSize: number, receiptKind: ReceiptRecordKind): Promise<Checkpoint | null> {
+async function readCheckpoint(file: FileHandle, path: string, fileSize: number, receiptKind: ReceiptRecordKind): Promise<Checkpoint | null> {
   const bytes = await readFile(path).catch(() => null);
   if (bytes === null) {
     return null;
   }
-  const identityLength = bytes.length >= SIDECAR_HEADER_BYTES ? bytes.readUInt16BE(7) : 0;
-  const headerEnd = SIDECAR_HEADER_BYTES + identityLength;
-  if (
-    identityLength === 0 ||
-    bytes.length < headerEnd + SIDECAR_BLOCK_HEAD_BYTES ||
-    bytes.subarray(0, 4).toString('utf8') !== SIDECAR_MAGIC ||
-    bytes.readUInt16BE(4) !== SIDECAR_VERSION ||
-    bytes.readUInt8(6) !== receiptKindByte(receiptKind) ||
-    bytes.subarray(SIDECAR_HEADER_BYTES, headerEnd).toString('utf8') !== identity
-  ) {
+  const stated = readSidecarHeader(bytes, receiptKind);
+  if (stated === null) {
     return null;
   }
+  const { headerEnd, sealed } = stated;
   // How many payload bytes of an indexed record belong to the period its kind states rather than to the
   // receipt. The declaration above is what makes this one answer good for every entry in the index.
   const boundBytes = boundBytesOf(receiptKindByte(receiptKind));
@@ -1927,6 +2136,11 @@ async function readCheckpoint(file: FileHandle, path: string, identity: string, 
     scan.trims.push(...run.trims);
     scan.anchor = run.anchor;
     scan.trimRunEnd = run.trimRunEnd;
+    // Seeded with the header's own claim, so the records a resume reads out of the file after the
+    // checkpoint are weighed against it rather than allowed to restate the run. A header stating no pair
+    // stays a header stating no pair whatever the tail discloses, and a header stating one gives the pair
+    // up at the first tail record disclosing another.
+    scan.sealed = stated.sealed ?? NO_SEALED_SOURCE;
   } catch {
     return null;
   }
@@ -1935,7 +2149,7 @@ async function readCheckpoint(file: FileHandle, path: string, identity: string, 
   scan.lastDigest = last.digest;
   scan.seq = last.seq + 1;
   scan.end = checkpointBytes;
-  return { scan, checkpointBytes, previous, indexWholeBytes: whole, tornBlockBytes: bytes.length - whole };
+  return { scan, checkpointBytes, previous, indexWholeBytes: whole, tornBlockBytes: bytes.length - whole, sealed: stated.sealed };
 }
 
 /**
@@ -2006,7 +2220,7 @@ export async function readReceiptStoreCheckpoint(
   }
   try {
     const stats = await file.stat();
-    const loaded = await readCheckpoint(file, join(dir, RECEIPT_SIDECAR_FILE), serialOf(stats), stats.size, receiptKind);
+    const loaded = await readCheckpoint(file, join(dir, RECEIPT_SIDECAR_FILE), stats.size, receiptKind);
     if (loaded === null) return ABSENT_CHECKPOINT;
     let firstSequence = Number.MAX_SAFE_INTEGER;
     let lastSequence = -1;
@@ -2038,7 +2252,7 @@ async function readStore(path: string, file: FileHandle, sidecar: SidecarState |
   // that follows a refused reading reads a file this opening may already have shortened.
   const account: LogAccount = { bytesBefore: null, partialTailBytes: 0 };
   if (sidecar !== null) {
-    const loaded = await loadSidecar(file, sidecar.path, identity, stats.size, receiptKind);
+    const loaded = await loadSidecar(file, sidecar.path, stats.size, receiptKind);
     if (loaded !== null) {
       try {
         // The block that never finished sits behind the checkpoint, and this opening holds the claim on
@@ -2058,20 +2272,43 @@ async function readStore(path: string, file: FileHandle, sidecar: SidecarState |
         }
         sidecar.previous = loaded.previous;
         sidecar.pending = tail;
+        sidecar.sealed = loaded.sealed;
+        // The header's claim covers the records beneath it, and the records past the checkpoint are being
+        // filed by this opening rather than by the sealing that wrote that header. If they disclose
+        // another pair, the index this store holds would state one pair over records disclosing another, so
+        // this opening stops maintaining it and lets the served walk read each claim off its own record.
+        if (!sameSealed(sealedOf(loaded.scan), loaded.sealed)) {
+          sidecar.previous = null;
+          sidecar.sealed = null;
+          sidecar.pending = [];
+        }
         await flushSidecar(sidecar);
-        return stateOf(loaded.scan, identity, account);
+        const resumed = stateOf(loaded.scan, identity, account);
+        if (sidecar.previous === null) {
+          resumed.stamped = null;
+        }
+        return resumed;
       } catch {
         // Past the checkpoint the file answers for itself, and a tail that cannot be read is read again
         // from the first byte rather than refused: the store file is the authority here. A record whose
         // kind this store does not write is refused from there as certainly as from the tail, because
         // the walk below reads the same bytes and asks the same question of them.
+        sidecar.previous = null;
+        sidecar.sealed = null;
+        sidecar.pending = [];
       }
     }
   }
   const entries: CheckpointEntry[] = [];
   const state = await walk(path, file, sidecar === null ? null : entries, receiptKind, account);
   if (sidecar !== null) {
-    await writeSidecar(sidecar, identity, entries);
+    // The head the sealed run chains from, recomputed from the bytes this walk just read, and the one
+    // disclosure pair every one of those bytes stated. A store that filed no receipt seals a binding no
+    // reader is asked to believe, because an index holding no record is refused before it is read.
+    await writeSidecar(sidecar, identity, state.anchor, state.stamped, entries);
+    if (sidecar.previous === null) {
+      state.stamped = null;
+    }
   }
   return state;
 }
@@ -2344,6 +2581,9 @@ async function compact(
   state.trimRunEnd = recovered.trimRunEnd;
   state.anchor = recovered.anchor;
   state.trims = recovered.trims;
+  // The rewrite left a shorter file and a fresh index behind it, so the pair a served claim may state off
+  // that header is whatever the sealing that wrote the new one read off these bytes.
+  state.stamped = recovered.stamped;
   state.dropped = { byAge: 0, byCount: 0 };
 }
 
@@ -3301,7 +3541,7 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
   const sidecar: SidecarState | null =
     options.sidecarIndex === false
       ? null
-      : { path: join(options.dir, RECEIPT_SIDECAR_FILE), recordKind, previous: null, pending: [] };
+      : { path: join(options.dir, RECEIPT_SIDECAR_FILE), recordKind, sealed: null, previous: null, pending: [] };
   // Claimed before the log is opened, and before any of it is pruned, truncated or re-indexed: a second
   // writer that got that far has already forked the chain the claim exists to keep whole. The
   // configuration above is refused first because it costs the volume nothing to answer, and a refusal
@@ -3560,8 +3800,14 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
       // Told to the index before retention is applied, because the index speaks for the records the
       // file holds: a receipt that retirement drops out of the served set is still bytes in the file
       // until a compaction says otherwise, and an opening that re-derives the file would index it.
+      // The disclosure is read off the bytes this append already holds, since a header may only state the
+      // pair every record beneath it states: the append that discloses another takes the index out of
+      // maintenance and takes the served walk back to reading each claim off its own record.
       for (const each of records) {
-        await noteEntry(sidecar, each.entry);
+        await noteEntry(sidecar, each.entry, sidecar !== null && sidecar.previous !== null ? disclosedSourceOf(each.append.payload.subarray(boundBytes)) : null);
+      }
+      if (sidecar !== null && sidecar.previous === null) {
+        state.stamped = null;
       }
       prune(state, retention, now(), hold);
       await compact(path, state, now(), retention, putDownHandles, sidecar, receiptKind);
@@ -3688,10 +3934,17 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
       // keeping more receipts than one query may hold answers a walk over all of them regardless.
       const snapshot = state.records;
       const through = state.nextSeq;
+      // Where the walk reads a record's stamp source from, settled at the same instant as the snapshot so
+      // one walk states one account. The index's header when it states a pair the sealing read off every
+      // record beneath it, the record's own payload every other time.
       // Fixed at the same instant as the snapshot, so a walk over an idle store serves the set its
       // own clock states and a receipt that ages partway through the walk is not cut out from under a
       // caller that was admitted the set before it left.
       const unserved = unservedIds(snapshot, retention, now(), hold);
+      // Where this walk reads a record's stamp source from, settled at the same instant as the snapshot so
+      // one walk states one account: the index's header where it states a pair the sealing read off every
+      // record beneath it, and each record's own payload every other time.
+      const sourceOf = state.stamped === null ? servedSourceOf : sealedSourceOf(state.stamped);
       const declined = newWalkRefusals('store');
       const range: ReceiptRange = Object.freeze({
         refusal: declined.refusal,
@@ -3752,7 +4005,7 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
                     // came before it. Membership above was decided by this opening's own clock reading and
                     // its age and count bounds, which read no disclosure. A payload this walk declines
                     // states itself in `refusal` and holds no claim, so the chain after it is still walked.
-                    const claim = claimOf(servedSourceOf, declined, receipt, id, where.iat, from, to);
+                    const claim = claimOf(sourceOf, declined, receipt, id, where.iat, from, to);
                     if (claim !== null) {
                       yield { id, iat: where.iat, receipt, claim };
                     }
@@ -3844,6 +4097,68 @@ function stampDisclosureOf(receipt: Uint8Array, id: string, answerer: string): S
 }
 
 /**
+ * The disclosure one record's bytes state about the clock its stamp came from, or nothing when they state no
+ * readable one.
+ *
+ * This is `stampDisclosureOf` asked a different question. That function is a served walk's: it names the
+ * record it could not open and raises, because the walk owes a caller a reason its answer is shorter than
+ * the window it asked for. A sealing asks instead, because a record whose payload no decoder of this build
+ * opens is a record the store still files and still serves under a claim written from that payload when it
+ * can be written, and all the sealing loses is the right to state one pair for the whole run in its header.
+ *
+ * Nothing here refuses a byte of the store file, and nothing here reads a clock: the answer is what the
+ * record says about itself, read through the published decoder and no other parser.
+ */
+function disclosedSourceOf(receipt: Uint8Array): StampDeclaration | null {
+  try {
+    const stated = decodeReceipt(receipt).payload.sd;
+    return statableInHeader(stated) ? stated : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The answer a run states when it cannot state one: a source of no name, which is the spelling the header
+ * uses for "no pair is claimed below me" and the state the served walk reads as its fallback.
+ *
+ * An empty name is not a narrowed version of a real one. `gateway/src/time-source-state.ts` refuses to
+ * publish a document whose source text is empty for the same reason this run adopts it as a poison: an
+ * unnamed source names nothing, so no claim can be built from it, and a header carrying it states nothing.
+ */
+const NO_SEALED_SOURCE: StampDeclaration = Object.freeze({ name: '', uncertaintySeconds: null });
+
+/**
+ * Folds one record's disclosure into what the whole run has said so far.
+ *
+ * The run's answer is the pair every record beneath it states, which is the only statement a header may
+ * carry for all of them, so the first record disclosing anything else ends the claim rather than widening
+ * it. A record disclosing nothing ends it too, since a header naming a source for a record that names none
+ * would be a claim about a stamp no reader can check.
+ */
+function noteDisclosure(scan: Scan, stated: StampDeclaration | null): void {
+  if (scan.sealed === null) {
+    scan.sealed = stated ?? NO_SEALED_SOURCE;
+    return;
+  }
+  if (stated === null || !sameDeclaration(scan.sealed, stated)) {
+    scan.sealed = NO_SEALED_SOURCE;
+  }
+}
+
+/**
+ * The pair a run states for its header, or null when it states none.
+ *
+ * A scan that read no receipt record states none, because there is nothing beneath such a header for a
+ * statement to cover, and a run that mixed two disclosures states none for the same reason it is refused
+ * rather than averaged: a blended answer describes every record in the run and discloses none of them.
+ */
+function sealedOf(scan: Scan): StampDeclaration | null {
+  const sealed = scan.sealed;
+  return sealed === null || sealed.name === NO_SEALED_SOURCE.name ? null : sealed;
+}
+
+/**
  * The source one record states it was stamped from, read off the bytes the caller is about to hold.
  *
  * `sd` is the issuance's own disclosure of where its `iat` came from, and a carried copy keeps that
@@ -3898,6 +4213,30 @@ function servedSourceOf(receipt: Uint8Array, id: string): TimeSource {
       throw new Error(`record ${id} states the source it was stamped from: a served claim reads no clock beside it`);
     },
   };
+}
+
+/**
+ * The source every record under one index header states it was stamped from, without opening any of them.
+ *
+ * The pair is the header's, and the header is only entitled to state one because the sealing that wrote it
+ * read that pair off every record beneath it: `writeSidecar` is handed what the walk of the file found, and
+ * an append disclosing anything else takes the index out of maintenance rather than quietly widening the
+ * claim. So a walk through this view states what the records themselves disclose, and what it saves is the
+ * decode of a signed document whose stamp source it was only going to read out of the payload.
+ *
+ * The name and the bound are both the record's own, so a store that rotated its time source serves the
+ * earlier records under the clock they were stamped from exactly as it did reading them off the payload:
+ * the rotation is what costs the pair, since the run beneath a header then holds two disclosures and the
+ * header ends up naming neither.
+ */
+function sealedSourceOf(sealed: StampDeclaration): (receipt: Uint8Array, id: string) => TimeSource {
+  return () => ({
+    name: sealed.name,
+    uncertaintySeconds: sealed.uncertaintySeconds,
+    nowSeconds: () => {
+      throw new Error('the index states the source its records were stamped from: a served claim reads no clock beside it');
+    },
+  });
 }
 
 /**
