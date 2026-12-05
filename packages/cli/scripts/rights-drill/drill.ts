@@ -29,13 +29,16 @@ import {
  * says it should, and nothing here states that any duty is discharged: the rows say what a program did
  * to bytes in a temporary directory.
  *
- * Run it as `pnpm drill:rights` from the workspace root, which builds first: the legs drive the built
- * command, the built gateway and the built store, because a drill that exercised a re-typed copy of them
- * would be a claim about the copy.
+ * Run it as `pnpm drill:rights --record <file>` from the workspace root, which builds first: the legs
+ * drive the built command, the built gateway and the built store, because a drill that exercised a
+ * re-typed copy of them would be a claim about the copy.
  *
  * The screen gets a table and the failing lines. The full record, every check with its expectation and
- * its observation, every command with its exit status, and every note, goes to the file whose path the
- * run prints last. Nothing is written inside the repository, and no identity is a person's.
+ * its observation, every command with its exit status, and every note, goes to the file the operator
+ * named with `--record`, whose path the run prints last. That record is the evidence this drill leaves,
+ * so a run that was not told where to file it refuses: a path the platform chose would be a path the
+ * platform is free to clean. Nothing the run builds for itself is written inside the repository, and no
+ * identity is a person's.
  */
 
 /** What this run expects to be true of each leg, so a verdict that moved is a failure it reports. */
@@ -56,13 +59,15 @@ interface Options {
   only: number[] | null;
 }
 
-const USAGE = `usage: node scripts/rights-drill/drill.ts [options]
+const USAGE = `usage: node scripts/rights-drill/drill.ts --record <file> [options]
 
-  --record <file>   Where to write the full record. Default: a file in the system temporary directory.
+  --record <file>   Required. Where to write the full record, in a directory the operator keeps records
+                    in. A run without it refuses: the record is the evidence the run leaves, and the
+                    temporary directory this command cleans up after itself is nowhere to leave it.
   --keep            Leave the run's temporary store on the volume and print its path.
   --only <legs>     Comma-separated leg numbers to run, in order. Default: all six.
   --step            Wait for a keypress between legs. Only on a terminal: a piped or CI run never waits.
-  --help            Print this and exit 0.
+  --help            Print this and exit 0, without a record path.
 `;
 
 function parseArgs(argv: readonly string[]): Options {
@@ -173,6 +178,16 @@ async function main(argv: readonly string[]): Promise<number> {
     say(USAGE);
     return 0;
   }
+  // The record is the artifact this run leaves, and it has to outlive the store it describes, so the
+  // operator names where it goes: a path this script picked would sit in a directory the platform is
+  // free to clean, and evidence the platform can collect is not evidence. A run that was not told
+  // refuses here, before it builds a store or runs a leg, and it says so in one line rather than a
+  // stack, because the missing flag is the operator's mistake to read and not this script's defect.
+  if (options.record === null) {
+    say('drill: --record wants a file path the operator names: the record outlives the store this run removes, so put it in a directory the operator keeps records in, never in the temporary directory this run cleans up.');
+    return 1;
+  }
+  const recordPath = options.record;
   const here = fileURLToPath(new URL('.', import.meta.url));
   const cli = resolve(here, '../../dist/cli.js');
   const root = await mkdtemp(join(tmpdir(), 'ashaveri-rights-drill-'));
@@ -221,10 +236,6 @@ async function main(argv: readonly string[]): Promise<number> {
   printTable(settled);
 
   const finishedAt = new Date();
-  // The record outlives the store it describes, so the default path cannot sit inside the directory the
-  // run clears: an operator who ran the command without flags would have printed a path to a file the
-  // same command had just deleted.
-  const recordPath = options.record ?? join(tmpdir(), 'ashaveri-rights-drill-records', `rights-drill-${startedAt.toISOString().replace(/[:.]/gu, '-')}.json`);
   const counts = {
     legs: settled.length,
     exercised: settled.filter((one) => one.verdict === 'EXERCISED').length,
