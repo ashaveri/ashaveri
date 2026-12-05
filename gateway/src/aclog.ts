@@ -78,9 +78,9 @@ export interface AccessWindow {
    * loses none, and answers the zero. Each of those figures reaches a caller as the `partsGone` member of
    * that arm's `window()` answer, so an operator weighing two of them is weighing one thing. Zero is
    * stated, not left off, because a window that lost nothing is an answer too and an absent figure cannot
-   * tell it from a reader that never looked. What this member is not: a counted part is a name the listing
-   * gave and the read could not open, which says nothing about whether a retention duty was met, and no
-   * clause of it is a claim that anything was erased, on schedule or at all.
+   * tell it from a reader that never looked. A counted part is a name the listing
+   * gave and the read could not open, and the member is that count: the span it counts
+   * across arrives in the same answer, beside `from`, `to` and `count`.
    */
   partsGone: number;
 }
