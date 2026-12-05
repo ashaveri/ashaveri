@@ -527,7 +527,11 @@ instruction record stops the start and names the flag to raise. A store that has
 stamps show the bound cannot cover the period configured beside it, refuses to open rather than serve the
 shorter window it can hold, and names the two numbers that disagree and how far short the bound is. How
 many receipts one query holds at a time is a separate count, the serving bound, and it retires nothing:
-a walk over a window holding more receipts than it is answered in batches and returns all of them. One
+a walk over a window holding more receipts than it is answered in batches and returns all of them. A
+walk returns every record whose payload its decoder reads, and states the ones it declines beside them: a
+record whose payload states no source this build can read is named, counted and coded in the walk's
+`refusal` answer rather than ending the walk, because the records behind it in the chain are proved and
+`GET /receipts/:id` answers their bytes untouched. One
 started without the flag
 keeps receipts in process memory and serves none
 of them after a restart. Fetch the bytes and keep them if the proof has to outlive the

@@ -72,6 +72,8 @@ export type {
   HoldSuspension,
   ReadingsApart,
   ReceiptRecordKind,
+  ReceiptRange,
+  ReceiptRangeRefusal,
   ReceiptRetention,
   ReceiptServing,
   ReceiptStore,

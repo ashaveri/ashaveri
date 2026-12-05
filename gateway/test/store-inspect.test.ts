@@ -18,6 +18,7 @@ import {
   RECEIPT_STORE_FILE,
   type ChainState,
   type ReceiptRecordKind,
+  type ReceiptRangeRefusal,
   type ReceiptStoreInspector,
   type RetainedWindow,
   type StoreInspection,
@@ -260,7 +261,14 @@ const HELD_FIELDS = ['bytes', 'from', 'records', 'to'];
  * A type is erased before any of these cases runs, so the list is read out of the emitted declaration and
  * nowhere else, which is the reason it is written once here rather than beside each name.
  */
-const BARREL_NAMES = ['inspectFileReceiptStore', 'ReceiptStoreInspector', 'StoreInspection', 'RetentionBound'];
+const BARREL_NAMES = [
+  'inspectFileReceiptStore',
+  'ReceiptStoreInspector',
+  'StoreInspection',
+  'RetentionBound',
+  'ReceiptRange',
+  'ReceiptRangeRefusal',
+];
 /** The unfinished record appended to a sealed log, long enough to carry a frame header and no body. */
 const TAIL_BYTES = 30;
 /** The period a bounded record states, and the kind those cases ask a copy under. */
@@ -360,6 +368,7 @@ interface MemberAnswers {
   readonly chain: ChainState;
   readonly walked: StoredReceipt[];
   readonly refusal: unknown;
+  readonly declined: readonly ReceiptRangeRefusal[];
   readonly report: StoreOpenReport;
   readonly inspection: StoreInspection;
 }
@@ -370,8 +379,9 @@ interface MemberAnswers {
  * An interface is non-writing member by member or not at all. A case that stops at the construction has
  * proved the entry point and nothing else: `get` and `range` read the file again after it, and `window`,
  * `head`, `chainState`, `openReport` and `inspect` answer from what that reading left, so any of the seven
- * could ask for a byte to be moved and only this walk would show it. A refused walk keeps its error in
- * `refusal` rather than losing the other six answers with it.
+ * could ask for a byte to be moved and only this walk would show it. A walk that raised keeps its error in
+ * `refusal` rather than losing the other six answers with it, and the refusals it stated beside its records
+ * arrive in `declined`, which is where a payload this build cannot read is reported now.
  */
 async function driveMembers(
   reader: ReceiptStoreInspector,
@@ -388,16 +398,18 @@ async function driveMembers(
   const chain = await reader.chainState();
   const walked: StoredReceipt[] = [];
   let refusal: unknown = null;
+  const range = reader.range(from, to);
   try {
-    for await (const one of reader.range(from, to)) {
+    for await (const one of range) {
       walked.push(one);
     }
   } catch (error) {
     refusal = error;
   }
+  const declined = await range.refusal;
   const report = await reader.openReport();
   const inspection = await reader.inspect();
-  return { got, window, head, chain, walked, refusal, report, inspection };
+  return { got, window, head, chain, walked, refusal, declined, report, inspection };
 }
 
 /** The directory as an operator sees it: one entry per file, with the length that entry holds. */
@@ -1054,6 +1066,7 @@ describe('an inspection that cannot write', () => {
       edges.walked.map((one) => one.id),
       'the record at the interval start was left out, or the one at its end was included',
     ).toEqual(['rcpt_first', 'rcpt_middle']);
+    expect(edges.declined, 'a walk that refused nothing still stated a refusal').toEqual([]);
     expect(edges.window, 'the window is inclusive, so it names the edge the walk handed back').toEqual({
       from: STAMP,
       to: STAMP + 240,
@@ -1076,11 +1089,11 @@ describe('an inspection that cannot write', () => {
     }
   });
 
-  it('an unreadable record stops the walk naming it', { timeout: CASE_TIMEOUT }, async () => {
-    // A log holding bytes this build's decoder refuses: the record before it is still handed over with
-    // its own disclosure, the unreadable one refuses by name where the walk reaches it, and the
-    // inspection itself stands, because the bytes of every record remain reachable one at a time and
-    // the held set was settled by the scan rather than by any decode.
+  it('an unreadable record is stated by the walk that hands the rest back', { timeout: CASE_TIMEOUT }, async () => {
+    // A log holding bytes this build's decoder refuses. The record before it is still handed over with its
+    // own disclosure, the unreadable one is stated beside them as the code its decoder answered with, its
+    // count and its name, and the inspection itself stands, because the bytes of every record remain
+    // reachable one at a time and the held set was settled by the scan rather than by any decode.
     const source = await emptyDir();
     const store = await openFileReceiptStore({ dir: source });
     await store.put('rcpt_read', RECEIPT, STAMP);
@@ -1094,24 +1107,16 @@ describe('an inspection that cannot write', () => {
     const record = watched();
 
     expectNoWrites(record, copy, 'the log');
-    expect(seen.walked.map((one) => one.id), 'the record proved before the unreadable one is still handed over').toEqual(
-      ['rcpt_read'],
-    );
-    expect(seen.refusal, 'a record that cannot state its source is served with a borrowed one').toBeInstanceOf(Error);
-    expect((seen.refusal as Error).message, 'the refusal names the record an operator has to go and read').toContain(
-      'rcpt_blind',
-    );
-    // Which reader declined is half of the sentence an operator acts on: a copy handed over is not a store
-    // that lost one of its own records, and this handle cannot write a byte to either.
+    expect(seen.refusal, 'a copy whose record states no payload still threw out of its walk').toBeNull();
     expect(
-      (seen.refusal as Error).message,
-      'the refusal does not say an inspection declined, so it reads as the answer of a live store',
-    ).toContain('so an inspection of this copy can state no claim');
+      seen.walked.map((one) => one.id),
+      'the record proved before the unreadable one is still handed over',
+    ).toEqual(['rcpt_read']);
+    expect(
+      seen.declined,
+      'the walk left an operator a shorter answer with no code, no count and no name for what it refused',
+    ).toEqual([{ code: DECODER_CODE!, count: 1, ids: ['rcpt_blind'] }]);
     expect(DECODER_CODE, 'the fixture bytes state no decoder refusal, so there is no code to carry').not.toBeNull();
-    expect(
-      (seen.refusal as ReceiptError).code,
-      'the refusal carries no code, so the wrapper threw away what the decoder answered',
-    ).toBe(DECODER_CODE!);
     expect(Array.from(seen.got[1]!), 'the unreadable record keeps its own bytes').toEqual(Array.from(UNDECODABLE));
     expect(seen.window, 'the held set is what the scan found, unreadable or not').toEqual({
       from: STAMP,

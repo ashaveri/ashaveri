@@ -8,6 +8,7 @@ import {
   openFileReceiptStore,
   openMemoryReceiptStore,
   type ReceiptRetention,
+  type ReceiptRangeRefusal,
   type ReceiptStore,
   type StoredReceipt,
   type TimeSource,
@@ -135,18 +136,30 @@ const SERVED: readonly {
   },
 ];
 
-/** What one walk handed back, and the refusal it ended on, kept apart so both are assertable. */
-async function walked(store: ReceiptStore, from: number, to: number): Promise<{ seen: StoredReceipt[]; refusal: unknown }> {
+/**
+ * What one walk handed back, and both ways it can have stopped.
+ *
+ * `refusal` is a walk that raised, which is what a broken chain still does and what the served path used to
+ * do for a payload it could not read. `declined` is the answer the walk states beside its records: one entry
+ * per code its decoder answered with, each naming the records it refused. Both are read after the loop, and
+ * a case that asked for one and not the other would miss half of what a walk owes.
+ */
+async function walked(
+  store: ReceiptStore,
+  from: number,
+  to: number,
+): Promise<{ seen: StoredReceipt[]; refusal: unknown; declined: readonly ReceiptRangeRefusal[] }> {
   const seen: StoredReceipt[] = [];
   let refusal: unknown = null;
+  const range = store.range(from, to);
   try {
-    for await (const item of store.range(from, to)) {
+    for await (const item of range) {
       seen.push(item);
     }
   } catch (error) {
     refusal = error;
   }
-  return { seen, refusal };
+  return { seen, refusal, declined: await range.refusal };
 }
 
 /** The disclosure a record carries, read off its own bytes by this file rather than by the store. */
@@ -256,12 +269,12 @@ describe('the source a served range names beside a stamp', () => {
     }
   });
 
-  it('a record nobody can read stops the served range naming it', { timeout: CASE_TIMEOUT }, async () => {
+  it('a record nobody can read is stated by the walk that hands the rest back', { timeout: CASE_TIMEOUT }, async () => {
     // The third answer a served walk can be given: bytes that state no payload this build reads, so no
-    // source and no width. Borrowing the configured clock for that record is the defect this whole file
-    // is about, arrived at from the other side: not a rotation the deployment forgot, a record it cannot
-    // read at all. The walk therefore stops there and names it, after the records it proved on the way
-    // there have been handed over, which is what the inspection's walk already does for a copy.
+    // source and no width. Borrowing the configured clock for that record is the defect this whole file is
+    // about, arrived at from the other side: not a rotation the deployment forgot, a record it cannot read
+    // at all. The walk therefore hands over every record it proved, including the ones the refused one
+    // stands in front of, and states what it declined beside them: the count, the names and the code.
     expect(DECODER_CODE, 'the fixture bytes state no decoder refusal, so there is no code to carry').not.toBeNull();
     for (const engine of SERVED) {
       const store = await engine.open({});
@@ -277,22 +290,14 @@ describe('the source a served range names beside a stamp', () => {
         STAMP + 2,
       );
 
-      const { seen, refusal } = await walked(store, WINDOW_FROM, WINDOW_TO);
-      expect(refusal, `${engine.label}: an unreadable record was served with a borrowed clock`).toBeInstanceOf(Error);
-      const sentence = (refusal as Error).message;
-      expect(sentence, `${engine.label}: the refusal does not name the record it stopped at`).toContain('rcpt_blind');
-      // Which reader declined is half of the sentence an operator acts on: a store that cannot state a
-      // claim for one of its own records is a different fix from a copy that was handed over unreadable.
+      const { seen, refusal, declined } = await walked(store, WINDOW_FROM, WINDOW_TO);
+      expect(refusal, `${engine.label}: a walk still threw where it owes an answer`).toBeNull();
       expect(
-        sentence,
-        `${engine.label}: the refusal does not say the store declined, so it reads as the inspection's answer`,
-      ).toContain('so this store can state no claim');
-      expect(
-        (refusal as ReceiptError).code,
-        `${engine.label}: the refusal carries no code, so the wrapper threw the decoder's answer away`,
-      ).toBe(DECODER_CODE!);
-      expect(seen.map((one) => one.id), `${engine.label}: the record proved before it was withheld`).toEqual([
-        'rcpt_first',
+        seen.map((one) => one.id),
+        `${engine.label}: a refused record cut off the records the walk proved behind it`,
+      ).toEqual(['rcpt_first', 'rcpt_last']);
+      expect(declined, `${engine.label}: the walk stated no refusal beside the records it handed back`).toEqual([
+        { code: DECODER_CODE!, count: 1, ids: ['rcpt_blind'] },
       ]);
       for (const one of seen) {
         const stated = disclosed(one.receipt);
@@ -311,37 +316,86 @@ describe('the source a served range names beside a stamp', () => {
   });
 
   it('a refused payload answers with the code its decoder stated', { timeout: CASE_TIMEOUT }, async () => {
-    // The walk above is stopped by bytes that are no CBOR document at all. These are the other half: a
-    // receipt this build's writer signed, whose payload states an item list the format carries no value
-    // for. The refusal `decodeReceipt` answers with is a published one, `BAD_PAYLOAD`, and the wrapper that
-    // turned it into a sentence threw the code away, so an operator holding the answer could read that a
-    // record was unreadable and not which question about it the reader could not answer.
+    // The case above is stopped by bytes that are no CBOR document at all. These are the other half: a
+    // receipt this build's writer signed, whose payload states an item list the format carries no value for.
+    // The code `decodeReceipt` answers with is a published one, and the walk has to hand that code over
+    // rather than one this build settled on for all payload faults, because the two say different things
+    // about the same record to whoever has to go and read it.
     const blind = receiptWithNoItems({ name: FIRST_SOURCE, uncertaintySeconds: NARROW_BOUND }, STAMP);
-    expect(
-      refusalCodeOf(blind),
-      'the fixture bytes state no payload refusal, so there is no code to carry',
-    ).toBe('BAD_PAYLOAD');
+    expect(refusalCodeOf(blind), 'the fixture states no payload refusal, so there is no code to carry').toBe(
+      'BAD_PAYLOAD',
+    );
     for (const engine of SERVED) {
       const store = await engine.open({});
-      await store.put('rcpt_first', receiptStampedBy({ name: FIRST_SOURCE, uncertaintySeconds: NARROW_BOUND }, STAMP), STAMP);
+      await store.put(
+        'rcpt_first',
+        receiptStampedBy({ name: FIRST_SOURCE, uncertaintySeconds: NARROW_BOUND }, STAMP),
+        STAMP,
+      );
       await store.put('rcpt_blind', blind, STAMP + 1);
 
-      const { seen, refusal } = await walked(store, WINDOW_FROM, WINDOW_TO);
-      expect(refusal, `${engine.label}: a refused payload was served with a borrowed clock`).toBeInstanceOf(Error);
-      expect(
-        (refusal as ReceiptError).code,
-        `${engine.label}: the refusal carries no code, so the wrapper threw the decoder's answer away`,
-      ).toBe('BAD_PAYLOAD');
-      expect((refusal as Error).message, `${engine.label}: the refusal does not name the record it stopped at`).toContain(
-        'rcpt_blind',
+      const { seen, refusal, declined } = await walked(store, WINDOW_FROM, WINDOW_TO);
+      expect(refusal, `${engine.label}: a refused payload still threw out of the walk`).toBeNull();
+      expect(seen.map((one) => one.id), `${engine.label}: a refused payload took the record proved before it`).toEqual(
+        ['rcpt_first'],
       );
-      expect(
-        (refusal as Error).message,
-        `${engine.label}: the refusal does not say the store declined, so it reads as the inspection's answer`,
-      ).toContain('so this store can state no claim');
-      expect(seen.map((one) => one.id), `${engine.label}: the record proved before it was withheld`).toEqual([
-        'rcpt_first',
+      expect(declined, `${engine.label}: the refusal states no code, so the walk threw the answer away`).toEqual([
+        { code: 'BAD_PAYLOAD', count: 1, ids: ['rcpt_blind'] },
       ]);
+      expect(declined[0], `${engine.label}: a refusal an operator can rewrite is not a stated answer`).not.toBeNull();
+      expect(Object.isFrozen(declined[0]), `${engine.label}: the refusal entry is not frozen`).toBe(true);
+      expect(await store.get('rcpt_blind'), `${engine.label}: the refused record lost its own bytes`).toEqual(blind);
+    }
+  });
+
+  it('one walk that met two decoder answers states both, with the count of each', { timeout: CASE_TIMEOUT }, async () => {
+    // One walk meets three refusals and two published codes. Folding them into one answer would cost the
+    // operator the count of each: two records whose payload the format carries no value for is a different
+    // fix from one record that is not CBOR at all, and the pair arrived in one file under one walk.
+    expect(DECODER_CODE, 'the fixture bytes state no decoder refusal, so there is no code to carry').not.toBeNull();
+    const noItems = (at: number): Uint8Array =>
+      receiptWithNoItems({ name: FIRST_SOURCE, uncertaintySeconds: NARROW_BOUND }, STAMP + at);
+    for (const engine of SERVED) {
+      const store = await engine.open({});
+      await store.put(
+        'rcpt_first',
+        receiptStampedBy({ name: FIRST_SOURCE, uncertaintySeconds: NARROW_BOUND }, STAMP),
+        STAMP,
+      );
+      await store.put('rcpt_no_items_a', noItems(1), STAMP + 1);
+      await store.put(
+        'rcpt_middle',
+        receiptStampedBy({ name: SECOND_SOURCE, uncertaintySeconds: WIDE_BOUND }, STAMP + 2),
+        STAMP + 2,
+      );
+      await store.put('rcpt_no_items_b', noItems(3), STAMP + 3);
+      await store.put('rcpt_not_cbor', UNREADABLE, STAMP + 4);
+      await store.put(
+        'rcpt_last',
+        receiptStampedBy({ name: FIRST_SOURCE, uncertaintySeconds: NARROW_BOUND }, STAMP + 5),
+        STAMP + 5,
+      );
+
+      const { seen, refusal, declined } = await walked(store, WINDOW_FROM, WINDOW_TO);
+      expect(refusal, `${engine.label}: a walk with two refusals threw instead of answering`).toBeNull();
+      expect(seen.map((one) => one.id), `${engine.label}: a refused record cut the chain short`).toEqual([
+        'rcpt_first',
+        'rcpt_middle',
+        'rcpt_last',
+      ]);
+      expect(declined, `${engine.label}: the two codes were folded, or one went unreported`).toEqual([
+        { code: 'BAD_PAYLOAD', count: 2, ids: ['rcpt_no_items_a', 'rcpt_no_items_b'] },
+        { code: DECODER_CODE!, count: 1, ids: ['rcpt_not_cbor'] },
+      ]);
+      const stated = declined.reduce((total, one) => total + one.count, 0);
+      expect(stated, `${engine.label}: the counts do not reach the three records this walk refused`).toBe(3);
+      expect(
+        seen.length + stated,
+        `${engine.label}: the served set and the refused set are not the six records the file holds`,
+      ).toBe(6);
+      expect(await store.get('rcpt_not_cbor'), `${engine.label}: a refused record lost its own bytes`).toEqual(
+        UNREADABLE,
+      );
     }
   });
 });

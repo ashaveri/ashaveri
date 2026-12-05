@@ -2,7 +2,7 @@ import { appendFile, open, readdir, readFile, rename, rm, truncate, type FileHan
 import type { Stats } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { decodeReceipt, ReceiptError } from '@ashaveri/receipt';
+import { decodeReceipt, ReceiptError, type ReceiptErrorCode } from '@ashaveri/receipt';
 import { sha256 } from './digest.js';
 
 /**
@@ -557,6 +557,39 @@ export interface StoredReceipt {
 }
 
 /**
+ * One published decoder answer a walk met, and the records it met it under.
+ *
+ * `code` is the answer the reader of those payloads gave, carried out of it untouched rather than settled
+ * on here, so records refused under two codes arrive as two entries rather than as one merged fault. `ids`
+ * are the names in the order the chain reached them, and `count` is theirs. A caller that has to weigh what
+ * it got against what the file holds adds this count to the records it was handed and reads those names
+ * from the file, which is what `get` still answers byte for byte.
+ */
+export interface ReceiptRangeRefusal {
+  readonly code: ReceiptErrorCode;
+  readonly count: number;
+  readonly ids: readonly string[];
+}
+
+/**
+ * What one `range()` call hands back: the records it proved, and what it refused beside them.
+ *
+ * A walk that reaches a payload this build cannot read states that rather than raising out of the middle of
+ * itself, because the records it proved are its answer and whoever holds them is owed the reason the answer
+ * is shorter than the window it asked for. `refusal` settles when the walk ends, whether it ended by running
+ * out of records, by being abandoned, or by raising on a broken chain, and an empty list is the stated
+ * absence that says nothing was refused. A walk nobody started hands a promise that never settles: nothing
+ * was read, so there is no account to give.
+ *
+ * The refusals stand beside the records rather than inside one of them because they are not a fact about a
+ * record the caller holds: the refused bytes were never handed over with a claim, and an entry filed among
+ * the served set would be a claim about a record this walk declined.
+ */
+export interface ReceiptRange extends AsyncIterable<StoredReceipt> {
+  readonly refusal: Promise<readonly ReceiptRangeRefusal[]>;
+}
+
+/**
  * A stamp's source, as that source is stated: a name, and how far its readings can be from the instants
  * they name. `timeSource()` states the pair for a live store, from the source its configuration names. A
  * served record states the pair its own payload discloses, which is the witness that outlives a rotated
@@ -839,11 +872,13 @@ export interface ReceiptStoreReader {
    * like on the two live arms, and neither of them reconciles it. The handle an inspection hands back
    * answers no `timeSource()` at all, which is why its claim states a name and declines a width.
    *
-   * A record whose payload this build cannot decode stops the walk naming it, after the records proved on
-   * the way there have been handed over: a claim has no honest source to state for a stamp no reader can
-   * open, and the configured clock is not one that record was read from.
+   * A record whose payload this build cannot decode is declined rather than served under a borrowed clock: a
+   * claim has no honest source to state for a stamp no reader can open, and the configured clock is not one
+   * that record was read from. The walk still hands over every record it proved, including the ones that
+   * stand behind the declined one in the chain, and states what it declined beside them as `refusal`, in the
+   * shape `ReceiptRange` gives.
    */
-  range(from: number, to: number): AsyncIterable<StoredReceipt>;
+  range(from: number, to: number): ReceiptRange;
 
   /**
    * What one reading of the store changed, stated from the moment it was done.
@@ -3612,7 +3647,7 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
       });
     },
 
-    range(from: number, to: number): AsyncIterable<StoredReceipt> {
+    range(from: number, to: number): ReceiptRange {
       // Membership is fixed at the call by the index that exists now and the position the next record
       // would take, which is the promise a walk over a store that is still issuing receipts owes. See
       // `servedBatches` for what the two leave out, which is the copy of the matched list: a store
@@ -3623,7 +3658,9 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
       // own clock states and a receipt that ages partway through the walk is not cut out from under a
       // caller that was admitted the set before it left.
       const unserved = unservedIds(snapshot, retention, now(), hold);
-      return {
+      const declined = newWalkRefusals();
+      const range: ReceiptRange = Object.freeze({
+        refusal: declined.refusal,
         async *[Symbol.asyncIterator](): AsyncIterator<StoredReceipt> {
           // One handle for the walk and nothing longer: opened by the first record this walk reads and
           // put down when the walk ends, whether it ended by running out of receipts or by being
@@ -3679,13 +3716,12 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
                     // The window is this store's, and the stamp inside it is the issuance's: the claim is
                     // built from what the record states, so a rotated time source renames no stamp that
                     // came before it. Membership above was decided by this opening's own clock reading and
-                    // its age and count bounds, which read no disclosure.
-                    yield {
-                      id,
-                      iat: where.iat,
-                      receipt,
-                      claim: windowClaim(servedSourceOf(receipt, id), where.iat, from, to),
-                    };
+                    // its age and count bounds, which read no disclosure. A payload this walk declines
+                    // states itself in `refusal` and holds no claim, so the chain after it is still walked.
+                    const claim = claimOf(servedSourceOf, declined, receipt, id, where.iat, from, to);
+                    if (claim !== null) {
+                      yield { id, iat: where.iat, receipt, claim };
+                    }
                   }
                 }
                 // The walk stops at the record it could not check, after the records it proved on the way
@@ -3696,11 +3732,13 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
               }
             }
           } finally {
+            declined.settle();
             reads.delete(walk);
             await putDown(walk);
           }
         },
-      };
+      });
+      return range;
     },
 
     async window(): Promise<RetainedWindow> {
@@ -3779,9 +3817,10 @@ function stampDisclosureOf(receipt: Uint8Array, id: string, answerer: string): S
  * this inspection can weigh a window edge against, so the walk answers `bound-unknown`. That function
  * takes a name and a bound and reads no clock, so the reading member here is reached by nothing this
  * build does: it refuses as a guard against a later caller that weighed an edge off a copy, and not as a
- * branch of this walk. A payload this build's decoder refuses stops the walk at the record that carries
- * it, naming it, rather than answering for it with a clock the record never saw: `get` still hands a
- * caller those bytes, and the scan that settled the held set reads frames rather than payloads.
+ * branch of this walk. A payload this build's decoder refuses is named in the walk's `refusal` answer
+ * rather than answered for with a clock the record never saw, and the walk goes on to the records behind
+ * it: `get` still hands a caller those bytes, and the scan that settled the held set reads frames rather
+ * than payloads.
  */
 function stampedSourceOf(receipt: Uint8Array, id: string): TimeSource {
   return {
@@ -3810,8 +3849,9 @@ function stampedSourceOf(receipt: Uint8Array, id: string): TimeSource {
  * `bound-unknown`, and one disclosing a bound gives the same arithmetic a live reading of that source
  * would. Nothing on this path reads a clock beside a record, so the reading member of the view is a guard
  * against a later caller rather than a branch this build answers. A payload this build's decoder refuses
- * stops the walk naming the record, after the records proved on the way there have been handed over,
- * because the alternative is a claim resting on a clock this record was never read from.
+ * is stated in the walk's `refusal` answer, after the records proved on the way there have been handed
+ * over and before the ones standing behind it, because the alternative is a claim resting on a clock this
+ * record was never read from.
  */
 function servedSourceOf(receipt: Uint8Array, id: string): TimeSource {
   const stated = stampDisclosureOf(receipt, id, 'this store');
@@ -3822,6 +3862,67 @@ function servedSourceOf(receipt: Uint8Array, id: string): TimeSource {
       throw new Error(`record ${id} states the source it was stamped from: a served claim reads no clock beside it`);
     },
   };
+}
+
+/**
+ * What one walk collects while it hands records over, and the answer it states when it stops.
+ *
+ * The three range arms share this so that one walk's account cannot read differently from another's: a
+ * refusal met once is recorded under the code its decoder stated, in the order the chain reached the
+ * records, and settled into frozen entries the moment the walk ends. `settle` is called from the walk's own
+ * `finally`, so an abandoned iterator answers for the records it reached and nothing else.
+ */
+function newWalkRefusals(): {
+  readonly refusal: Promise<readonly ReceiptRangeRefusal[]>;
+  decline(code: ReceiptErrorCode, id: string): void;
+  settle(): void;
+} {
+  const met = new Map<ReceiptErrorCode, string[]>();
+  let answer: (entries: readonly ReceiptRangeRefusal[]) => void = () => {};
+  const refusal = new Promise<readonly ReceiptRangeRefusal[]>((resolve) => {
+    answer = resolve;
+  });
+  return {
+    refusal,
+    decline(code: ReceiptErrorCode, id: string): void {
+      const ids = met.get(code);
+      if (ids === undefined) {
+        met.set(code, [id]);
+      } else {
+        ids.push(id);
+      }
+    },
+    settle(): void {
+      answer(
+        Object.freeze(
+          [...met].map(([code, ids]) => Object.freeze({ code, count: ids.length, ids: Object.freeze([...ids]) })),
+        ),
+      );
+    },
+  };
+}
+
+/** One record's claim, or the refusal this walk states beside its records when its payload is read no further. */
+function claimOf(
+  source: (receipt: Uint8Array, id: string) => TimeSource,
+  declined: ReturnType<typeof newWalkRefusals>,
+  receipt: Uint8Array,
+  id: string,
+  iat: number,
+  from: number,
+  to: number,
+): WindowClaim | null {
+  let stampSource: TimeSource;
+  try {
+    stampSource = source(receipt, id);
+  } catch (cause) {
+    if (cause instanceof ReceiptError) {
+      declined.decline(cause.code, id);
+      return null;
+    }
+    throw cause;
+  }
+  return windowClaim(stampSource, iat, from, to);
 }
 
 /**
@@ -4048,12 +4149,14 @@ export async function inspectFileReceiptStore(options: {
       return chainStateOf(state);
     },
 
-    range(from: number, to: number): AsyncIterable<StoredReceipt> {
+    range(from: number, to: number): ReceiptRange {
       // The inspection's own index, fixed here: nothing retires a record from a directory this reader
       // holds no claim on, and no serving bound is stated because no deployment's bound is in the bytes.
       const snapshot = state.records;
       const through = state.nextSeq;
-      return {
+      const declined = newWalkRefusals();
+      const range: ReceiptRange = Object.freeze({
+        refusal: declined.refusal,
         async *[Symbol.asyncIterator](): AsyncIterator<StoredReceipt> {
           let walk: FileHandle | null = null;
           try {
@@ -4061,23 +4164,25 @@ export async function inspectFileReceiptStore(options: {
               for (const [id, where] of batch) {
                 walk ??= await open(path, 'r');
                 const receipt = await readReceipt(walk, where, id);
-                yield {
-                  id,
-                  iat: where.iat,
-                  receipt,
-                  // The disclosure inside these bytes names the source that stamped them; this machine's
-                  // clock qualifies nothing about a record that travelled here from another deployment.
-                  claim: windowClaim(stampedSourceOf(receipt, id), where.iat, from, to),
-                };
+                // The disclosure inside these bytes names the source that stamped them; this machine's
+                // clock qualifies nothing about a record that travelled here from another deployment. A
+                // payload this copy states no source in is named in `refusal` and costs the walk nothing
+                // after it, because the copy's own bytes stay reachable one record at a time through `get`.
+                const claim = claimOf(stampedSourceOf, declined, receipt, id, where.iat, from, to);
+                if (claim !== null) {
+                  yield { id, iat: where.iat, receipt, claim };
+                }
               }
             }
           } finally {
+            declined.settle();
             if (walk !== null) {
               await walk.close();
             }
           }
         },
-      };
+      });
+      return range;
     },
 
     async openReport(): Promise<StoreOpenReport> {
@@ -4149,30 +4254,35 @@ export function openMemoryReceiptStore(options: {
       return where.receipt;
     },
 
-    range(from, to) {
+    range(from, to): ReceiptRange {
       // The same promise the file engine makes: the set is fixed when the walk is asked for, and the
       // serving bound sizes what the walk holds rather than what it serves.
       const snapshot = entries;
       const through = chainSeq;
       const unserved = unservedIds(snapshot, retention, now(), hold);
-      return {
+      const declined = newWalkRefusals();
+      const range: ReceiptRange = Object.freeze({
+        refusal: declined.refusal,
         async *[Symbol.asyncIterator](): AsyncIterator<StoredReceipt> {
-          for (const batch of servedBatches(snapshot.entries(), from, to, through, serving?.maxServedReceipts)) {
-            for (const [id, where] of batch) {
-              if (unserved.has(id)) continue;
-              yield {
-                id,
-                iat: where.iat,
-                receipt: where.receipt,
+          try {
+            for (const batch of servedBatches(snapshot.entries(), from, to, through, serving?.maxServedReceipts)) {
+              for (const [id, where] of batch) {
+                if (unserved.has(id)) continue;
                 // The same rule the durable engine serves under: the interval was matched against this
                 // opening's own clock reading and its age and count bounds, and the claim beside the
                 // record is written from the record.
-                claim: windowClaim(servedSourceOf(where.receipt, id), where.iat, from, to),
-              };
+                const claim = claimOf(servedSourceOf, declined, where.receipt, id, where.iat, from, to);
+                if (claim !== null) {
+                  yield { id, iat: where.iat, receipt: where.receipt, claim };
+                }
+              }
             }
+          } finally {
+            declined.settle();
           }
         },
-      };
+      });
+      return range;
     },
 
     async window() {
