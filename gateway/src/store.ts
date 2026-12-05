@@ -4041,7 +4041,7 @@ function unreadableLog(opening: string, listing: string | null): Error {
 /**
  * Whether an index file sits beside a copy's log, and which file its own header speaks for.
  *
- * Two calls are asked and neither writes: the listing decides the absence, and the header decides the
+ * Neither call writes anything: the listing decides the absence, and the header decides the
  * naming. Where the reading of the log already listed the directory to answer that the log is not here, that
  * same listing is handed in and asked no second time, because the two absences are one account of one
  * directory. An entry the listing named and this reading could not reach is refused rather than answered,
