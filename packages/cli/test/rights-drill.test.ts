@@ -22,6 +22,7 @@ import { noteSpawn, spawnCeilingForCalls } from './support/spawn-budget.js';
 
 const DRILL = fileURLToPath(new URL('../scripts/rights-drill/drill.ts', import.meta.url));
 const SCRIPTS = fileURLToPath(new URL('../scripts/rights-drill/', import.meta.url));
+const CHECKOUT = fileURLToPath(new URL('../../../', import.meta.url));
 
 /** One child that boots a gateway, runs erasures as children of its own, and opens stores to restore. */
 const SPAWN_DEADLINE_MS = 60_000;
@@ -415,6 +416,18 @@ describe('the rights exercise drill', () => {
     expect(tableRows(result.stdout)).toHaveLength(0);
   });
 
+  it('refuses a record path that lands inside the checkout the drill was run from', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    const refusal = 'drill: --record names a file inside this checkout: the record is the evidence this run leaves, and a repository is nowhere to keep it. Name a directory outside the tree this command runs in.';
+    const inside = join(CHECKOUT, 'packages', 'cli', 'rights-drill-record.json');
+    const result = spawnSync(process.execPath, [DRILL, '--only', '6', '--record', inside], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout).toBe(1);
+    expect(result.stdout).toBe(`${refusal}\n`);
+    expect(result.stderr).toBe('');
+    expect(existsSync(inside), `the drill filed a record inside the checkout at ${inside}`).toBe(false);
+  });
+
   it('files the record at the path it was told, past the store the run removes', { timeout: CEILING }, () => {
     // The parent directory does not exist yet, so a record that turns up here arrived where it was named.
     const namedPath = join(tempDir, 'operator-named', 'exercise-6.json');
@@ -439,11 +452,14 @@ describe('the rights exercise drill', () => {
     const result = spawnSync(process.execPath, [DRILL, '--help'], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stdout).toBe(0);
-    expect(result.stdout).toContain('usage: node scripts/rights-drill/drill.ts');
-    expect(result.stdout).toContain('--record <file>');
+    expect(result.stdout).toContain('usage: node scripts/rights-drill/drill.ts --record <file> [options]');
+    expect(result.stdout).toContain('--record <file>   Required.');
     // The required flag must not swallow the help an operator reads to learn the flag is required.
     expect(result.stdout).not.toContain('drill: --record wants a file path');
     expect(result.stdout).not.toContain('Default: a file in the system temporary directory');
+    // The help states where a name lands, because the drill resolves it against its own working
+    // directory and that is not the directory an operator read the instruction in.
+    expect(result.stdout).toMatch(/--record <file>[\s\S]{0,240}inside this\s+checkout/);
   });
 
   it('runs one leg at a time and reports only that leg', { timeout: CEILING }, () => {
