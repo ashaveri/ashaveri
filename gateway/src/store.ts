@@ -707,9 +707,9 @@ function windowClaim(source: TimeSource, iat: number, from: number, to: number):
 }
 
 /**
- * Nine refusals, answering nine different questions about four different things: the file on the
- * volume, a value being written now, the configuration it was opened with, and who holds the
- * directory.
+ * Ten refusals, answering ten different questions about five different things: the file on the
+ * volume, the index beside it, a value being written now, the configuration it was opened with, and who
+ * holds the directory.
  *
  * `STORE_CHAIN_BROKEN` is about the file on the volume: what is there no longer chains to itself, and
  * there is no safe way to serve from it. A short read, an unreadable volume and a corrupt file are
@@ -744,6 +744,15 @@ function windowClaim(source: TimeSource, iat: number, from: number, to: number):
  * guess, because a takeover of a claim that was not stale is the same fork wearing the words recovery.
  * Both refusals are raised before the log is opened, so neither has read a record or moved a byte, and
  * the first is what an inspection of a copy answers a live holder with as well as an opening.
+ * `STORE_SIDECAR_SEAL_UNMATCHED` is about the index rather than the log, and it is the one refusal here
+ * that says a witness was found and declined for what it claims rather than for being unreadable. An
+ * index binds itself to the chain it sealed by naming the head that run chains from, and a reading
+ * recomputes that head from the log's own bytes: where the two agree the index speaks for this content
+ * whichever file it sits in, and where they do not the index was sealed against bytes this copy never
+ * held. An opening answers that by walking the file, which is what every declined index costs and needs no
+ * code; the refusal belongs to the inspection of a carried copy, which writes nothing, re-derives the
+ * whole chain to answer at all, and has no walk to fall back to. It is raised after the log was read and
+ * no byte was moved, and the copy is left exactly as it arrived.
  * `STORE_COMPACTION_HELD_BY_READER` is about a reader rather than a writer, and it is raised after the
  * wait that a reader can be sat out rather than instead of it. A compaction puts down every handle this
  * store holds before it moves the compacted bytes over the live file, so a volume that still refuses the
@@ -763,6 +772,7 @@ export type StoreErrorCode =
   | 'RETENTION_BOUND_OUT_OF_RANGE'
   | 'STORE_DIRECTORY_OWNED'
   | 'STORE_OWNER_UNCLEAR'
+  | 'STORE_SIDECAR_SEAL_UNMATCHED'
   | 'STORE_COMPACTION_HELD_BY_READER';
 
 export class StoreError extends Error {
@@ -1999,17 +2009,22 @@ async function loadSidecar(file: FileHandle, path: string, fileSize: number, rec
  * re-derive the file owes the file.
  *
  * What is checked, and what is not. Every byte of the index is hashed, block by block, so a changed
- * position, stamp, id or digest anywhere in it is a disagreement and not an answer. The index names the
- * store file by the volume's pair, declares which kind of receipt record the entries below it index, and
- * the byte it speaks for has to be inside the file that is there now. A declaration that disagrees with
- * the configuration this opening was handed is an index speaking for records this store would read from
- * the wrong offset, so it is refused here and the store file is walked instead, which is where the kind
- * of every record is met. The leading run of trim records is read out of the store file and re-verified,
- * so the anchor and the retirement history an opening reports are recomputed from bytes and never
- * remembered. And the record the index ends on is read back out of the store file and hashed, because
- * that one record is where an index written from these bytes is tied to these bytes: it also fixes the
- * checkpoint at a real record boundary, so a resume can never truncate a file on the strength of a
- * number it was handed.
+ * position, stamp, id or digest anywhere in it is a disagreement and not an answer. The index declares
+ * which kind of receipt record the entries below it index, states the disclosure pair every one of those
+ * records carries in its payload, names the chain head the sealed run chains from, and the byte it speaks
+ * for has to be inside the file that is there now. A declaration that disagrees with the configuration this
+ * opening was handed is an index speaking for records this store would read from the wrong offset, so it is
+ * refused here and the store file is walked instead, which is where the kind of every record is met. The
+ * leading run of trim records is read out of the store file and re-verified, so the anchor and the
+ * retirement history an opening reports are recomputed from bytes and never remembered, and that same
+ * reading is what supplies the head the header's binding is weighed against: the belief rests on content,
+ * which is why an index survives its log being renamed, copied or moved over by a compaction and does not
+ * survive the chain beneath it being another chain. The number a volume holds for a file is deliberately
+ * not a term of belief any more: it is an allocator's answer, reused when a file is deleted and created, and
+ * it says which file the sealing had open rather than which bytes it sealed. The record the index ends on is
+ * still read back out of the store file and hashed, because it is the far end of the same tie, and because
+ * it fixes the checkpoint at a real record boundary, so a resume can never truncate a file on the strength
+ * of a number it was handed.
  *
  * What is not checked is the claim the rest of the index carries, which is that the records it indexes
  * before that boundary still hold the bytes they held when the index was written. That is the residual a
@@ -2127,6 +2142,15 @@ async function readCheckpoint(file: FileHandle, path: string, fileSize: number, 
     const run = emptyScan(receiptKind);
     parseRecords(await readSpan(file, 0, first.recordStart), 0, run, null);
     if (run.seq !== 0 || run.records.size !== 0 || run.trimRunEnd !== first.recordStart) {
+      return null;
+    }
+    // The binding, weighed against the head this reading recomputed out of the log's own bytes: the head
+    // the record at `first.recordStart` names as its predecessor, which `parseRecords` above has just
+    // checked against that record's frame. This is the term belief moved to. It says that the chain this
+    // index indexes is the chain in front of it, which is a statement about content a file number cannot
+    // make and a path cannot: an index whose log was renamed, copied or moved over by a compaction keeps
+    // this answer, and an index written beside a different chain loses it.
+    if (!run.expectedPrev.equals(stated.sealHead)) {
       return null;
     }
     // The record the checkpoint ends on, hashed as though it were about to be served. This is the tie
@@ -4388,18 +4412,23 @@ function unreadableLog(opening: string, listing: string | null): Error {
  * directory's listing and a reading that met no bytes has no such fact to state.
  *
  * The read stops at the header, which is the whole of what this member weighs. The header carries a
- * version, the record kind the entries under it are, and the number the volume had for the log the index
- * was written beside; a copy reaches this reader with the log's bytes and that number, and the number is
- * not one the copy's log answers under. So the naming term is the one an ordinary transfer moves, and an
- * index whose bytes crossed unchanged is stated and declined for the same reason. Where the directory holds
- * no log at all, there is no number to weigh the header against and the answer says that instead of
- * claiming the header names another file.
+ * version, the record kind the entries under it are, the disclosure pair every record beneath them states,
+ * the number the volume had for the log the index was written beside, and the chain head the sealed run
+ * chains from. The last of those is the term an ordinary transfer survives: a copy carried byte for byte
+ * beside its log holds the same chain and a different number, so this reading weighs the binding against
+ * the head it recomputed from the copy's own bytes and states which file the index names as a separate
+ * fact. An index whose binding matches no head this reading reached was sealed against a chain this copy
+ * does not hold, and that is refused by name rather than folded into the word for another file, because an
+ * operator told to look at the wrong volume goes looking at the wrong thing. Where the directory holds no
+ * log at all, there is no head to weigh the header against and no number either, and the answer says that
+ * instead of claiming the header names another file.
  */
 async function readCopyIndex(
   dir: string,
   identity: string,
   receiptKind: ReceiptRecordKind,
   entries: string[] | null,
+  sealHead: Uint8Array,
 ): Promise<StoreInspection['index']> {
   const path = join(dir, RECEIPT_SIDECAR_FILE);
   let listing: string[];
@@ -4427,27 +4456,56 @@ async function readCopyIndex(
       return 'for-another-file';
     }
     const identityLength = head.readUInt16BE(7);
+    const sourceLength = head.readUInt16BE(SIDECAR_SOURCE_LEN_OFFSET);
+    const named = Buffer.alloc(identityLength + sourceLength);
     if (
       head.subarray(0, 4).toString('utf8') !== SIDECAR_MAGIC ||
       head.readUInt16BE(4) !== SIDECAR_VERSION ||
       head.readUInt8(6) !== receiptKindByte(receiptKind) ||
-      identityLength === 0
+      identityLength === 0 ||
+      (await handle.read(named, 0, named.length, SIDECAR_HEADER_BYTES)).bytesRead < named.length
     ) {
+      return 'for-another-file';
+    }
+    // Read through the one header parser an opening uses, so a copy and a live volume are told the same
+    // facts about one header. The log this reading met decides the rest.
+    const stated = readSidecarHeader(Buffer.concat([head, named]), receiptKind);
+    if (stated === null) {
       return 'for-another-file';
     }
     if (identity === '') {
       return 'beside-no-log';
     }
-    const named = Buffer.alloc(identityLength);
-    if ((await handle.read(named, 0, identityLength, SIDECAR_HEADER_BYTES)).bytesRead < identityLength) {
-      return 'for-another-file';
+    if (!stated.sealHead.equals(Buffer.from(sealHead))) {
+      throw unsealedIndex(stated.sealHead, sealHead);
     }
-    return named.toString('utf8') === identity ? 'for-this-log' : 'for-another-file';
+    return stated.identity === identity ? 'for-this-log' : 'for-another-file';
   } catch (cause) {
+    if (cause instanceof StoreError) throw cause;
     throw unreadableIndex(`opened and then refused to be read with ${errnoName(cause)}`);
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * The refusal for an index whose header binds it to a chain this reading never met, naming the voice that
+ * declined, the head the copy's own bytes recomputed and the head the header claims was sealed.
+ *
+ * The two are stated as hex because the caller that has to say which of the two chains this directory
+ * holds reads them off a manifest, not off a sentence. Nothing here says which file either belongs to:
+ * the binding is a statement about content, which is the whole point of weighing it.
+ */
+function unsealedIndex(claimed: Uint8Array, reached: Uint8Array): StoreError {
+  return new StoreError(
+    'STORE_SIDECAR_SEAL_UNMATCHED',
+    `an inspection of this copy states only the bytes it read: the index ${RECEIPT_SIDECAR_FILE} binds` +
+      ` itself to the chain head ${Buffer.from(claimed).toString('hex')}, which is no head this reading` +
+      ` recomputed walking ${RECEIPT_STORE_FILE}, whose chain runs through ${Buffer.from(reached).toString('hex')}` +
+      ' at the record an index would have to speak for. The witness beside this copy was sealed against' +
+      ' bytes this copy does not hold, so no figure here is weighed against it and no figure it witnesses' +
+      ' was discarded',
+  );
 }
 
 /**
@@ -4536,17 +4594,18 @@ export async function inspectFileReceiptStore(options: {
   const reading = await readCopyLog(options.dir, path);
   const log = reading.log ?? Buffer.alloc(0);
   const identity = reading.identity;
-  // Asked after the log is read, because the one term the header is weighed against is the number this
-  // reading met the log under, and the listing that decided a missing log decides a missing index from the
-  // same account where it was the one that answered. The answer states a file on the volume and nothing
-  // about its contents: no figure below is read from it, and no byte of it is moved by asking.
-  const index = await readCopyIndex(options.dir, identity, receiptKind, reading.entries);
   const scan = emptyScan(receiptKind);
   parseRecords(log, 0, scan, null);
   // Stated here rather than left for `stateOf` to infer: an unset length would report the scanned end as
   // the length this inspection met, which is the length a reader that could cut would have produced.
   const account: LogAccount = { bytesBefore: log.length, partialTailBytes: 0 };
   const state = stateOf(scan, identity, account);
+  // Asked after the log is walked, because the term the header is weighed against is the chain head this
+  // reading recomputed out of these bytes: where the index binds to that head it speaks for this content
+  // whichever file it sits in, and the number this reading met the log under only decides which word the
+  // answer uses. The listing that decided a missing log decides a missing index from the same account
+  // where it was the one that answered. No figure below is read from either.
+  const index = await readCopyIndex(options.dir, identity, receiptKind, reading.entries, chainStateOf(state).anchor);
   const report: StoreOpenReport = Object.freeze({
     bytesBefore: log.length,
     bytesAfter: log.length,
