@@ -96,7 +96,8 @@ describe('the package entry point', () => {
       serving,
     });
     // Signed records rather than filler: a served walk states each record's own stamping source, so bytes
-    // that disclose none stop the walk instead of answering the question this case asks.
+    // that disclose none are named in its refusal answer and the records proved on the way there are the
+    // answer this case asks about.
     for (let i = 0; i < 5; i++) {
       await store.put(`r${String(i)}`, receiptStampedBy(stamping, 1_000 + i), 1_000 + i);
     }

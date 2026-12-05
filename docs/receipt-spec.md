@@ -527,7 +527,11 @@ instruction record stops the start and names the flag to raise. A store that has
 stamps show the bound cannot cover the period configured beside it, refuses to open rather than serve the
 shorter window it can hold, and names the two numbers that disagree and how far short the bound is. How
 many receipts one query holds at a time is a separate count, the serving bound, and it retires nothing:
-a walk over a window holding more receipts than it is answered in batches and returns all of them. One
+a walk over a window holding more receipts than it is answered in batches and returns all of them. A
+walk returns every record whose payload its decoder reads, and states the ones it declines beside them: a
+record whose payload states no source this build can read is named, counted and coded in the walk's
+`refusal` answer rather than ending the walk, because the records behind it in the chain are proved and
+`GET /receipts/:id` answers their bytes untouched. One
 started without the flag
 keeps receipts in process memory and serves none
 of them after a restart. Fetch the bytes and keep them if the proof has to outlive the
@@ -1502,7 +1506,18 @@ every receipt served from it. That second file is an accelerator and nothing mor
 where it ties back to the log, which the opening checks
 by reading the prefix's trim records from the log and hashing the record the checkpoint ends on as though
 it were about to serve it, and it is discarded and rewritten from the log at any disagreement. It can be
-declined outright by `sidecarIndex: false`, and no byte of it enters the framing below. A third file
+declined outright by `sidecarIndex: false`, and no byte of it enters the framing below. An inspection of a
+carried copy reports that second file without believing it: its answer carries an `index` member, stating
+`for-this-log` where the header declares the layout, the record kind and the log number this reading met,
+`for-another-file` where it declares anything else, an index whose bytes crossed unchanged from the volume
+that wrote it among them, `beside-no-log` where the copy holds that index and no log at all, so the number
+the header states belongs to a file this reading never met the number of, and `absent` where the directory
+answered a listing of itself and named no such entry. No figure beside that member is read from it: an index
+is accepted by a reader that can chain the blocks beneath its header and re-hash the record its checkpoint
+ends on, and an inspection writes nothing and proves neither, so it names the witness and declines it. One
+listing of the directory is what both absences are owed: where the log is the file that is missing, the same
+listing that says so is the one the index answer reads, and a directory that answers no listing at all is
+refused for both files rather than answered for either. A third file
 beside the log, `receipts.log.owner` (`RECEIPT_OWNER_FILE` in the same module), is one process's claim on the
 directory and carries no receipt byte. The claim is taken before the log is opened, because an opening prunes
 what has aged out and pruning is writing, so a second process finds the directory held rather than finding a

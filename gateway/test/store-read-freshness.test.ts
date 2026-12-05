@@ -52,10 +52,11 @@ const STAMPING: StampDeclaration = { name: 'fixture clock', uncertaintySeconds: 
  * One record's bytes: a signed payload carrying that disclosure, with the id as its label.
  *
  * A filler pattern is not a payload. A served claim names the source its own record discloses, so a walk
- * over bytes this build cannot decode stops at the first of them instead of ageing anything: a fixture of
- * fillers is a case about that refusal rather than one about the clock. The label is what keeps three
- * records stamped at one instant three documents: the walk orders the ids each was chained under, so the
- * label buys distinct payloads and is not itself what a cell observes.
+ * over bytes this build cannot decode hands back the records it proved and names those bytes in its
+ * `refusal` answer instead of ageing anything: a fixture of fillers is a case about that refusal rather than
+ * one about the clock. The label is what keeps three records stamped at one instant three documents: the
+ * walk orders the ids each was chained under, so the label buys distinct payloads and is not itself what a
+ * cell observes.
  */
 function recordFor(id: string, at: number): Uint8Array {
   return receiptStampedBy(STAMPING, at, id);
