@@ -114,6 +114,44 @@ function runInjectedDrill(name: string, leg: number, source: string): DrillRun {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, recordPath, record: JSON.parse(readFileSync(recordPath, 'utf8')) as DrillRecord };
 }
 
+/**
+ * A preload that refuses only the drill's own store root, so every directory a leg builds inside it is still
+ * removed for real and nothing stands between the run and a clean verdict but the volume it drew itself.
+ * `refuses` is how many asks the child turns down: `null` refuses every one of them, which is the stranding,
+ * and `1` lets the second ask through, which is the recovery the command's wait exists for.
+ */
+function stuckStorePreload(refuses: number | null): string {
+  return `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const real = fs.rmSync;
+    const drawn = /[\\\\/]ashaveri-rights-drill-[0-9A-Za-z]{6}$/;
+    let refused = ${refuses === null ? 'Infinity' : String(refuses)};
+    fs.rmSync = (path, ...rest) => {
+      if (refused > 0 && drawn.test(String(path))) {
+        if (Number.isFinite(refused)) refused -= 1;
+        throw Object.assign(new Error('resource busy or locked, rmSync'), { code: 'EBUSY' });
+      }
+      return real(path, ...rest);
+    };
+    syncBuiltinESMExports();
+  `;
+}
+
+/**
+ * Asks a stranded store back the way the command under test does. The suite runs in the same process as the
+ * child's parent, so a handle this host has not finished closing is a condition of the host rather than a
+ * defect of the case, and a cleanup that refuses to wait once would be less tolerant than the run it inspects.
+ */
+function giveStoreBack(dir: string): void {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    rmSync(dir, { recursive: true, force: true });
+    if (!existsSync(dir)) return;
+    Atomics.wait(pause, 0, 0, 150);
+  }
+}
+
 /** The table's rows: one per leg, each carrying a verdict and a check count. */
 function tableRows(stdout: string): string[] {
   return stdout.split('\n').filter((line) => /^ {0,2}\d {2}\S/u.test(line));
@@ -516,22 +554,7 @@ describe('the rights exercise drill', () => {
   });
 
   it('refuses a clean verdict over a store the volume would not give back', { timeout: CEILING }, () => {
-    // Only the store root answers EBUSY. Every directory a leg builds sits inside it, so the legs report what
-    // the code did and nothing stands between this run and a clean one but the volume the drill drew itself.
-    const source = `
-      import fs from 'node:fs';
-      import { syncBuiltinESMExports } from 'node:module';
-      const real = fs.rmSync;
-      const drawn = /[\\\\/]ashaveri-rights-drill-[0-9A-Za-z]{6}$/;
-      fs.rmSync = (path, ...rest) => {
-        if (drawn.test(String(path))) {
-          throw Object.assign(new Error('resource busy or locked, rmSync'), { code: 'EBUSY' });
-        }
-        return real(path, ...rest);
-      };
-      syncBuiltinESMExports();
-    `;
-    const { status, stdout, stderr, record } = runInjectedDrill('stuck-store', 6, source);
+    const { status, stdout, stderr, record } = runInjectedDrill('stuck-store', 6, stuckStorePreload(null));
     const store = stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
     expect(store, stdout).toBeDefined();
     try {
@@ -546,7 +569,36 @@ describe('the rights exercise drill', () => {
       expect(stdout, `${stdout}\n${stderr}`).toContain('the store this run drew is still on the volume');
       expect(status, `a drill that left its store on the volume reported a clean run:\n${stdout}\n${stderr}`).toBe(1);
     } finally {
-      if (store !== undefined) rmSync(store, { recursive: true, force: true });
+      if (store !== undefined) giveStoreBack(store);
+    }
+    expect(existsSync(store ?? ''), 'the store this case stranded stayed behind').toBe(false);
+  });
+
+  it('accounts for a stranded store on the path where the body itself threw', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    // The double fault: the record path is unusable, so the body throws on its way to the table's end, and the
+    // volume the run drew will not come back either. The hand-back and its account sit in the `finally`, so
+    // unwinding reaches them, and the error the body was carrying still arrives with its frames rather than
+    // being buried behind the report of a record that could not be written.
+    const blocked = join(tempDir, 'stranded-and-unwritable');
+    writeFileSync(blocked, 'a file where a directory was asked for');
+    const preload = join(tempDir, 'stranded-unwinding.mjs');
+    writeFileSync(preload, stuckStorePreload(null));
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, DRILL, '--only', '6', '--record', join(blocked, 'nested', 'record.json')], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    const store = result.stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
+    expect(result.error).toBeUndefined();
+    expect(store, result.stdout).toBeDefined();
+    try {
+      expect(result.stderr, `${result.stdout}\n${result.stderr}`).toContain(`store left on the volume: the run could not remove ${String(store)}`);
+      expect(result.stderr).toContain('EBUSY');
+      expect(result.stdout, `${result.stdout}\n${result.stderr}`).toContain('the store this run drew is still on the volume');
+      expect(result.stdout).toContain('drill: ');
+      expect(result.stdout).toMatch(/ENOTDIR|EEXIST|EPERM|ENOTFILE/u);
+      expect(result.stdout).toContain('\n    at ');
+      expect(result.status, `a run that stranded its store while unwinding answered clean:\n${result.stdout}\n${result.stderr}`).toBe(1);
+      expect(existsSync(store ?? ''), 'the store went after all, so this run never drove the double fault').toBe(true);
+    } finally {
+      if (store !== undefined) giveStoreBack(store);
     }
     expect(existsSync(store ?? ''), 'the store this case stranded stayed behind').toBe(false);
   });

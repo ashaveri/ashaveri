@@ -375,16 +375,18 @@ async function main(argv: readonly string[]): Promise<number> {
       unfilable = faultOf(error);
       verdict = 1;
     }
-  }
-  if (stranded !== null) {
-    // One line on the screen is what a reader of the run gets beside the exit status, which is what a caller
-    // that reads neither has to go on. The path is named because the directory is still there.
-    process.stderr.write(`store left on the volume: the run could not remove ${root}: ${stranded}\n`);
-    say(`verdict: the store this run drew is still on the volume at ${root}, so this run is a failure whatever its legs reported`);
-  }
-  if (unfilable !== null) {
-    process.stderr.write(`record not filed: the run could not write ${recordPath}: ${unfilable}\n`);
-    say(`verdict: this run filed no record at ${recordPath}, so it leaves no evidence whatever its legs reported`);
+    if (stranded !== null) {
+      // Inside the `finally` rather than after it, because the body is allowed to throw on its way to this
+      // point: an account that only prints on a settled run is no account for a run that failed twice over.
+      // One line on the screen is what a reader of the run gets beside the exit status, which is what a caller
+      // that reads neither has to go on. The path is named because the directory is still there.
+      process.stderr.write(`store left on the volume: the run could not remove ${root}: ${stranded}\n`);
+      say(`verdict: the store this run drew is still on the volume at ${root}, so this run is a failure whatever its legs reported`);
+    }
+    if (unfilable !== null) {
+      process.stderr.write(`record not filed: the run could not write ${recordPath}: ${unfilable}\n`);
+      say(`verdict: this run filed no record at ${recordPath}, so it leaves no evidence whatever its legs reported`);
+    }
   }
   return verdict;
 }
