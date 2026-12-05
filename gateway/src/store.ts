@@ -903,10 +903,14 @@ export interface ReceiptStoreReader {
 /**
  * What one inspection says the bytes of a copy are, in three accounts kept apart on purpose.
  *
- * A report states what one handle did to a directory. This states what a directory holds, and it is
- * answered from the whole log rather than from anything the volume saved about it: the index beside a log
- * is a witness an inspection declines, so a copy that lost one, or carried it to a machine whose file
- * number it no longer matches, answers the same figures as one that never had one.
+ * A report states what one handle did to a directory. This states what a directory holds, and every figure
+ * in it is answered from the whole log rather than from anything the volume saved about it: the index beside
+ * a log is a witness an inspection declines. One member is read off that saved state and decides no other:
+ * `index` states which file sits beside the log and what that file's own header claims it speaks for. A
+ * copy whose index still names this log, a copy whose index crossed from the volume that wrote it and
+ * names the number that volume held, and a copy whose listing names no index at all are three answers
+ * there and one answer in every figure beside it, because the witness a reading declines moves no number
+ * it reports.
  *
  * The accounts are not added to each other anywhere. `held` is what this reading found chained in the
  * file, `served` is one entry per compaction the file wrote down, and the three names of
@@ -996,6 +1000,26 @@ export interface StoreInspection {
    * sentence an operator acts on with the wrong file in hand.
    */
   readonly log: 'present' | 'absent';
+
+  /**
+   * Whether this copy holds an index beside its log, and which file that index's own header speaks for.
+   *
+   * The answer is read off two things and nothing else: a listing of the directory, and the header of the
+   * file that listing names. `'absent'` carries the one witness `log` carries its own absence on, that the
+   * directory answered a listing of itself and named no such entry. `'for-this-log'` states that a header
+   * this reading met declares this layout, the record kind this reading was made under, and the number this
+   * volume carries for the log it read. `'for-another-file'` is every other header the reading met: one
+   * naming another file, one stating a version or a kind this build reads no entries for, one too short to
+   * state either. An entry the listing named and this reading could not open or read is refused and names
+   * the errno, which is the same rule `log` states a mistake under.
+   *
+   * Nothing in this answer is weighed against what the index says the log holds. Believing one takes
+   * chaining every block beneath this header and re-hashing the record its checkpoint ends on, which is
+   * what an opening holding the claim on the directory does and what a reading that writes no byte never
+   * will. So this member states that a witness sits here, and leaves what it witnesses to a reader that
+   * can complete the proof.
+   */
+  readonly index: 'for-this-log' | 'for-another-file' | 'absent';
 
   /**
    * The three things a copy cannot be asked, named rather than left absent.
@@ -3995,6 +4019,76 @@ function unreadableLog(opening: string, listing: string | null): Error {
 }
 
 /**
+ * Whether an index file sits beside a copy's log, and which file its own header speaks for.
+ *
+ * Two calls are asked and neither writes: the listing decides the absence, and the header decides the
+ * naming. An entry the listing named and this reading could not reach is refused rather than answered,
+ * which is the rule `readCopyLog` states for the log itself, because `'absent'` is a fact about a
+ * directory's listing and a reading that met no bytes has no such fact to state.
+ *
+ * The read stops at the header, which is the whole of what this member weighs. The header carries a
+ * version, the record kind the entries under it are, and the number the volume had for the log the index
+ * was written beside; a copy reaches this reader with the log's bytes and that number, and the number is
+ * not one the copy's log answers under. So the naming term is the one an ordinary transfer moves, and an
+ * index whose bytes crossed unchanged is stated and declined for the same reason.
+ */
+async function readCopyIndex(dir: string, identity: string, receiptKind: ReceiptRecordKind): Promise<StoreInspection['index']> {
+  const path = join(dir, RECEIPT_SIDECAR_FILE);
+  let listing: string[];
+  try {
+    listing = await readdir(dir);
+  } catch (cause) {
+    throw unreadableIndex(`was asked for by a listing of its directory that refused it with ${errnoName(cause)}`);
+  }
+  if (!listing.includes(RECEIPT_SIDECAR_FILE)) {
+    return 'absent';
+  }
+  let handle: FileHandle;
+  try {
+    handle = await open(path, 'r');
+  } catch (cause) {
+    throw unreadableIndex(`was named by a listing of its directory and refused to open with ${errnoName(cause)}`);
+  }
+  try {
+    const head = Buffer.alloc(SIDECAR_HEADER_BYTES);
+    if ((await handle.read(head, 0, SIDECAR_HEADER_BYTES, 0)).bytesRead < SIDECAR_HEADER_BYTES) {
+      return 'for-another-file';
+    }
+    const identityLength = head.readUInt16BE(7);
+    if (
+      head.subarray(0, 4).toString('utf8') !== SIDECAR_MAGIC ||
+      head.readUInt16BE(4) !== SIDECAR_VERSION ||
+      head.readUInt8(6) !== receiptKindByte(receiptKind) ||
+      identityLength === 0 ||
+      identity === ''
+    ) {
+      return 'for-another-file';
+    }
+    const named = Buffer.alloc(identityLength);
+    if ((await handle.read(named, 0, identityLength, SIDECAR_HEADER_BYTES)).bytesRead < identityLength) {
+      return 'for-another-file';
+    }
+    return named.toString('utf8') === identity ? 'for-this-log' : 'for-another-file';
+  } catch (cause) {
+    throw unreadableIndex(`opened and then refused to be read with ${errnoName(cause)}`);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * The refusal for an index a listing named and this reading could not meet, in the shape every arm of one
+ * shares: what was asked for, what the volume answered, and the statement that no word follows from that.
+ */
+function unreadableIndex(opening: string): Error {
+  return new Error(
+    `an inspection states only the bytes it read: the index ${RECEIPT_SIDECAR_FILE} ${opening}, so this` +
+      " copy holds a witness this reading never met, and 'absent' is reserved for a directory that answered" +
+      ' a listing of itself and named no such entry',
+  );
+}
+
+/**
  * The bound one compaction states, carrying only the members its own record states.
  *
  * `trimEvent` folds the two zeros a trim record's bytes carry into absent bounds, which is the reading
@@ -4024,7 +4118,9 @@ function statedUnder(bound: RetentionBound): RetentionBound {
  * answers the same questions from a handle opened `'r'` and touches no other file.
  *
  * The whole log is walked and its index is declined: an index is saved state written by some process
- * that held the directory, and the point of an inspection is what the bytes say now. A leading
+ * that held the directory, and the point of an inspection is what the bytes say now. Declining it is not
+ * pretending it is absent, so `index` states which file sits beside the log and what that file's header
+ * claims it speaks for, and no figure this answer reports is weighed against it. A leading
  * `KIND_TRIM` run is read from the same bytes, so the anchor and the retirement history are recomputed
  * rather than remembered. A log that is absent answers an empty store in the report, because a report is
  * what one handle did and a handle that met no file did the same nothing as one that met an empty one;
@@ -4065,6 +4161,10 @@ export async function inspectFileReceiptStore(options: {
   const reading = await readCopyLog(options.dir, path);
   const log = reading === null ? Buffer.alloc(0) : reading.log;
   const identity = reading === null ? '' : reading.identity;
+  // Asked after the log is read, because the one term the header is weighed against is the number this
+  // reading met the log under. The answer states a file on the volume and nothing about its contents: no
+  // figure below is read from it, and no byte of it is moved by asking.
+  const index = await readCopyIndex(options.dir, identity, receiptKind);
   const scan = emptyScan(receiptKind);
   parseRecords(log, 0, scan, null);
   // Stated here rather than left for `stateOf` to infer: an unset length would report the scanned end as
@@ -4110,6 +4210,9 @@ export async function inspectFileReceiptStore(options: {
     // is a residue this reading counted and had no way to move: an opening cuts a tail, and this one cannot.
     residueBytes: log.length - scan.end,
     log: reading === null ? 'absent' : 'present',
+    // The one member read off saved state, and read for the file's presence and its header's own claim
+    // rather than for anything the entries beneath that header would have said.
+    index,
     undeterminable: UNDETERMINABLE,
     head: Buffer.from(state.head).toString('hex'),
   });

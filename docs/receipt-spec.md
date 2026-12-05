@@ -1506,7 +1506,14 @@ every receipt served from it. That second file is an accelerator and nothing mor
 where it ties back to the log, which the opening checks
 by reading the prefix's trim records from the log and hashing the record the checkpoint ends on as though
 it were about to serve it, and it is discarded and rewritten from the log at any disagreement. It can be
-declined outright by `sidecarIndex: false`, and no byte of it enters the framing below. A third file
+declined outright by `sidecarIndex: false`, and no byte of it enters the framing below. An inspection of a
+carried copy reports that second file without believing it: its answer carries an `index` member, stating
+`for-this-log` where the header declares the layout, the record kind and the log number this reading met,
+`for-another-file` where it declares anything else, an index whose bytes crossed unchanged from the volume
+that wrote it among them, and `absent` where the directory answered a listing of itself and named no such
+entry. No figure beside that member is read from it: an index is accepted by a reader that can chain the
+blocks beneath its header and re-hash the record its checkpoint ends on, and an inspection writes nothing
+and proves neither, so it names the witness and declines it. A third file
 beside the log, `receipts.log.owner` (`RECEIPT_OWNER_FILE` in the same module), is one process's claim on the
 directory and carries no receipt byte. The claim is taken before the log is opened, because an opening prunes
 what has aged out and pruning is writing, so a second process finds the directory held rather than finding a
