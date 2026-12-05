@@ -12,13 +12,13 @@ import {
   readingsApart,
   RECEIPT_STORE_FILE,
   type ReceiptRetention,
-  type ReceiptStore,
+  type ReceiptStoreReader,
   type RetainedWindow,
   type TimeSource,
   type WindowClaim,
 } from '../src/store.js';
 import { mockDeployment } from '../src/deployment.js';
-import { fixedClock } from './helpers.js';
+import { fixedClock, receiptStampedBy } from './helpers.js';
 
 /**
  * What a declared uncertainty does to a verdict, measured against a substituted source rather than
@@ -28,10 +28,9 @@ import { fixedClock } from './helpers.js';
  * `readingsApart`, and the answer is the same at a window's edges as in its arithmetic, because both
  * weigh a distance against the one resolution the source declares. Whether a stamp counts as inside
  * the window it was served out of: that is `WindowClaim`, and its cases are drawn over substituted
- * sources and real windows rather than over one hand-written instant. Whether the bound a record was
- * issued under comes back with the record: it comes back through the store that reads it, and the last
- * group states where that stops short, which is a finding about the record layout rather than a detail
- * of this file.
+ * sources and real windows rather than over one hand-written instant. Whether the declaration a record
+ * was issued under comes back with the record: it does, out of the payload's own `sd`, and the last
+ * group states the two answers a store gives when its configuration moved after the stamp was taken.
  *
  * The fourth group below is the one part of this suite that does read a gateway, because the promise
  * it holds is about a stamp taken outside the store: an evidence bundle carries the name of the source
@@ -66,7 +65,7 @@ function marginOf(iat: number, from: number, to: number): number {
   return Math.min(iat - from + 1, to - iat);
 }
 
-async function claimOf(store: ReceiptStore, from: number, to: number): Promise<WindowClaim> {
+async function claimOf(store: ReceiptStoreReader, from: number, to: number): Promise<WindowClaim> {
   const seen: WindowClaim[] = [];
   for await (const item of store.range(from, to)) {
     seen.push(item.claim);
@@ -120,7 +119,7 @@ describe('a stamp read against the window it was served out of', () => {
     // Ten seconds deep inside a wide window by any clock in the world, and the store still has no
     // bound to weigh it with, which is the state a satisfied membership must not be printed from.
     const store = openMemoryReceiptStore();
-    await store.put('rcpt_01', Uint8Array.from([1, 2, 3]), 1_010);
+    await store.put('rcpt_01', receiptStampedBy(HOST_CLOCK_SOURCE, 1_010), 1_010);
     expect(store.timeSource()).toEqual({ name: 'host clock', uncertaintySeconds: null });
     expect(await claimOf(store, 1_000, 2_000)).toEqual({
       state: 'bound-unknown',
@@ -135,7 +134,7 @@ describe('a stamp read against the window it was served out of', () => {
     const source = fixedClock(() => 1_500, 10);
     const probe = async (iat: number): Promise<WindowClaim> => {
       const store = openMemoryReceiptStore({ retention: { time: source } });
-      await store.put('rcpt_01', Uint8Array.from([iat % 256]), iat);
+      await store.put('rcpt_01', receiptStampedBy(source, iat), iat);
       return claimOf(store, 1_000, 2_000);
     };
     await expect(probe(1_000)).resolves.toMatchObject({ state: 'at-edge', marginSeconds: 1 });
@@ -150,7 +149,7 @@ describe('a stamp read against the window it was served out of', () => {
     // The degenerate bound is the one that says a reading is the instant: no stamp the store served
     // can be outside a window it was matched into, so hedging an edge here would be a false unknown.
     const store = openMemoryReceiptStore({ retention: { time: fixedClock(() => 1_000, 0) } });
-    await store.put('rcpt_01', Uint8Array.from([9]), 1_000);
+    await store.put('rcpt_01', receiptStampedBy(fixedClock(() => 1_000, 0), 1_000), 1_000);
     expect(await claimOf(store, 1_000, 1_001)).toEqual({
       state: 'inside-window',
       stamped: { name: 'fixture clock', uncertaintySeconds: 0 },
@@ -167,8 +166,9 @@ describe('a stamp read against the window it was served out of', () => {
         async (bound, from, width, drawn) => {
           const to = from + width;
           const iat = from + (drawn % width);
-          const store = openMemoryReceiptStore({ retention: { time: fixedClock(() => iat, bound) } });
-          await store.put('rcpt_01', Uint8Array.from([1]), iat);
+          const stamping = fixedClock(() => iat, bound);
+          const store = openMemoryReceiptStore({ retention: { time: stamping } });
+          await store.put('rcpt_01', receiptStampedBy(stamping, iat), iat);
           const claim = await claimOf(store, from, to);
           if (claim.state === 'bound-unknown') {
             return bound === null && claim.stamped.uncertaintySeconds === null;
@@ -203,9 +203,10 @@ describe('a stamp read against the window it was served out of', () => {
 describe('the bound a record was issued under', () => {
   it('comes back beside the record through a restart that declares the same source', { timeout: FILE_CASE_TIMEOUT }, async () => {
     const dir = await emptyDir();
-    const retention: ReceiptRetention = { time: fixedClock(() => 1_500, 10) };
+    const stamping = fixedClock(() => 1_500, 10);
+    const retention: ReceiptRetention = { time: stamping };
     const written = await openFileReceiptStore({ dir, retention });
-    await written.put('rcpt_01', Uint8Array.from([1, 2, 3]), 1_020);
+    await written.put('rcpt_01', receiptStampedBy(stamping, 1_020), 1_020);
     const reopened = await openFileReceiptStore({ dir, retention });
     expect(reopened.timeSource()).toEqual({ name: 'fixture clock', uncertaintySeconds: 10 });
     expect(await claimOf(reopened, 1_000, 2_000)).toEqual({
@@ -214,24 +215,31 @@ describe('the bound a record was issued under', () => {
     });
   });
 
-  it('follows the declaration the store was opened with, because no record byte holds it', { timeout: FILE_CASE_TIMEOUT }, async () => {
+  it('follows the disclosure a record carries through an opening that declares another bound', { timeout: FILE_CASE_TIMEOUT }, async () => {
     const dir = await emptyDir();
-    const written = await openFileReceiptStore({ dir, retention: { time: fixedClock(() => 1_500, 1) } });
-    await written.put('rcpt_01', Uint8Array.from([1, 2, 3]), 1_020);
+    const narrow = fixedClock(() => 1_500, 1);
+    const written = await openFileReceiptStore({ dir, retention: { time: narrow } });
+    await written.put('rcpt_01', receiptStampedBy(narrow, 1_020), 1_020);
     expect((await claimOf(written, 1_000, 2_000)).state).toBe('inside-window');
 
-    // A second opening that declares a wider bound reads the same stamp as sitting at an edge. The
-    // record's own bytes are untouched by that, which is the finding this case pins rather than fixes:
-    // the bound travels with the deployment's declaration and not with the record.
+    // Two openings, two declared widths, one stamp. The wide declaration is a sentence about what this
+    // deployment reads now: it is what `timeSource()` states and what ages the record out of the store,
+    // and it reaches no claim beside a stamp taken before it. A walk that weighed this edge against the
+    // configuration would report an edge the record's own source resolved clean, and a store whose clock
+    // was widened would retire a verdict it had no part in.
     const widened = await openFileReceiptStore({ dir, retention: { time: fixedClock(() => 1_500, 30) } });
-    expect(await claimOf(widened, 1_000, 2_000)).toEqual({
-      state: 'at-edge',
-      marginSeconds: 21,
-      stamped: { name: 'fixture clock', uncertaintySeconds: 30 },
+    expect(widened.timeSource(), 'the reopening states no bound of its own').toEqual({
+      name: 'fixture clock',
+      uncertaintySeconds: 30,
     });
+    expect(await claimOf(widened, 1_000, 2_000)).toEqual({
+      state: 'inside-window',
+      stamped: { name: 'fixture clock', uncertaintySeconds: 1 },
+    });
+    // The name and the width are inside the signed document the record frames, which is the whole reason a
+    // claim about a stamp can be stated by a deployment that no longer reads the clock it was taken from.
     const image = await readFile(join(dir, RECEIPT_STORE_FILE));
-    expect(image.includes(Buffer.from('fixture clock', 'utf8'))).toBe(false);
-    expect(image.includes(Buffer.from('host clock', 'utf8'))).toBe(false);
+    expect(image.includes(Buffer.from('fixture clock', 'utf8'))).toBe(true);
   });
 });
 

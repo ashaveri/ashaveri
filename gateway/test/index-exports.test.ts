@@ -10,7 +10,7 @@ import {
   type ReceiptServing,
   type ReceiptStore,
 } from '../src/index.js';
-import { fixedClock } from './helpers.js';
+import { fixedClock, receiptStampedBy } from './helpers.js';
 
 /**
  * The evidence-pack generator is a separate program that reads a live store through this package's
@@ -90,12 +90,15 @@ describe('the package entry point', () => {
     // one answers all five, because the bound sizes the walk rather than the answer, and it retires
     // nothing, because only the durability bound decides what a store keeps.
     const serving: ReceiptServing = { maxServedReceipts: 1 };
+    const stamping = fixedClock(() => 1_004);
     const store: ReceiptStore = openMemoryReceiptStore({
-      retention: { maxAgeSeconds: 1_000, maxCount: 10, time: fixedClock(() => 1_004) },
+      retention: { maxAgeSeconds: 1_000, maxCount: 10, time: stamping },
       serving,
     });
+    // Signed records rather than filler: a served walk states each record's own stamping source, so bytes
+    // that disclose none stop the walk instead of answering the question this case asks.
     for (let i = 0; i < 5; i++) {
-      await store.put(`r${String(i)}`, Uint8Array.from([i]), 1_000 + i);
+      await store.put(`r${String(i)}`, receiptStampedBy(stamping, 1_000 + i), 1_000 + i);
     }
 
     const served: string[] = [];

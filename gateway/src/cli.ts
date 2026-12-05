@@ -899,10 +899,12 @@ if (receiptsDir !== undefined && !isDirectory(receiptsDir)) {
  * receipt sits, so this is a decision about a volume and not about a request: the number is stated here
  * once and written into every record this run appends. A spelling that names neither kind is refused
  * here, because there would be no record to write. What the period itself may say is the store's rule
- * rather than this one: a number no 4 byte field can hold, or one the durability window retires before
- * the record says it should stop being kept, is refused by the opening with the code naming which of the
- * two it is, and a volume whose records were written under the other kind is refused by
- * `STORE_RECEIPT_KIND_MISMATCH` rather than converted by this process.
+ * rather than this one, and the two refusals have different reach: a number no 4 byte field can hold is
+ * refused by every reading of the configuration, an opening, the in-memory twin and an inspection of a
+ * copy alike, while one the durability window retires before the record says it should stop being kept
+ * is refused where a window is opened. The code names which of the two it is. A volume whose records
+ * were written under the other kind is refused by `STORE_RECEIPT_KIND_MISMATCH` at whichever reading met
+ * the byte, rather than converted by this process.
  */
 function receiptRecordKind(raw: string | undefined): ReceiptRecordKind {
   if (raw === undefined) {

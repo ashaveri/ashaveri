@@ -19,10 +19,13 @@ import {
  * absent, plus the one reading a reader gets wrong, which is that a source declaring no measurement
  * sits comfortably inside any bound.
  *
- * The sources are the real declaration a deployment makes about itself. `gateway/src/store.ts` states
- * a stamp's origin as this same pair of fields, on the store and beside every record a range walk
- * hands back, so a test handing one over is reading the two names a verifier reads rather than a
- * shape invented beside the assertion.
+ * The sources are the real declaration a deployment makes about itself. `gateway/src/store.ts` states a
+ * stamp's origin as this same pair of fields, in two places that answer two questions apart: `timeSource()`
+ * answers the source an opening was configured to read, which is what a caller on the issuance side hands
+ * over and what `declaredBy` below reads, and the pair a `range()` walk yields beside a record is that
+ * record's own payload disclosure, which is what a reader of a finished receipt weighs a demand against. A
+ * cell here therefore states a figure a deployment states about itself, not a shape invented beside the
+ * assertion.
  */
 
 const TEMP = mkdtempSync(join(tmpdir(), 'ashaveri-policy-time-'));

@@ -1,31 +1,35 @@
 import { toHex } from './digest.js';
 import {
   DEFAULT_RECEIPT_RECORD_KIND,
-  openFileReceiptStore,
+  HOST_CLOCK_SOURCE,
+  inspectFileReceiptStore,
   readReceiptStoreCheckpoint,
   type ReceiptRecordKind,
   type ReceiptRetention,
-  type ReceiptServing,
   type ReceiptStoreCheckpoint,
+  type ReceiptStoreReader,
 } from './store.js';
 
 /**
  * Reading the evidence a deployment's store already holds for a retention assessment.
  *
  * `assessRetention` reads a `retention-assessment-v1` document and `produceRetentionAssessment` assembles one
- * from evidence; this module is the door between a live store and that evidence. It opens a store directory
- * through the store's own opening and reads the checkpoint through the store's own sidecar loader, then reports
- * what those two answer as the coverage a producer can write up. It re-implements no record framing and no
- * block parser: the only bytes it reads for itself are the sidecar's, and that only through
- * `readReceiptStoreCheckpoint`, which chains from the loader every normal opening already uses.
+ * from evidence; this module is the door between a store directory and that evidence. It reads the directory
+ * through the store's own non-writing reader and the checkpoint through the store's own sidecar loader, then
+ * reports what those two answer as the coverage a producer can write up. It re-implements no record framing
+ * and no block parser, and it writes no byte: the only bytes it reads for itself are the sidecar's, and that
+ * only through `readReceiptStoreCheckpoint`, which chains from the loader every normal opening already uses.
  *
  * The scope is the deployment's declaration, not this reader's arithmetic: the subject, the duty, the period,
  * the intake range, the checkpoint schedule and the expected head are handed in, because a store directory
- * holds none of them. The clock basis is the one thing this reader copies rather than accepts: it is the
- * source the store was opened with, stated by `timeSource`, so an assessment rests on the same bound the
- * receipts were stamped under. The checkpoint is the store's own statement - where it states one, that
- * checkpoint is the evidence; where it states none, the evidence says so by leaving the receipts empty and
- * offering only a span, which the reader over it reads as indeterminate rather than a pass.
+ * holds none of them. The clock basis is handed in with them, because a reading is not asked what clock it
+ * runs on: it is the source the caller's `retention` names, or the host clock where the caller names none, so
+ * an assessment rests on the bound the receipts were stamped under rather than on a figure this door could
+ * invent from the volume. A record's own bytes name the source that stamped them and state the period one
+ * record is kept for, and neither carries the uncertainty declared on that source. The checkpoint is the
+ * store's own statement - where it states one, that checkpoint is the evidence; where it states none, the
+ * evidence says so by leaving the receipts empty and offering only a span, which the reader over it reads as
+ * indeterminate rather than a pass.
  *
  * The shape returned mirrors the published assessment scope and coverage member for member, written here
  * because a gateway that imported those types from another package would be a gateway that reached outside
@@ -33,16 +37,25 @@ import {
  * document, belong to a caller that holds both the store and the assessment reader; this evidence reader
  * states no verdict about the store.
  *
- * Three things this reader owes the directory it opens, because opening it is a second opening of the store the
- * deployment serves from. It opens under the bounds that deployment configured, so an opening the gateway
- * would refuse at startup is refused here rather than read past, and the window the evidence reports is the
- * one the deployment retains rather than the wider span still on the volume. And it declines the sidecar index
- * unless the caller asks for it by name, because a reader of evidence has no business writing it: an ordinary
- * opening bootstraps an index beside the operator's log, and a command that came to look at a directory should
- * not have changed it. Third, where the caller gave the reader neither a period nor a count, the evidence says
- * so of itself, so that a span nobody bounded cannot read outward as the deployment's own duty. That statement
- * rides beside the scope and the coverage rather than inside the scope, whose members and version belong to the
- * published document and not to this reader.
+ * Three things this reader owes the directory it reads, which is the store the deployment serves from. It
+ * writes nothing there: no claim, no log, no index, no cut end, so a listing taken before a reading and one
+ * taken after it answer the same question, and a copy carried off a volume is still the copy it was when the
+ * reading finished. And a reader that writes nothing retires nothing, which is the half of this evidence no
+ * reading of a directory can answer for a live store: the window stated here is the volume's held set, and
+ * where the deployment's own period would have aged a survivor out long before the append path compacted it
+ * away, that set is wider than what the deployment serves. The evidence names the bound it was handed rather
+ * than leaving that difference to inference. It declines the sidecar index outright and still reads one the
+ * volume holds, which are the two halves of owing a directory nothing: a reader has no member that writes an
+ * index, so no ask could change either answer. Which of the two coverage shapes the evidence takes is the
+ * `present` member of what `readReceiptStoreCheckpoint` answers, and `present` states that an index was
+ * believed rather than that one was kept: one term of believing is that the index names the file number the
+ * log it speaks for answers under, so a copy carried off its volume states no checkpoint and the coverage
+ * falls back to a span. That refusal is about the number the index names and not about whether the volume
+ * kept one: a copy can carry its index under the very name this reader asks for and still be answered no
+ * checkpoint, and the reader leaves that index where it found it, byte for byte. Third, where the caller gave
+ * the reader neither a period nor a count, the evidence says so of itself, so that a span nobody bounded cannot
+ * read outward as the deployment's own duty. That statement rides beside the scope and the coverage rather than
+ * inside the scope, whose members and version belong to the published document and not to this reader.
  */
 
 /** An inclusive range of intake sequences, or of unix seconds for a period and a span. */
@@ -79,7 +92,19 @@ export interface EvidenceExpectedHead {
   readonly reason: string | null;
 }
 
-/** The declared scope, copied from the deployment's request. */
+/**
+ * The declared scope, copied from the deployment's request.
+ *
+ * `checkpoint.eachCompletedBatch` is the schedule's own word, and a completed batch is a sealed block of the
+ * store's index: the run of records a sealing chains, whose witness is the checkpoint that sealing leaves behind.
+ * Sealing has two actors. The append path closes a block once `SIDECAR_BLOCK_RECORDS` entries stand pending, and
+ * every act that re-reads the log through `scan` writes the index whole, which is an opening and a compaction's
+ * re-scan after it moves the file over its own temp. So a sealed block is a batch whatever its length, since a
+ * re-scan of a store bounded below the block size seals one short run, and what is not a batch is the tail no
+ * sealing has reached: it carries no witness until some sealing leaves one, and none leaves one here, because this
+ * door writes nothing. The checkpoint this coverage reports is the one the index already holds, and an index a
+ * reading had widened would no longer be the state a writer left behind.
+ */
 export interface EvidenceScope {
   readonly subject: { readonly kind: 'deployment' | 'provider'; readonly id: string };
   readonly duty: { readonly article: '19(1)' | '19(2)' | '26(6)'; readonly requiredSeconds: number };
@@ -108,7 +133,7 @@ export interface EvidenceCoverage {
  *
  * `ReceiptRetention` makes every field optional and documents an absent period as nothing aging out and an
  * absent count as nothing shed by count, so the object reaching the door is not the same claim as a bound
- * reaching it. A caller can hand over a configuration that bounds nothing; the opening then retires nothing,
+ * reaching it. A caller can hand over a configuration that bounds nothing; a reading then retires nothing,
  * the window it reports is whatever the file still holds, and that span is wider than any answer about what
  * the deployment undertakes to keep. Stated here, in the arm the reader lands in, is what keeps a span nobody
  * bounded from reading as the deployment's own duty.
@@ -127,52 +152,45 @@ export interface RetentionEvidence {
   readonly scope: EvidenceScope;
   readonly coverage: EvidenceCoverage;
   /**
-   * What the store reports it holds right now, in the store's own inclusive framing.
+   * What the volume holds right now, in the reader's own inclusive framing.
    *
    * The coverage states the same set as evidence about continuity, which is a different question and a
    * different unit: the checkpoint arm answers in intake sequences and carries one stamp, so a caller that
-   * measures anything in seconds could not read it out of the coverage. This member is the store's own report
-   * carried across unchanged, which also means an empty store states the zero window here rather than leaving
-   * the member out: the first is what the file answers, and the second would be a door that did not ask.
+   * measures anything in seconds could not read it out of the coverage. This member is what the file answers
+   * carried across unchanged, which also means a directory that yielded no record states the zero window here
+   * rather than leaving the member out: the zero is this walk's own answer over whatever the volume yielded,
+   * and a door that had not walked it would be a door that did not ask. A log holding no record and a
+   * directory holding no log both answer that zero, and only one of them has bytes, so this member states
+   * neither which of the two the volume was. A listing of the directory the caller holds says so, and so does
+   * the `log` member of `StoreInspection`. It is not the set a deployment serves, and no bound the caller
+   * named shortened it, which is the difference `readerBound` is stated for.
    */
   readonly retained: { readonly from: number; readonly to: number; readonly count: number };
   /** Which bound, if any, the caller gave the reader that read this store. */
   readonly readerBound: EvidenceReaderBound;
 }
 
-/** What a caller hands this reader: the store to open and the scope the deployment declares about it. */
+/** What a caller hands this reader: the directory to read and the scope the deployment declares about it. */
 export interface ReadRetentionEvidenceRequest {
   readonly dir: string;
-  /** The receipt record kind the store writes, so the checkpoint is read for the right log. */
+  /** The receipt record kind this reading is made under, so the checkpoint is read for the right log. */
   readonly receiptKind?: ReceiptRecordKind;
   /**
-   * The deployment's durability bound, forwarded into the opening. An assessment is a statement about what
-   * that deployment keeps and serves, and a store opened without this bound is a store whose pruning this
-   * reader did not do: it would report a wider span than the gateway holds as though the deployment held it.
+   * The deployment's durability bound, stated to the evidence rather than carried into an opening.
+   *
+   * Two answers come from it. Its `time` member is the clock basis the scope carries, and the bound itself is
+   * what `readerBound` names, so that whoever composes a document can see which undertaking a span was read
+   * beside. Neither answer is a pruning: this reading retires no record, so the window it reports is the
+   * volume's held set, and a deployment whose period would have aged a survivor out before the append path
+   * compacted it away serves less than the evidence states. A caller that needs the served set weighs the
+   * bound and the stamps itself, which is what a reading of bytes can honestly offer and what a door that
+   * wrote to the volume would have quietly decided instead.
    *
    * Absent is not a bound of no length. Every field of `ReceiptRetention` is optional, and each absent one
    * is documented as nothing aging out or nothing shed by count, so passing the object is not the same as
    * passing a bound and the evidence says, of itself, whether it was given one.
    */
   readonly retention?: ReceiptRetention;
-  /**
-   * The deployment's serving bound, forwarded with it. This one retires nothing and shortens no window - it
-   * sizes how many records one walk holds - so it cannot widen what an assessment reads, and it travels here
-   * because the opening is the deployment's own, and because the refusal this pairing raises names the number
-   * an operator must not raise when it is configured.
-   */
-  readonly serving?: ReceiptServing;
-  /**
-   * Asks the store to keep and use its sidecar index, which an opening then writes where the volume does not
-   * already hold one. Absent, or false, declines it: the door then touches only `receipts.log`, and a reader
-   * of evidence leaves the directory it read as it found it.
-   *
-   * Declining does not hide a checkpoint the deployment keeps. The checkpoint the evidence reports is the one
-   * already on the volume, read through the store's own loader, so a deployment that keeps an index is seen
-   * to keep it whether or not this reader asked for one, and a deployment that declined it is seen to state
-   * no temporal witness rather than a broken one.
-   */
-  readonly sidecarIndex?: boolean;
   readonly subject: EvidenceScope['subject'];
   readonly duty: EvidenceScope['duty'];
   readonly period: EvidenceRange;
@@ -194,54 +212,48 @@ interface StoreReading {
 }
 
 /**
- * Opens the store under the deployment's own bounds and reads the checkpoint already on the volume.
+ * Reads the store's answers and the checkpoint it states, once, with no way to write either.
  *
- * The bounds travel into the opening because this is a second opening of the same directory. The store settled
- * the question for the serving process, where a store at its count bound derives the count its configured
- * period needs and refuses to open rather than serve a window it cannot hold; a door that opened without the
- * pairing would assess records that deployment would have pruned, and would reach past the rule for nothing
- * more than a look. Whatever the store answers to that opening - including a refusal - is what the evidence is
- * made of, because an honest assessment of a store the gateway would not start is not an assessment at all.
+ * Nothing here opens a store. An opening answers a directory's questions by changing it: it takes the claim in
+ * `receipts.log.owner`, creates `receipts.log` where the volume holds none, cuts whatever will not chain off
+ * the end of the log, and writes an index when the caller asks for one. Each of those is right for a process
+ * that means to append and wrong for a question about a copy, so the three answers come from the store's own
+ * reader, which is a type that hands its caller nothing to write with, and the checkpoint comes from the
+ * loader every opening uses. A directory held by a process this one can see running is refused rather than
+ * read, because those bytes are a store being appended to and no answer about them is an answer about a copy.
  *
- * The store is opened before the checkpoint is read so that a deployment which keeps an index is seen to keep
- * it: the loader reports the checkpoint an opening of this store would resume from. This opening declines the
- * index unless the caller asked for it by name, so it neither bootstraps one into the operator's directory
- * nor writes a `receipts.log.index` the volume did not hold. The opening is not itself a no-op on a directory
- * it has never served: it creates `receipts.log` and writes this process's `receipts.log.owner` claim, the
- * same two files a serving process creates on the same opening. A deployment that runs without an index is
- * read as a store with no index on the volume, which the loader answers as no checkpoint.
+ * No durability bound travels into that reading, because there is no opening to carry it into: the window is
+ * the volume's held set, which is as wide as the bytes and never narrower than what the deployment serves.
+ * That is a difference the evidence states rather than hides, in `readerBound`, and a caller that measures a
+ * duty in what a store hands back has to weigh the bound it named itself against the stamps reported here. A
+ * pairing of period and count that a gateway would refuse to start on is answered from the bytes rather than
+ * refused, which costs no record: a reading compacts nothing, so the pairing shortens no window.
  *
- * No suspension travels into that opening, and the evidence reads it as the narrower claim it is: where a hold
- * keeps a prefix, this door reports the window and the span an unheld pairing of the same bounds keeps, which
- * is a span shorter than the serving process's and never a wider one. Nothing here can make that difference
- * cost a record, because the two answers this opening reads - `window` and the checkpoint loader - retire no
- * byte, and a prefix an opening drops leaves the file only when the append path compacts it, which no read of
- * evidence performs.
+ * The clock the stamps rest on is no more in the bytes than the bounds are, and it never was: it is the source
+ * the caller's own `retention` names, or the host clock where the caller names none, which is the same
+ * declaration the opening this door replaced echoed back through `timeSource`. A record's bytes name the source
+ * that stamped it and state the period it is kept for; neither states the uncertainty declared on that source,
+ * so the only honest home for it is the caller's declaration, read here and reported beside the scope.
  */
 async function readOnce(
   request: ReadRetentionEvidenceRequest,
   receiptKind: ReceiptRecordKind,
 ): Promise<StoreReading> {
-  const store = await openFileReceiptStore({
-    dir: request.dir,
-    receiptKind,
-    retention: request.retention,
-    serving: request.serving,
-    // Declined by default, and asked for by name: the default for the store's own option is to keep the
-    // index, and an opening that keeps one writes it where the volume does not hold it yet.
-    sidecarIndex: request.sidecarIndex === true,
-  });
-  const window = await store.window();
-  const head = await store.head();
-  const chain = await store.chainState();
-  const time = store.timeSource();
+  // Typed as the reader rather than as the handle the store hands back: this function answers from what a
+  // directory holds, and a handle that could report what a reading changed, or append to the file it read,
+  // would let an answer about a copy depend on a member no inspection is owed.
+  const reader: ReceiptStoreReader = await inspectFileReceiptStore({ dir: request.dir, receiptKind });
+  const window = await reader.window();
+  const head = await reader.head();
+  const chain = await reader.chainState();
+  const declared = request.retention?.time ?? HOST_CLOCK_SOURCE;
   const checkpoint = await readReceiptStoreCheckpoint(request.dir, receiptKind);
   return {
     window,
     head,
     anchor: chain.anchor,
-    source: time.name,
-    uncertaintySeconds: time.uncertaintySeconds,
+    source: declared.name,
+    uncertaintySeconds: declared.uncertaintySeconds,
     checkpoint,
   };
 }
@@ -298,19 +310,22 @@ function readerBoundOf(retention: ReceiptRetention | undefined): EvidenceReaderB
 /**
  * Reads a store directory as retention assessment evidence.
  *
- * The scope is the caller's declaration with the store's own clock basis beside it; the coverage is what the
- * store answers. A store whose sidecar states a checkpoint yields a sequence run the store observed, the same
- * range acknowledged, that one checkpoint, and the head it closed on; a store that states none yields a span
- * between its oldest and newest survivors and nothing else, and a store that holds nothing yields no coverage
- * at all. None of those three is a verdict: each is the evidence, which the reader over the produced document
- * weighs. A broken chain, a mixture of record kinds, a pairing of durability bound and period that the
- * gateway would refuse to start on, or any other opening refusal comes back from the store unchanged, because
- * there is no honest assessment of a store that cannot tell what it holds. Beside the two shapes the caller
- * declared and the store answered, the result states which bound this reader was given, or that it was given
- * neither, so that a caller composing a document from it cannot hand a span the deployment never bounded out
- * as the deployment's own keeping. It carries the store's own window report beside all of that, because the
- * coverage states the same set in whichever unit its arm chose and a caller measuring reach in seconds needs
- * the stamps the store named rather than a sequence range standing in for them.
+ * The scope is the caller's declaration with the clock basis the caller declared beside it; the coverage is
+ * what the store answers. A store whose sidecar states a checkpoint yields a sequence run the store observed,
+ * the same range acknowledged, that one checkpoint, and the head it closed on; a store that states none yields
+ * a span between its oldest and newest survivors and nothing else, and a store that holds nothing yields no
+ * coverage at all. None of those three is a verdict: each is the evidence, which the reader over the produced
+ * document weighs. A broken chain, a mixture of record kinds, a log this reading could not reach, or a
+ * directory a running process holds comes back from the reader unchanged, because there is no honest
+ * assessment of a store that cannot tell what it holds. A directory holding no log at all is answered with the
+ * same figures as one holding an empty log, and stays without one: which of the two the volume was is left
+ * for whoever holds the directory to see, rather than written so that the reading cannot be told apart from
+ * the store. Beside the two shapes the caller declared and the store answered, the result states which bound
+ * this reader was given, or that it was given neither, so that a caller composing a document from it cannot
+ * hand a span the deployment never bounded out as the deployment's own keeping. It carries the store's own
+ * window report beside all of that, because the coverage states the same set in whichever unit its arm chose
+ * and a caller measuring reach in seconds needs the stamps the store named rather than a sequence range
+ * standing in for them.
  */
 export async function readRetentionEvidence(request: ReadRetentionEvidenceRequest): Promise<RetentionEvidence> {
   const receiptKind = request.receiptKind ?? DEFAULT_RECEIPT_RECORD_KIND;

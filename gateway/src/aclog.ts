@@ -1,12 +1,15 @@
 import { mkdir, readdir, readFile, unlink, appendFile, writeFile } from 'node:fs/promises';
+import type { Dirent } from 'node:fs';
 import { join } from 'node:path';
 import type { AccessEnd, AccessRecord } from './access-record.js';
 import { HOST_CLOCK_SOURCE, type TimeSource } from './store.js';
 import {
+  journalPartsNamed,
   openAccessJournal,
   scanJournalPartNames,
   splitCompleteLines,
   type AccessJournal,
+  type JournalPartRef,
 } from './journal.js';
 
 export type { AccessRecord } from './access-record.js';
@@ -68,11 +71,58 @@ export interface AccessWindow {
   count: number;
 }
 
-export interface AccessLog {
+/**
+ * What a log directory says about itself to something that cannot change it.
+ *
+ * An opening answers these questions by writing: it creates the directory, replays the journal a previous run
+ * left into the day parts, unlinks those parts behind itself, and drains the live journal before its window and
+ * before its part list, though not before the answer about what a crash left.
+ * Each of those is right for the process going to append and wrong for a question about a directory somebody
+ * copied, so this is the part of the contract a reader can hold without reaching for a byte to move. A live
+ * log is a reader plus the members that append, settle and close, so one count of one union is written once
+ * and both entry points read it, rather than a copy kept beside each of them to drift.
+ *
+ * `window()` is the day parts as they stand at the call. A start settles its journal into them before it counts,
+ * and an inspection reads the parts and leaves the journal where it lies, so a record that has reached no part is
+ * missing from an inspection's figure by design, and `pendingParts()` names the parts holding the records the
+ * first does not: the two are one answer read apart rather than two counts of one record. That pairing is the
+ * point: a window with a hidden gap is a number an operator would weigh against a retention period without
+ * knowing which half of the run it counted.
+ *
+ * A part a sweep collected between the listing and the read is a part that is gone, and either entry
+ * point answers its absence with the parts that remain: a routine crossing of a question is no reason to refuse
+ * it. How far a member reaches into a volume it did not make is where this contract stops, and the two arms part
+ * there. Of the states an inspection refuses, a start either meets none of them, because the opening made the
+ * directory it is asked about, or answers the volume's own error: a writer may conclude its own log is empty, and
+ * a reader of a carried copy, which made nothing, may not.
+ */
+export interface AccessLogReader {
+  /** The span and count of the records the day parts hold at the call. An inspection reads those parts
+   * and no other file; a start settles its journal into them first, which is the difference the two
+   * entry points exist to draw. */
+  window(): Promise<AccessWindow>;
+
+  /** Every part of this log's own name family on the volume, oldest first, by full path. A scrub marker is
+   * not one of them: it belongs to the sweep, and counting its lines would widen this window by records no
+   * request wrote. */
+  files(): Promise<string[]>;
+
+  /**
+   * What a crash left: the journal parts holding a record id that no day part holds, in the order a replay would
+   * take them, and no promise that a start would accept the parts it names.
+   *
+   * Reading both families is the whole of what this member does, and writing neither: a settle moves a line into a
+   * day part and leaves the part standing, so every day part is opened for the ids it holds, not only the journal
+   * parts this answer names. Names from a listing alone would report a settled record as still to recover, and a
+   * caller adding the two figures together would charge it twice. The lines stay where they are: a replay collects
+   * the receipts of a crash to answer a window, and a carried copy needs those receipts left to be read again.
+   */
+  pendingParts(): Promise<JournalPartRef[]>;
+}
+
+export interface AccessLog extends AccessLogReader {
   record(entry: AccessRecord): Promise<void>;
   drain(): Promise<void>;
-  window(): Promise<AccessWindow>;
-  files(): Promise<string[]>;
   close(): Promise<void>;
 }
 
@@ -284,6 +334,13 @@ export function openMemoryAccessLog(options: AccessLogOptions = {}): MemoryAcces
     async files() {
       return [];
     },
+    /**
+     * Nothing is settled anywhere: this log holds its records in a list and writes no journal, so the one
+     * answer it can give about what a crash left is that there was no crash to leave it in.
+     */
+    async pendingParts() {
+      return [];
+    },
     entries() {
       return [...kept];
     },
@@ -334,6 +391,225 @@ function whenNotFound<T>(fallback: T): (err: unknown) => T {
     if (!isNotFound(err)) throw err;
     return fallback;
   };
+}
+
+/** The errno name a volume call left behind, which is the only part of its answer a refusal quotes. */
+function volumeErrno(cause: unknown): string {
+  const code = cause instanceof Error ? (cause as NodeJS.ErrnoException).code : undefined;
+  return code ?? 'no errno name';
+}
+
+/**
+ * The refusal for a volume this reading never met.
+ *
+ * A plain `Error` carries it, because a directory that will not list itself says nothing about what an access
+ * log is formatted to hold and earns no name in this file's own taxonomy. The sentence quotes the errno and
+ * names no path: whoever handed in an absolute one would see it back in a red run, and the half an operator
+ * acts on is which volume was unreachable.
+ */
+function unreadableVolume(errno: string): Error {
+  return new Error(
+    'an access log inspection states only the parts it listed: the volume refused a listing of itself with ' +
+      `${errno}, so neither an empty window nor an empty part list is an answer this reader may give`,
+  );
+}
+
+/**
+ * The refusal for a part this reading was told about and could not take.
+ *
+ * The same shape as the volume's, one name wider: the part as the volume lists it, the errno, and nothing else,
+ * because whoever handed in an absolute path would see it back in a red run and the half an operator acts on is
+ * which name inside the copy the volume will not hand over.
+ */
+function unreadablePart(name: string, errno: string): Error {
+  return new Error(
+    'an access log inspection states only the parts it listed: the part ' +
+      `${name} answered ${errno}, so neither a shorter window nor a list that named it is an answer this reader ` +
+      'may give',
+  );
+}
+
+/**
+ * The parts one listing names, matched and ordered.
+ *
+ * One name parse behind both patterns, and the listed name travels beside the rebuilt path: a refusal quotes
+ * the name the volume gave rather than the path this reader rebuilt from it, because the path whoever handed
+ * the directory in chose is not information the volume asked to be given back.
+ */
+function namedParts(names: string[], pattern: RegExp): ListedFile[] {
+  return ordered(
+    names.flatMap((name) => {
+      const match = pattern.exec(name);
+      if (match === null) return [];
+      const day = match[1];
+      const part = match[2];
+      if (day === undefined || part === undefined) return [];
+      return [{ day, part: Number(part), name }];
+    }),
+  );
+}
+
+/**
+ * One listing of a volume, then the parts of one family it names. A volume that is not there answers none,
+ * which is what a writer of this directory may conclude about it and what a reader of one may not: a reader
+ * asks the volume at every call and refuses the answer it gives, because it never made the directory whose
+ * emptiness it would be reporting.
+ */
+async function listParts(dir: string, pattern: RegExp): Promise<ListedFile[]> {
+  return namedParts(await readdir(dir).catch(whenNotFound<string[]>([])), pattern);
+}
+
+/**
+ * What the volume itself answered this time, entry by entry.
+ *
+ * A refusal of any errno, the missing volume among them, is the reading's own: reachability is a fact about the
+ * call that asks, so a directory taken away since the reader was handed out is the state a mistyped path was
+ * always, and both are refused in the sentence the construction used. The entries come back with their kinds
+ * because a name the volume lists as a directory is one no read of this reader will count.
+ */
+async function listedVolume(dir: string): Promise<Dirent[]> {
+  try {
+    return await readdir(dir, { withFileTypes: true });
+  } catch (cause) {
+    throw unreadableVolume(volumeErrno(cause));
+  }
+}
+
+/** The names one listing gave up, which is what both name families are matched out of. */
+function listedNames(entries: Dirent[]): string[] {
+  return entries.map((each) => each.name);
+}
+
+/**
+ * The parts of one family a volume's own listing named, with any of them that is a directory refused by name.
+ *
+ * The kind comes off the listing rather than out of a read, because naming the parts is what the member that
+ * reads nothing does, and a name it vouched for is a name a caller then sizes, opens or transfers. The answer the
+ * sentence quotes is the one the volume gives for that entry: the count meets the same directory at the read, and
+ * the counting member and the listing member refuse it in the same words rather than one answering where the
+ * other refused.
+ */
+function partsNamed(entries: Dirent[], pattern: RegExp): ListedFile[] {
+  for (const each of entries) {
+    if (each.isDirectory() && pattern.test(each.name)) throw unreadablePart(each.name, 'EISDIR');
+  }
+  return namedParts(listedNames(entries), pattern);
+}
+
+/**
+ * How one part's bytes become text, and what a refusal costs the caller.
+ *
+ * The live log answers a volume's own error, because the run that made the directory is the one the operator is
+ * asking about. A reader hands back its own sentence, because the caller of an inspection may have named the
+ * volume by an absolute path it would rather not see quoted back.
+ */
+type ReadPartText = (path: string, name: string) => Promise<string>;
+
+/**
+ * The read the writer's own counts use: only a part that vanished between the listing and this call is forgiven,
+ * and any other answer the volume gives surfaces as it was given.
+ */
+const readForgivingGone: ReadPartText = async (path) => await readFile(path, 'utf8').catch(whenNotFound(''));
+
+/**
+ * The reader's read: the same forgiveness for a part a sweep collected between two of its calls, and this
+ * reader's own sentence for every other answer, because a volume's error names the path its caller wrote.
+ */
+const readRefusingUnreadable: ReadPartText = async (path, name) => {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (cause) {
+    if (isNotFound(cause)) return '';
+    throw unreadablePart(name, volumeErrno(cause));
+  }
+};
+
+/**
+ * The records one part's text holds, in the order they were written.
+ *
+ * One parse rule behind every figure this file reads off a part: a line its own parser refuses is no record,
+ * which is the rule the writer's count has always applied, and the stamps the window weighs and the ids the
+ * pending answer weighs both come out of this loop rather than out of two copies of it.
+ */
+function* recordsIn(text: string): Generator<AccessRecord> {
+  for (const line of text.split('\n')) {
+    if (line.length === 0) continue;
+    let parsed: AccessRecord;
+    try {
+      parsed = parseAccessLine(line);
+    } catch {
+      continue;
+    }
+    yield parsed;
+  }
+}
+
+/**
+ * The one counting walk.
+ *
+ * It reads each part with `readFile` and nothing wider, so both entry points over a log directory add up the
+ * same bytes the same way: a line this file's own parser refuses is left out, because that is the rule the
+ * writer's count has always applied and a reader with a stricter one would answer a different question than
+ * the live log about the same file. A part the read refuses is raised, not skipped: a count that walked past
+ * a part it could not open would report fewer records retained than the volume holds, and "nothing was
+ * retained" and "the retention is unreadable" are different answers to a compliance question.
+ */
+async function windowOverParts(
+  dir: string,
+  parts: ListedFile[],
+  read: ReadPartText,
+): Promise<AccessWindow> {
+  let count = 0;
+  let from: number | null = null;
+  let to: number | null = null;
+  for (const each of parts) {
+    for (const record of recordsIn(await read(fileOf(dir, each), each.name))) {
+      count += 1;
+      from = from === null ? record.t : Math.min(from, record.t);
+      to = to === null ? record.t : Math.max(to, record.t);
+    }
+  }
+  return { from, to, count };
+}
+
+/** The record ids the day parts hold, read through the same walk that counts them. */
+async function settledRecordIds(
+  dir: string,
+  parts: ListedFile[],
+  read: ReadPartText,
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for (const each of parts) {
+    for (const record of recordsIn(await read(fileOf(dir, each), each.name))) ids.add(record.rid);
+  }
+  return ids;
+}
+
+/**
+ * The journal parts that still hold a record no day part holds.
+ *
+ * A settle moves a line into a day part and leaves the journal part standing: only a close, or a start replaying
+ * what a crash left, unlinks it. So the names a listing gives up are not the answer this member owes, because a
+ * part whose every line reached a day part holds nothing a recovery would take, and a caller adding the two
+ * figures together would charge a settled record twice. Reading the ids out of the same parse the window counts
+ * with is what makes the pair one count of one union rather than two counts of two halves.
+ */
+async function partsStillPending(
+  dir: string,
+  dayParts: ListedFile[],
+  journalParts: JournalPartRef[],
+  read: ReadPartText,
+): Promise<JournalPartRef[]> {
+  const settled = await settledRecordIds(dir, dayParts, read);
+  const pending: JournalPartRef[] = [];
+  for (const each of journalParts) {
+    for (const record of recordsIn(await read(join(dir, each.name), each.name))) {
+      if (settled.has(record.rid)) continue;
+      pending.push(each);
+      break;
+    }
+  }
+  return pending;
 }
 
 /**
@@ -433,25 +709,11 @@ export async function openFileAccessLog(options: AccessLogOptions & { dir: strin
   let closed = false;
 
   /**
-   * One name parse behind both patterns, and a listing carries the name it was read from: rebuilding
-   * `access-<day>-<part>.jsonl` from a marker's day and part would name a part that is not the file.
+   * This directory's own parts, by the name they were listed under. The `mkdir` above is why a listing that
+   * answers nothing may be read as a volume holding no part: this writer made the directory it is reading.
    */
-  async function listNamed(pattern: RegExp): Promise<ListedFile[]> {
-    const names = await readdir(dir).catch(whenNotFound<string[]>([]));
-    return ordered(
-      names.flatMap((name) => {
-        const match = pattern.exec(name);
-        if (match === null) return [];
-        const day = match[1];
-        const part = match[2];
-        if (day === undefined || part === undefined) return [];
-        return [{ day, part: Number(part), name }];
-      }),
-    );
-  }
-
   function listOwnFiles(): Promise<ListedFile[]> {
-    return listNamed(ACCESS_PART_NAME);
+    return listParts(dir, ACCESS_PART_NAME);
   }
 
   /**
@@ -500,7 +762,7 @@ export async function openFileAccessLog(options: AccessLogOptions & { dir: strin
   async function pruneLocked(): Promise<void> {
     const now = nowMillis();
     const cutoff = dayOf(now - days * DAY_MS);
-    for (const candidate of await listNamed(RETENTION_SWEEP_NAME)) {
+    for (const candidate of await listParts(dir, RETENTION_SWEEP_NAME)) {
       if (candidate.day >= cutoff) continue;
       if (hold !== undefined && hold.coversDay(candidate.day, now)) continue;
       // Only a file that vanished between the listing and this call is forgiven. Swallowing every
@@ -601,27 +863,20 @@ export async function openFileAccessLog(options: AccessLogOptions & { dir: strin
     async window() {
       await journal.drain();
       await queue;
-      const files = await listOwnFiles();
-      if (files.length === 0) return { from: null, to: null, count: 0 };
-      let count = 0;
-      let from: number | null = null;
-      let to: number | null = null;
-      for (const each of files) {
-        const text = await readFile(fileOf(dir, each), 'utf8').catch(whenNotFound(''));
-        for (const line of text.split('\n')) {
-          if (line.length === 0) continue;
-          let parsed: AccessRecord;
-          try {
-            parsed = parseAccessLine(line);
-          } catch {
-            continue;
-          }
-          count += 1;
-          from = from === null ? parsed.t : Math.min(from, parsed.t);
-          to = to === null ? parsed.t : Math.max(to, parsed.t);
-        }
-      }
-      return { from, to, count };
+      return await windowOverParts(dir, await listOwnFiles(), readForgivingGone);
+    },
+    /**
+     * What the journal holds right now, without draining it first: this member answers which records have
+     * reached no part, and settling them would remove the fact it is asked to report. The day parts are read to
+     * find out, because a settle leaves the part it drained standing and its lines are in the count already.
+     */
+    async pendingParts() {
+      return await partsStillPending(
+        dir,
+        await listOwnFiles(),
+        await scanJournalPartNames(dir),
+        readForgivingGone,
+      );
     },
     async files() {
       await journal.drain();
@@ -632,6 +887,56 @@ export async function openFileAccessLog(options: AccessLogOptions & { dir: strin
       await journal.close();
       await queue;
       closed = true;
+    },
+  };
+}
+
+/**
+ * Reads an access log directory as one, without becoming a log over it.
+ *
+ * An opening answers what a directory holds by writing to it: it creates the directory when absent, replays
+ * the journal parts a previous run left into the day parts and unlinks them behind the replay, and drains the
+ * journal before it counts. Each of those is right for the process going to append and wrong for a question
+ * about a copy, so this hands back the reader's three members over the same bytes, reached through the same
+ * walk the live log counts with, and moves nothing.
+ *
+ * A listing is asked before any reader is handed back, and asked again by every member afterwards. A mistyped
+ * path, a file named where a directory was meant, a directory this process may walk through but not enumerate
+ * and a volume that stopped existing since the reader was made all answer no part names, and a reader reporting
+ * zero records for any of them would be sending an operator to a retention period with no volume behind it. So
+ * each raises, naming the errno the listing gave and nothing else. A part the volume names but will not hand over
+ * is refused in the same words with the part's own name inside the volume added, and a name the volume calls a
+ * directory is refused out of the listing before any read reaches it rather than handed back by `files()`, because
+ * whoever takes that list acts on the names inside it. No refusal this reader hands out carries the path it was
+ * handed, because the caller wrote that path and the half an operator acts on is which name the copy will not give
+ * up. The access log has no ownership file to read, so a reader here says nothing about who, if anyone, is writing
+ * to the directory it was handed.
+ *
+ * The two answers a caller reads together are `window()` and `pendingParts()`. The first is what the day parts
+ * hold, the second names the journal parts holding a record the first does not, so the pair composes into one
+ * count of one log instead of two figures an operator reconciles by guessing which settle ran: a drain moves a
+ * line into a day part and leaves the part standing, and a member that listed names alone would count that line
+ * twice.
+ */
+export async function inspectFileAccessLog(options: { dir: string }): Promise<AccessLogReader> {
+  const dir = options.dir;
+  await listedVolume(dir);
+  return {
+    async window() {
+      const parts = partsNamed(await listedVolume(dir), ACCESS_PART_NAME);
+      return await windowOverParts(dir, parts, readRefusingUnreadable);
+    },
+    async files() {
+      return partsNamed(await listedVolume(dir), ACCESS_PART_NAME).map((each) => fileOf(dir, each));
+    },
+    async pendingParts() {
+      const entries = await listedVolume(dir);
+      return await partsStillPending(
+        dir,
+        partsNamed(entries, ACCESS_PART_NAME),
+        journalPartsNamed(listedNames(entries)),
+        readRefusingUnreadable,
+      );
     },
   };
 }

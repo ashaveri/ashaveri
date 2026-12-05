@@ -60,7 +60,7 @@ conclusion, in the spirit of a retention manifest's `duty.met`: a claim the read
 | `duty` | `{ article, requiredSeconds }`, the obligation the deployment takes itself to owe and the period it reads from it. `article` is one of `19(1)`, `19(2)`, `26(6)`, and the label is the deployment's own reading: nothing here interprets it |
 | `period` | `{ from, to }`, the assessed period, in whole seconds |
 | `intake` | `{ from, to, expectedHead }`, the declared intake sequence range and the head pinned outside the deployment |
-| `checkpoint` | `{ holder, eachCompletedBatch, maxIntervalSeconds }`, the schedule the checkpoints must witness. The layout names one holder, `customer`; requires completed batches, so `eachCompletedBatch` is `true`; and caps the interval at `3600` seconds |
+| `checkpoint` | `{ holder, eachCompletedBatch, maxIntervalSeconds }`, the schedule the checkpoints must witness. The layout names one holder, `customer`; requires completed batches, so `eachCompletedBatch` is `true`; and caps the interval at `3600` seconds. A completed batch is one sealed block of the store's index: the run that `SIDECAR_BLOCK_RECORDS` bounds and a sealing chains, whose witness is the checkpoint that sealing leaves behind. Two actors seal: the append that fills a block, and every act that re-reads the log through the store's own scan, which is an opening and a compaction's re-scan after it moves the file over its own temp. A sealed block is a batch whatever its length, since a re-scan of a store bounded below the block size seals one short run, and what is not a batch is the tail no sealing has reached. A reading leaves no witness of its own, so the evidence ends where the index ends, and an intake declared past that end is a shortfall before it is anything else: on this door's evidence the run, the acknowledgment and the single checkpoint all stop at one sequence, and the reader answers `not-met`. `indeterminate` is the answer for a document whose observed runs reach the declared end while its checkpoint list stops short of it |
 | `timeBasis` | `{ source, uncertaintySeconds }`, the clock the stamps rest on and the uncertainty declared on it. It is carried and reported, not demanded |
 | `excludes` | A list of what the scope leaves out. An empty list states that nothing is left out |
 
@@ -131,7 +131,14 @@ version: 1
 ```
 
 `scope.checkpoint.holder` and `scope.checkpoint.eachCompletedBatch` are fixed by the layout rather than enumerated: one
-holder, `customer`, and a schedule that may not skip completed batches.
+holder, `customer`, and a schedule that may not skip completed batches. A completed batch there is one sealed block of
+the store's index: the run that `SIDECAR_BLOCK_RECORDS` bounds and a sealing chains, and a checkpoint is what an index
+of sealed blocks states, so records no sealing has reached are an unsealed tail rather than a batch the schedule passed
+over. Two actors seal: the append that fills a block, and any act that re-reads the log through the store's own scan,
+which is an opening and a compaction's re-scan after it moves the file. A sealed block counts whatever its length,
+because a re-scan of a store bounded below the block size seals one short run. The witness for an unsealed tail is the
+block some sealing wrote, and never a reading's own: a read that left an index behind would be reporting a volume it
+had changed.
 
 ## How the outcome is reached
 
@@ -143,8 +150,13 @@ pinned by `customer` or `external-holder`; and the observed head at the declared
 A span-only input is `indeterminate` before any head comparison, and has no path to `met`. An interior gap, a duplicate,
 a rollback, a suffix loss, a head that differs from the pin, or a period shorter than the declared duty is `not-met`,
 because the evidence states the period was not continuously held. A missing checkpoint, a checkpoint list that does not
-tile the intake, an unacknowledged interval, no observation at all, or a head the deployment pinned about itself is
-`indeterminate`, because the evidence cannot answer either way.
+tile an intake its runs do cover, an unacknowledged interval, no observation at all, or a head the deployment pinned
+about itself is `indeterminate`, because the evidence cannot answer either way. The checks run in that order, and the
+order is part of the rule rather than an incident of it: coverage is tested before the checkpoint schedule, so a
+document whose runs leave part of the declared intake uncovered is a gap and answers `not-met` whatever its checkpoints
+say, and the `indeterminate` arms above are reached only past a run list that covers the intake and acknowledges its
+width. An empty run list is the one coverage failure that stays `indeterminate`, because with no run named there is
+nothing beside the intake to call uncovered.
 
 The stated conclusion is recomputed. `parseRetentionAssessment` reads the layout, `assessRetention` computes what the
 evidence supports, and a document whose `assessment.outcome` differs from that reading is refused rather than reported

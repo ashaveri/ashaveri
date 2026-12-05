@@ -54,6 +54,9 @@ export type { BufferedMarking } from './marking.js';
 // then name a count no store needed.
 export {
   HOST_CLOCK_SOURCE,
+  // The reader goes out beside the store because inspecting a carried copy is a separate program's work,
+  // and one that could not name the type it was handed could not be checked against what a store answers.
+  inspectFileReceiptStore,
   MINIMUM_RETENTION_SECONDS,
   openFileReceiptStore,
   openMemoryReceiptStore,
@@ -73,9 +76,16 @@ export type {
   ReceiptServing,
   ReceiptStore,
   ReceiptStoreCheckpoint,
+  ReceiptStoreInspector,
+  ReceiptStoreReader,
   RetainedWindow,
+  // The bound one compaction ran under is the type of a member this seam hands out, so a program weighing a
+  // carried copy names it or restates it, and a restatement drifts from the record's own fold in silence.
+  RetentionBound,
   StampDeclaration,
   StoreErrorCode,
+  StoreInspection,
+  StoreOpenReport,
   StoredReceipt,
   TimeSource,
   TrimEvent,
@@ -135,6 +145,9 @@ export {
   MAX_ACCESS_FILE_BYTES,
   MINIMUM_RETENTION_DAYS,
   RETENTION_SWEEP_NAME,
+  // The reader goes out beside the writer because inspecting a log directory is a separate program's work,
+  // and one that could not name the type it was handed could not be checked against what a log answers.
+  inspectFileAccessLog,
   openFileAccessLog,
   openMemoryAccessLog,
   parseAccessLine,
@@ -142,16 +155,32 @@ export {
   type AccessLog,
   type AccessLogHold,
   type AccessLogOptions,
+  type AccessLogReader,
   type AccessRecord,
   type AccessWindow,
   type MemoryAccessLog,
 } from './aclog.js';
 // The journal family's name travels for the same reason: the erasure tool opens the undrained half
-// of the family from its own copy, and one test reads both copies from here.
+// of the family from its own copy, and one test reads both copies from here. The part reference goes out
+// beside it because an inspection hands that shape back by name, and a caller that could not spell it would
+// restate it, and a restated part drifts from the family the sweep matches with no compile error to say so.
 export { JOURNAL_PART_NAME } from './journal.js';
+export type { JournalPartRef } from './journal.js';
 // The one decision about a window and a stated period is part of the entry point because more than one
 // program configures a window, and a comparison written twice is one renamed constant away from answering
 // one pairing two ways. Whoever sets a bound has to be able to read the rule it is weighed against, in the
 // same source the run that refuses uses, so the function and the shape it returns are both handed out.
 export { decideDutyWindow } from './duty-window.js';
 export type { DutyWindowGap } from './duty-window.js';
+// The journal's reader is part of the entry point for the same reason the store's is: the program that explains
+// a deployment's keys to an operator is not the process that signs with them, so it needs the history without
+// the standing to extend it. One function takes the volume and names the file itself, which is what keeps a
+// second copy of that name away from whoever reads it, and the entry shape travels with it because an answer a
+// caller cannot spell is an answer it restates, and a restated entry drifts from the bytes the chain digests
+// with no compile error anywhere to say so. The opening is not added beside it, and the rule is one a reviewer
+// reads off the emitted declaration: the journal's own lines there name the reading function and the entry
+// shape and nothing that appends, which no wider claim about that file is meant to cover. Inside `src` the only
+// call of the opening is `recordEpochForRun`, which is the run that stands on a signing key and is meant to
+// extend a history it is qualified to sign.
+export { readEpochJournal } from './epoch-journal.js';
+export type { EpochJournalEntry } from './epoch-journal.js';

@@ -26,15 +26,24 @@ import {
   type ReceiptRetention,
   type ReceiptServing,
   type ReceiptStore,
+  type ReceiptStoreReader,
   type RetainedWindow
 } from '../src/store.js';
 import { RECEIPT_ID_CHARS } from '../src/access.js';
 import { daysToSeconds } from '../src/duty-window.js';
 import { noteSpawn, spawnCeilingForCalls } from './support/spawn-budget.js';
-import { fixedClock, storeGoesQuiet } from './helpers.js';
+import { fixedClock, receiptStampedBy, storeGoesQuiet } from './helpers.js';
 
-const RECEIPT = Uint8Array.from(Array.from({ length: 64 }, (_, i) => (i * 7) % 256));
-const OTHER_RECEIPT = Uint8Array.from(Array.from({ length: 48 }, (_, i) => (i * 11) % 256));
+/**
+ * The two payloads these cases file, one instant apart so a walk can tell them by their bytes.
+ *
+ * They are receipts rather than a filler pattern because a served range states each record's own stamping
+ * source and refuses to state one for bytes no decoder of this build reads, which is what every walk below
+ * asks the store to answer. The disclosure is the shipped fallback's, since no case here weighs a claim;
+ * the cases that do live beside the clock that decides them.
+ */
+const RECEIPT = receiptStampedBy(HOST_CLOCK_SOURCE, 1_780_000_000);
+const OTHER_RECEIPT = receiptStampedBy(HOST_CLOCK_SOURCE, 1_780_000_060);
 const ZERO_HEAD = new Uint8Array(32);
 
 function sha256(bytes: Uint8Array): Uint8Array {
@@ -335,6 +344,40 @@ describe('receipt store', () => {
     const afterRestart = await openFileReceiptStore({ dir });
     expect(await afterRestart.get('rcpt_03')).not.toBeNull();
     expect(frames(await readFile(file))).toHaveLength(3);
+  });
+
+  it('an opening reports the tail it dropped', async () => {
+    const dir = await emptyDir();
+    const store = await openFileReceiptStore({ dir });
+    await store.put('rcpt_01', RECEIPT, 1_780_000_000);
+    await store.put('rcpt_02', OTHER_RECEIPT, 1_780_000_060);
+    // The opening that made this directory read a log of no bytes, so both lengths are ones it measured
+    // rather than a figure the file never had.
+    expect(await store.openReport()).toMatchObject({ claim: 'created', bytesBefore: 0, bytesAfter: 0, partialTailBytes: 0 });
+
+    const file = join(dir, RECEIPT_STORE_FILE);
+    const whole = await readFile(file);
+    // A frame header promising more bytes than arrived, so the cut is a known length rather than a
+    // number the report is asked to invent: the same shape the case above leaves on the volume.
+    const fragment = Buffer.alloc(30, 0xa5);
+    await appendFile(file, fragment);
+
+    const reopened = await openFileReceiptStore({ dir });
+    const report = await reopened.openReport();
+    expect(report.partialTailBytes).toBe(fragment.length);
+    expect(report.bytesBefore).toBe(whole.length + fragment.length);
+    expect(report.bytesAfter).toBe(whole.length);
+    expect(report.bytesAfter).toBe(report.bytesBefore - report.partialTailBytes);
+    // The tail and the claim are two answers about one opening: this one cut a record off a directory it
+    // already held, which is the suite's ordinary restart rather than a takeover.
+    expect(report.claim).toBe('already-held');
+
+    // The report is the opening's own account, so bytes this store wrote afterwards do not walk it back.
+    await reopened.put('rcpt_03', RECEIPT, 1_780_000_120);
+    expect(await reopened.openReport()).toEqual(report);
+    // One account per opening, and every caller reaches the same one: an editable figure is a record a
+    // reader can change for the next one.
+    expect(Object.isFrozen(report), 'a caller can write over the account this opening left').toBe(true);
   });
 
   it('chains two receipts written while each other is in flight', async () => {
@@ -1774,13 +1817,14 @@ describe('a five-year window at the traffic one address is held to', () => {
     expect(filled - bare).toBe(RECEIPT.length);
     // Fifteen billion receipts at that width, in whole bytes, taken as BigInt so the figure is the
     // figure rather than a rounded float: a five-year window at one address's traffic is past what a
-    // number that fits in 53 bits can state honestly about a volume.
+    // number that fits in 53 bits can state honestly about a volume. One record of a signed receipt is
+    // 810 bytes, the 127 the framing carries around a payload plus the 683 a receipt of this shape is.
     const needed = receiptsNeededForWindow(FIVE_YEAR_SECONDS, atRate(100));
     expect(needed).not.toBeNull();
-    expect((BigInt(needed ?? 0) * BigInt(filled)).toString()).toBe('3013338240191');
+    expect((BigInt(needed ?? 0) * BigInt(filled)).toString()).toBe('12779078400810');
     // The shipped bound is what the same volume holds after a hundred seconds, and its bytes are the
     // ones an operator has on a volume today.
-    expect((BigInt(filled) * BigInt(SHIPPED_BOUND)).toString()).toBe('1910000');
+    expect((BigInt(filled) * BigInt(SHIPPED_BOUND)).toString()).toBe('8100000');
   });
 
   it('refuses to open a volume at the bound that a five-year window at that rate overshoots', async () => {
@@ -1887,7 +1931,7 @@ describe('the serving bound', () => {
   }
 
   /** Every receipt a walk over the whole store hands back, in the order it hands them back. */
-  async function walked(store: ReceiptStore): Promise<string[]> {
+  async function walked(store: ReceiptStoreReader): Promise<string[]> {
     const seen: string[] = [];
     for await (const item of store.range(0, 2_000_000_000)) {
       seen.push(item.id);
@@ -2082,12 +2126,22 @@ describe('a rewrite landing underneath a walk', () => {
   const STAMP = 1_780_000_000;
   const IDS = ['rcpt_01', 'rcpt_02', 'rcpt_03'];
   /**
-   * Receipt bytes one length away from `RECEIPT` at every byte, so a file written with them holds
-   * records of exactly the same sizes at exactly the same positions as a file written with `RECEIPT`,
-   * and differs only in the bytes inside those records. That is what makes an answer out of the wrong
-   * file a whole receipt rather than a short read.
+   * A receipt of the same framed width as `RECEIPT`, so a file written with them holds records of exactly
+   * the same sizes at exactly the same positions as a file written with `RECEIPT`, and differs only in the
+   * bytes inside those records. That is what makes an answer out of the wrong file a whole receipt rather
+   * than a short read, and a signed document taken one second later is the only thing that is both.
    */
-  const FOREIGN = Uint8Array.from(RECEIPT, (byte) => (byte + 1) % 256);
+  const FOREIGN = receiptStampedBy(HOST_CLOCK_SOURCE, STAMP + 1);
+
+  /**
+   * The premise the sentence above states, held to by a case rather than by how the two payloads happened
+   * to come out: a signed record one second away is the same width only while neither stamp crosses a
+   * wider CBOR integer encoding, which is a fact about the encoder at a chosen instant and not one this
+   * file can assume across a fixture change.
+   */
+  it('files its foreign receipt at the width the original one holds', () => {
+    expect(FOREIGN.length).toBe(RECEIPT.length);
+  });
 
   /**
    * Either half of the guard refuses a file the index was not built from: the volume's pair when the
@@ -2125,7 +2179,7 @@ describe('a rewrite landing underneath a walk', () => {
   }
 
   /** Every receipt a walk hands over, id and bytes together, because the bytes are the claim here. */
-  async function served(store: ReceiptStore): Promise<{ id: string; receipt: Uint8Array }[]> {
+  async function served(store: ReceiptStoreReader): Promise<{ id: string; receipt: Uint8Array }[]> {
     const out: { id: string; receipt: Uint8Array }[] = [];
     for await (const item of store.range(0, 2_000_000_000)) {
       out.push({ id: item.id, receipt: item.receipt });
@@ -2546,8 +2600,11 @@ describe('a rewrite landing underneath a walk', () => {
  */
 describe('the sync an append waits for', () => {
   const STAMP = 1_780_000_000;
-  /** One receipt record's whole frame at `mintedId`'s width and `RECEIPT`'s payload. */
-  const FRAME = 191;
+  /**
+   * One receipt record's whole frame at `mintedId`'s width and `RECEIPT`'s payload: the 127 bytes of kind,
+   * predecessor digest, stamp, id length, id, record digest and framing that stand around a payload.
+   */
+  const FRAME = 127 + RECEIPT.length;
 
   it('refuses exactly the appends a failed sync was covering, and nobody behind them', async () => {
     const dir = await emptyDir();
@@ -2854,6 +2911,39 @@ describe('one writer per store directory', () => {
       ]);
     },
   );
+
+  it('an opening reports the claim it took over', async () => {
+    // A claim naming a process no table on this host can hold: what a directory whose holder died looks
+    // like, and the rename that files it as stale is the last moment its holder is readable here.
+    const dir = await emptyDir();
+    const gone = { pid: 2_147_483_647, host: hostname(), claimedAt: '2026-11-30T00:00:00.000Z' };
+    await writeFile(join(dir, RECEIPT_OWNER_FILE), `${JSON.stringify(gone)}\n`);
+
+    const store = await openFileReceiptStore({ dir });
+    const report = await store.openReport();
+    expect(report.claim).toBe('taken-over');
+    expect(report.tookOverFrom).toEqual(gone);
+    expect(report.tookOverFrom?.pid, 'a takeover that names no pid names nothing an operator can look up').toBe(
+      gone.pid,
+    );
+    // The holder is named field by field, not copied whole: an exported value spread out of a
+    // module-private one carries whatever that one holds beside the three this report states.
+    expect(Object.keys(report.tookOverFrom!), 'the report carries more of the displaced claim than it names').toEqual([
+      'pid',
+      'host',
+      'claimedAt',
+    ]);
+    expect(Object.isFrozen(report), 'a caller can write over the account this opening left').toBe(true);
+    expect(Object.isFrozen(report.tookOverFrom), 'the named holder is a value a caller can edit').toBe(true);
+
+    // The branch a takeover is not: this process's own claim is already on the directory, so the second
+    // opening holds what the first wrote, cuts no tail, and displaced nobody whose name it could state.
+    const again = await openFileReceiptStore({ dir });
+    const second = await again.openReport();
+    expect(second.claim).toBe('already-held');
+    expect(second.partialTailBytes, 'an opening that read a whole log reported a tail it never cut').toBe(0);
+    expect(second.tookOverFrom, 'an opening that displaced nobody names a holder').toBeUndefined();
+  });
 
   it('refuses a claim it cannot read as a holder, and one naming a host it cannot probe', async () => {
     // The branch a takeover is not: bytes that state no holder, and a holder on a machine whose process

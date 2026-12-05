@@ -304,12 +304,15 @@ export interface AshaveriPolicy {
  * readings can stand from the instant they name.
  *
  * The pair is not invented here. `gateway/src/store.ts` states exactly these two fields as
- * `StampDeclaration`, on the store through `timeSource()` and beside every record a range walk hands
- * back, because a stamp without its source is a number nobody can weigh. The signed payload carries the
- * same pair as its `sd` member (the `StampDisclosure` block of `packages/receipt/receipt.cddl` names the
- * wire labels), so a reader of a finished receipt weighs a demand against what the artifact itself
- * states, and a caller on the issuance side hands over what the store states; the two arrive in this one
- * shape because they are the same two figures read from the same two places.
+ * `StampDeclaration`, in two places that answer two questions apart, because a stamp without its source is
+ * a number nobody can weigh. `timeSource()` answers the source an opening was configured to read, and that
+ * is what a caller on the issuance side hands over. The pair the verification path weighs is the record's
+ * own: `packages/sdk/src/verify.ts` hands `assertStampSourceWithinPolicy` the `sd` read off the verified
+ * payload, and that is what a reader of a finished receipt weighs a demand against. The `StampDisclosure`
+ * block of `packages/receipt/receipt.cddl` names that member's wire labels, and both halves arrive in this
+ * one shape because they are the same two figures read from two different places. They part company at a
+ * rotation: an opening answers `timeSource()` with a clock no earlier record was read from, and still
+ * names each record's own source beside it.
  *
  * `uncertaintySeconds` of `null` means nobody measured, which is a different sentence from a bound of
  * zero and is refused by a policy that demands one.

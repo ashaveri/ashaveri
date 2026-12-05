@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { appendFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  HOST_CLOCK_SOURCE,
   openFileReceiptStore,
+  readReceiptStoreCheckpoint,
   RECEIPT_OWNER_FILE,
   RECEIPT_SIDECAR_FILE,
   RECEIPT_STORE_FILE,
@@ -12,7 +15,7 @@ import {
   type ReceiptRecordKind,
   type ReceiptRetention,
 } from '../src/store.js';
-import { fixedClock, storeGoesQuiet } from './helpers.js';
+import { fixedClock, receiptStampedBy, storeGoesQuiet } from './helpers.js';
 
 /**
  * The disposable sidecar index a durable receipt store keeps beside `receipts.log`, and the checkpoint
@@ -29,11 +32,20 @@ import { fixedClock, storeGoesQuiet } from './helpers.js';
  * each other about a byte neither was told to write.
  */
 
-const RECEIPT = Uint8Array.from(Array.from({ length: 64 }, (_, i) => (i * 7) % 256));
-const OTHER_RECEIPT = Uint8Array.from(Array.from({ length: 48 }, (_, i) => (i * 11) % 256));
-/** Receipt bytes one away from `RECEIPT` at every byte, so a replacement file holds equal frames. */
-const FOREIGN = Uint8Array.from(RECEIPT, (byte) => (byte + 1) % 256);
+/** The instant every record here is filed at, and the disclosure each one states about its stamp. */
 const STAMP = 1_780_000_000;
+/**
+ * The receipts these fixtures file, sixty seconds apart so a walk can tell them by their bytes.
+ *
+ * They are signed documents and not a filler pattern because a served range states each record's own
+ * stamping source and refuses to state one for bytes no decoder of this build reads, which is what every
+ * walk in `answer()` asks the store. The disclosure is the shipped fallback's, since no case here weighs a
+ * claim: the cases that do live beside the clock that decides them.
+ */
+const RECEIPT = receiptStampedBy(HOST_CLOCK_SOURCE, STAMP);
+const OTHER_RECEIPT = receiptStampedBy(HOST_CLOCK_SOURCE, STAMP + 60);
+/** A receipt of the same framed width as `RECEIPT`, so a replacement file holds equal frames. */
+const FOREIGN = receiptStampedBy(HOST_CLOCK_SOURCE, STAMP + 1);
 const IDS = ['rcpt_01', 'rcpt_02', 'rcpt_03'];
 /** A bounded store's configuration, and the one period every case below states in its records. */
 const BOUNDED: ReceiptRecordKind = { kind: 'bounded', boundSeconds: 300 };
@@ -452,6 +464,13 @@ describe('a sidecar that does not agree with the store file is discarded', () =>
     expect(readSidecar(await sidecarBytes(dir)).entries.map((entry) => entry.id)).toEqual(IDS);
     return dir;
   }
+
+  // The two cases below that rewrite a store file in place read a whole replacement rather than a short
+  // one, which holds only while `FOREIGN` is framed at `RECEIPT`'s width. A signed record one second away
+  // crosses a wider CBOR integer encoding at a stamp nobody chose, so the width is asserted and not assumed.
+  it('files its foreign receipt at the width the original one holds', () => {
+    expect(FOREIGN.length).toBe(RECEIPT.length);
+  });
 
   /** Every opening of the poisoned directory answers what the walk alone answers. */
   async function agreesWithWalk(dir: string): Promise<void> {
@@ -947,4 +966,249 @@ describe('a checkpointed opening refuses a log of the kind it does not write', (
       expect(await answer(dir, { ids: IDS })).toBe(await answer(dir, { declined: true, ids: IDS }));
     },
   );
+});
+
+/**
+ * What an opening that declines the index still writes, and what the option's own comment promises.
+ *
+ * `sidecarIndex: false` declines one file. The opening that takes it goes on to claim the directory, to
+ * create the store file when the directory holds none, and to cut a partial trailing record off the end
+ * of the log it is reading, because a record whose bytes never all arrived cannot chain and hides every
+ * record appended behind it. Two cases hold those facts together: one reads the comment a reader meets
+ * above the option, the other reads the volume an opening leaves behind. The second passes whether the
+ * prose says so or not, which is why it sits beside the first: the behaviour is pinned by bytes, and the
+ * sentence that describes it is pinned to the behaviour.
+ */
+describe('what an opening that declines the index still writes', () => {
+  /**
+   * The comment above one declaration, taken from that declaration back to the docblock that opens it.
+   * Isolated rather than searched over the whole file, because a true sentence elsewhere in the module
+   * is not the sentence a reader of the option meets, and an option that lost its docblock is this
+   * case's failure rather than a search that fell through to other prose.
+   */
+  function docblockAbove(source: string, declaration: string): string {
+    const at = source.indexOf(declaration);
+    if (at === -1) {
+      throw new Error(`store.ts carries no line \`${declaration}\``);
+    }
+    const opens = source.lastIndexOf('/**', at);
+    const closes = source.lastIndexOf('*/', at);
+    if (opens === -1 || closes < opens) {
+      throw new Error(`store.ts carries no docblock above \`${declaration}\``);
+    }
+    return source.slice(opens, closes);
+  }
+
+  /**
+   * Everything a block about the declined index has to carry, read over each place the false promise
+   * lived rather than over one of them. A guard on the option alone leaves the sentence a reader meets in
+   * `readCheckpoint` free to call this opening a visit that reaches one file, which is the defect these
+   * cases exist to keep out of the module.
+   */
+  function expectStatesWhatTheOpeningWrites(block: string, where: string): void {
+    // The claim both blocks were guilty of: an option that excuses the opening from every file but the log
+    // is a comment about a read-only store, and no opening of this store is one. One pattern cannot hold
+    // that, because the same promise walks back in under another verb, another word order, or no verb at
+    // all, so each shape the sentence has taken or can take is refused on its own line.
+    expect(block, `${where} promises a visit that reaches one file`).not.toMatch(/(touches|writes|reads)[^.]*only/i);
+    expect(block, `${where} promises the log is the file it reaches`).not.toMatch(/only[^.]*\blog\b/i);
+    expect(block, `${where} promises the log as all an opening writes`).not.toMatch(/nothing (?:but|except)/i);
+    expect(block, `${where} promises a read that touches nothing`).not.toMatch(/without touching/i);
+    // Then the four facts that sentence has to carry.
+    expect(block, `${where} never names what the option declines`).toMatch(/declines the sidecar index/i);
+    expect(block, `${where} never names the claim the opening takes`).toContain(RECEIPT_OWNER_FILE);
+    expect(block, `${where} never says the store file is created when absent`).toMatch(/creat[a-z]*[^.]*absent/i);
+    expect(block, `${where} never says a partial trailing record is dropped`).toMatch(/partial trailing record/i);
+    // And the order a reader meets those four facts in, which no assertion above checks: the same facts
+    // permuted answer every `toMatch` here, so the offsets themselves are what holds the sequence.
+    const at = [
+      block.search(/declines the sidecar index/i),
+      block.indexOf(RECEIPT_OWNER_FILE),
+      block.search(/creat[a-z]*[^.]*absent/i),
+      block.search(/partial trailing record/i),
+    ];
+    expect(at[0]!, `${where} names the claim before it names what the option declines`).toBeLessThan(at[1]!);
+    expect(at[1]!, `${where} says the store file is created before it names the claim`).toBeLessThan(at[2]!);
+    expect(at[2]!, `${where} cuts the partial tail before it says the store file is created`).toBeLessThan(at[3]!);
+  }
+
+  it('the sidecarIndex comment says what the opening writes', () => {
+    const source = readFileSync(new URL('../src/store.ts', import.meta.url), 'utf8');
+    const comment = docblockAbove(source, 'readonly sidecarIndex?: boolean;');
+    const other = docblockAbove(source, 'async function readCheckpoint(');
+    expectStatesWhatTheOpeningWrites(comment, 'the sidecarIndex docblock');
+    expectStatesWhatTheOpeningWrites(other, 'the readCheckpoint docblock');
+  });
+
+  it('the option that declines the index still writes the claim and the log', { timeout: CASE_TIMEOUT }, async () => {
+    // Real bytes, taken from a store that wrote them, so the record this case cuts is one some opening
+    // sealed rather than a frame a test drew.
+    const source = await emptyDir();
+    await fileWith(source, IDS, RECEIPT, true);
+    const records = frames(await readFile(storeFile(source)));
+    expect(records).toHaveLength(3);
+
+    // A directory holding nothing but a log whose last record stops mid-frame, as an append caught by a
+    // crash leaves it.
+    const dir = await emptyDir();
+    const partial = records[2]!.subarray(0, Math.floor(records[2]!.length / 2));
+    const log = Buffer.concat([records[0]!, records[1]!, partial]);
+    await writeFile(storeFile(dir), log);
+    expect(await readdir(dir)).toEqual([RECEIPT_STORE_FILE]);
+
+    const store = await openFileReceiptStore({ dir, sidecarIndex: false });
+
+    // One: the claim is here, so the opening named this process as the directory's holder.
+    expect(await readdir(dir), `the opening left no ${RECEIPT_OWNER_FILE}`).toContain(RECEIPT_OWNER_FILE);
+    // Two: the log shrank, because the record that never finished was cut off its end.
+    const after = await readFile(storeFile(dir));
+    expect(after.length).toBeLessThan(log.length);
+    expect(after).toEqual(Buffer.concat([records[0]!, records[1]!]));
+    // Three: the index is the one thing that was declined, and the only thing that is missing.
+    expect((await readdir(dir)).sort()).toEqual(DECLINED_STORE_FILES);
+    await expect(readFile(sidecarFile(dir))).rejects.toThrow();
+    // Four: an index that is not there is not believed, and the coupling the checkpoint's field states is
+    // that an answer of `present: false` carries no residue count with it.
+    const checkpoint = await readReceiptStoreCheckpoint(dir);
+    expect(checkpoint.present, 'a store with no index answered a checkpoint').toBe(false);
+    expect(checkpoint.tornBlockBytes, 'an absent index reported a residue it never measured').toBe(0);
+
+    // And the repair cost exactly the record nobody was handed an id for: the two whole receipts before
+    // it are served, and the cut one is simply not there.
+    expect(await store.get(IDS[0]!)).toEqual(RECEIPT);
+    expect(await store.get(IDS[1]!)).toEqual(RECEIPT);
+    expect(await store.get(IDS[2]!)).toBeNull();
+  });
+
+  it('an opening that walks its log states what it read and what it cut', { timeout: CASE_TIMEOUT }, async () => {
+    // Declining the index is the route that walks: with nothing to resume from, every figure comes from
+    // the reading itself, so each is stated against these bytes rather than against the other two.
+    const source = await emptyDir();
+    await fileWith(source, IDS, RECEIPT, true);
+    const records = frames(await readFile(storeFile(source)));
+    const dir = await emptyDir();
+    const partial = records[2]!.subarray(0, Math.floor(records[2]!.length / 2));
+    const log = Buffer.concat([records[0]!, records[1]!, partial]);
+    await writeFile(storeFile(dir), log);
+
+    const store = await openFileReceiptStore({ dir, sidecarIndex: false });
+    const report = await store.openReport();
+    const left = await readFile(storeFile(dir));
+
+    expect(report.bytesBefore, 'a walk reported a length it never read').toBe(log.length);
+    expect(report.partialTailBytes, 'the tail this walk cut is counted as nothing').toBe(log.length - left.length);
+    expect(report.partialTailBytes, 'a log the opening shortened reports no bytes cut').toBeGreaterThan(0);
+    expect(report.bytesAfter).toBe(left.length);
+    expect(report.bytesAfter).toBe(report.bytesBefore - report.partialTailBytes);
+  });
+});
+
+/**
+ * What a checkpoint costs the volume it is read off.
+ *
+ * `readReceiptStoreCheckpoint` is the door an operator is pointed at for a look at a store, and it reaches
+ * the checkpoint through the same reader an opening does. A block whose bytes never all arrived is the
+ * ordinary state of a volume that lost power mid-append, so the unfinished one is what a look finds. A
+ * look keeps both files at the bytes they were found at and carries the unfinished block in the answer as
+ * a count, so a copy carried off for an assessment holds what it held when it was taken. Reporting the
+ * residue is the reader's job; removing it belongs to the opening that holds the claim on the directory.
+ */
+describe('a checkpoint read costs the volume nothing', () => {
+  /**
+   * Where an index's last block starts, walked block by block from the layout `readSidecar` states, the way
+   * the reader walks it, so the answer holds whatever entry count the last block carries.
+   */
+  function lastBlockStart(bytes: Buffer): number {
+    let at = 9 + bytes.readUInt16BE(7);
+    let start = at;
+    while (at + 12 <= bytes.length) {
+      start = at;
+      const count = bytes.readUInt32BE(at);
+      at += 12;
+      for (let i = 0; i < count && at + 30 <= bytes.length; i++) {
+        at += 30 + bytes.readUInt16BE(at + 28) + 32;
+      }
+      at += 32;
+    }
+    return start;
+  }
+
+  /**
+   * An index of two whole blocks whose second one is cut off partway through, the way an append that
+   * never finished leaves it. Both blocks come from the store's own writer, so the bytes the case shortens
+   * are bytes some opening sealed and chained.
+   */
+  async function tornIndex(): Promise<{ dir: string; sealed: Buffer; bytes: Buffer; torn: number }> {
+    const dir = await emptyDir();
+    await fileWith(dir, IDS);
+    const store = await openFileReceiptStore({ dir });
+    await store.put('rcpt_04', RECEIPT, STAMP + 180);
+    // The record appended after an opening reaches the index as a block of its own on the next one, so the
+    // block this case cuts is a second one with a whole one behind it.
+    await answer(dir, { ids: [...IDS, 'rcpt_04'] });
+    const sealed = await sidecarBytes(dir);
+    const entries = readSidecar(sealed).entries;
+    expect(entries.map((entry) => entry.id)).toEqual([...IDS, 'rcpt_04']);
+    const start = lastBlockStart(sealed);
+    // The cut lands inside the block's 32 byte check, so the reader stops on an unfinished block and counts
+    // it, rather than comparing a whole check over shortened bytes and refusing the index outright.
+    const bytes = sealed.subarray(0, sealed.length - 20);
+    expect(bytes.length, 'the cut has to land inside the last block').toBeGreaterThan(start);
+    await writeFile(sidecarFile(dir), bytes);
+    return { dir, sealed, bytes, torn: bytes.length - start };
+  }
+
+  it('the checkpoint reader leaves an unfinished index block where it is', { timeout: CASE_TIMEOUT }, async () => {
+    const { dir, bytes, torn } = await tornIndex();
+    const recorded = await stat(sidecarFile(dir));
+    expect(recorded.size, 'the unfinished block was not left where the cut put it').toBe(bytes.length);
+    const digest = hex(sha256(bytes));
+    const log = await readFile(storeFile(dir));
+    const logDigest = hex(sha256(log));
+
+    const checkpoint = await readReceiptStoreCheckpoint(dir);
+
+    expect(checkpoint.present).toBe(true);
+    const after = await readFile(sidecarFile(dir));
+    expect(
+      after.length,
+      `the read cut the index from ${String(bytes.length)} bytes to ${String(after.length)}`,
+    ).toBe(bytes.length);
+    expect(hex(sha256(after)), 'the index a read left is not the index it found').toBe(digest);
+    // The same claim covers the file the read opens: the store file is stat-ed and its last record hashed,
+    // and neither reaches it with a write.
+    const afterLog = await readFile(storeFile(dir));
+    expect(
+      afterLog.length,
+      `the read changed the store file from ${String(log.length)} bytes to ${String(afterLog.length)}`,
+    ).toBe(log.length);
+    expect(hex(sha256(afterLog)), 'the store file a read left is not the store file it found').toBe(logDigest);
+    expect(torn, 'the fixture holds no unfinished block').toBeGreaterThan(0);
+    expect(checkpoint.tornBlockBytes).toBe(torn);
+  });
+
+  it('a live store still chains from its last whole block', { timeout: CASE_TIMEOUT }, async () => {
+    const { dir, sealed } = await tornIndex();
+
+    await openFileReceiptStore({ dir });
+
+    // An opening that resumed from the checkpoint is the process holding the claim on the directory, and
+    // cutting the unfinished block is what lets its own next block chain from the last whole one. The index
+    // comes back the bytes the store had sealed before the append was lost: same length, same chain.
+    const after = await sidecarBytes(dir);
+    expect(after).toEqual(sealed);
+    expect(readSidecar(after).entries.map((entry) => entry.id)).toEqual([...IDS, 'rcpt_04']);
+
+    const store = await openFileReceiptStore({ dir });
+    await store.put('rcpt_05', OTHER_RECEIPT, STAMP + 240);
+    const asking = { ids: [...IDS, 'rcpt_04', 'rcpt_05'] };
+    // The head an opening that resumed from a torn block reports is the head a full walk of the file
+    // reports, which is the answer the cut existed to keep true.
+    expect(await answer(dir, asking)).toBe(await answer(dir, { ...asking, declined: true }));
+    expect(readSidecar(await sidecarBytes(dir)).entries.map((entry) => entry.id)).toEqual([
+      ...IDS,
+      'rcpt_04',
+      'rcpt_05',
+    ]);
+  });
 });

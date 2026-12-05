@@ -8,7 +8,7 @@ import {
   RECEIPT_STORE_FILE,
   StoreError,
   type ReceiptRetention,
-  type ReceiptStore,
+  type ReceiptStoreReader,
 } from '@ashaveri/signerd';
 import {
   loadChainVectors,
@@ -161,7 +161,7 @@ function retentionOption(scenario: ChainScenario): { retention?: ReceiptRetentio
 }
 
 /** What a store serves of the ids asked for, in the encoding the file publishes payloads in. */
-async function servedBy(store: ReceiptStore, ids: readonly string[]): Promise<Record<string, string>> {
+async function servedBy(store: ReceiptStoreReader, ids: readonly string[]): Promise<Record<string, string>> {
   const served: Record<string, string> = {};
   for (const id of ids) {
     const found = await store.get(id);

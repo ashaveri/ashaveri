@@ -1,8 +1,8 @@
-// A child releases store ownership on exit and reads built code without the test transpiler.
-// argv: <dir> <retentionJson> <declarationJson> [sidecarIndex]
+// A child reads the volume with no handle held past its answer, on built code rather than the test transpiler.
+// argv: <dir> <retentionJson> <declarationJson>
 import { readRetentionEvidence } from '../../dist/retention-evidence.js';
 
-const [dir, retentionJson, declarationJson, sidecar] = process.argv.slice(2);
+const [dir, retentionJson, declarationJson] = process.argv.slice(2);
 const answer = { ok: false, code: null, message: null, evidence: null };
 try {
   const stated = JSON.parse(retentionJson);
@@ -15,7 +15,6 @@ try {
   const evidence = await readRetentionEvidence({
     dir,
     retention,
-    sidecarIndex: sidecar === 'true',
     ...JSON.parse(declarationJson),
   });
   answer.ok = true;

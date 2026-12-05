@@ -1,4 +1,4 @@
-import { open, readFile } from 'node:fs/promises';
+import { open, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SigningKey } from '@ashaveri/receipt';
 import { toBase64Url } from './b64.js';
@@ -219,6 +219,37 @@ function readEntry(value: unknown, path: string, index: number): EpochJournalEnt
 }
 
 /**
+ * What a read of the journal's own name came back as, which is the fact that reader's refusals are keyed on.
+ *
+ * The three answers are not interchangeable. Bytes are a document this process can weigh. `absent` is the
+ * volume's statement that it names no such entry, which is what a volume that has never rotated a key says.
+ * `refused` is a volume that would not answer: the name stands in something that cannot hold an entry, or the
+ * entry is there and this process was not let read it. A reader that folded the third answer into the second
+ * would report a mistyped path or a held permission as a deployment that never rotated, and a caller acts on
+ * those two differently.
+ */
+type JournalRead =
+  | { readonly bytes: string }
+  | { readonly absent: true }
+  | { readonly refused: { readonly errno: string; readonly cause: unknown } };
+
+/**
+ * The entry's bytes, or the answer the volume gave instead of them.
+ *
+ * The errno is carried apart from the error because it is the whole of what a refusal quotes from a volume:
+ * the message the volume attached names the path it was handed, and whoever called has already said that path
+ * once. The error itself travels beside it so the opening can still quote it whole.
+ */
+async function obtainJournal(path: string): Promise<JournalRead> {
+  try {
+    return { bytes: await readFile(path, 'utf8') };
+  } catch (cause) {
+    const errno = volumeErrno(cause);
+    return errno === 'ENOENT' ? { absent: true } : { refused: { errno, cause } };
+  }
+}
+
+/**
  * The document's entries, or the refusal that says what is wrong with it.
  *
  * An absent file is an empty history and not a fault, which is the state a fresh volume is in. A file that
@@ -233,14 +264,23 @@ function readEntry(value: unknown, path: string, index: number): EpochJournalEnt
  * published answer to whether a history may be believed is the manifest's signature, not this chain.
  */
 async function readEntries(path: string): Promise<EpochJournalEntry[]> {
-  let text: string;
-  try {
-    text = await readFile(path, 'utf8');
-  } catch (error) {
-    const code = (error as { readonly code?: unknown }).code;
-    if (code === 'ENOENT') return [];
-    throw new EpochJournalError(`${path} could not be read: ${error instanceof Error ? error.message : String(error)}`);
+  const read = await obtainJournal(path);
+  if ('refused' in read) {
+    const cause = read.refused.cause;
+    throw new EpochJournalError(`${path} could not be read: ${cause instanceof Error ? cause.message : String(cause)}`);
   }
+  if ('absent' in read) return [];
+  return parseEntries(read.bytes, path);
+}
+
+/**
+ * The entries one document states, once its bytes are in hand.
+ *
+ * The path is carried into every refusal here because the bytes came from that file: this is the answer about
+ * a document the volume did hand over, which is what the opening's start-up refusal and the reader's parse
+ * refusal have both always named.
+ */
+function parseEntries(text: string, path: string): EpochJournalEntry[] {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -274,6 +314,85 @@ async function readEntries(path: string): Promise<EpochJournalEntry[]> {
     }
   }
   return entries;
+}
+
+/**
+ * The history a volume holds, read and not extended.
+ *
+ * An opening reads this file too, and then asks the caller for a key, an epoch and a seal answer, because it is
+ * deciding whether to append. This function asks nothing, because it decides nothing: it joins
+ * `EPOCH_JOURNAL_FILE` to the directory the receipts store was opened with, runs the same chain check an opening
+ * runs before it publishes a document, and hands the entries back. That separation is the whole reason it exists
+ * beside `openEpochJournal` rather than as a flag on it. A program that explains to an operator which key signed
+ * when holds no signing key and has no manifest to seal, and a caller asked to state whether it can publish an
+ * answer in order to read one would be answering a question about a write it is not making.
+ *
+ * The file is named here and not handed in, which is the same rule `readReceiptStoreCheckpoint` follows on the
+ * receipt side: a deployment keeps one journal per volume, and a reader that took a path is one an operator can
+ * point at the receipt log and ask about the history.
+ *
+ * What this read decides is keyed on what the read answered rather than on how much came back, and the states
+ * are all stated here. Bytes a volume handed over are parsed and returned, whether the document states entries
+ * or none, and no listing is asked for a journal this reading has in hand. An entry the read says is not there
+ * is answered by an empty history only where the directory it would sit in gave up a listing of itself, because
+ * that is the one state a caller can act on: a volume that has recorded no rotation. A read that refused, and
+ * a read that said none while the listing refused, are both raised rather than folded into that answer, because
+ * neither of them says the volume holds nothing.
+ *
+ * Two witnesses are asked rather than one because they answer different questions: the read answers for the
+ * entry, and only the listing answers for the directory the entry was named in. A read that says no such entry
+ * is there cannot tell a path that never named a volume apart from a volume that has never rotated a key, and a
+ * listing can. A platform that lets a read meet the directory itself answers `ENOTDIR` for a name under a plain
+ * file where this host answers `ENOENT`, which moves that refusal from the arm naming the listing's errno to the
+ * arm naming both: the entry is still unaccounted for, and the empty answer is still unearned.
+ *
+ * The directory's own name is carried nowhere in those refusals, the way the store's mirror carries none:
+ * whoever handed in an absolute path would see it back in a red run, and the half an operator acts on is the
+ * entry inside the volume, so each refusal names the file by what it is called there and quotes the errnos the
+ * volume answered. A document whose bytes did arrive and will not parse, or whose entries do not chain, is
+ * refused by the path it was read from as it always was, and nothing is written on the way out.
+ */
+export async function readEpochJournal(dir: string): Promise<EpochJournalEntry[]> {
+  const path = join(dir, EPOCH_JOURNAL_FILE);
+  const read = await obtainJournal(path);
+  if ('bytes' in read) return parseEntries(read.bytes, path);
+  const readAnswer = 'absent' in read ? 'answered no such entry with ENOENT' : `refused the read with ${read.refused.errno}`;
+  let listingErrno: string | null = null;
+  try {
+    await readdir(dir);
+  } catch (cause) {
+    listingErrno = volumeErrno(cause);
+  }
+  if (listingErrno === null && 'absent' in read) return [];
+  throw unreadableJournal(
+    readAnswer,
+    listingErrno === null
+      ? 'the directory it sits in answered a listing of itself'
+      : `the directory it sits in refused a listing of itself with ${listingErrno}`,
+  );
+}
+
+/** The errno name a volume call left behind, which is the only part of its answer a refusal quotes. */
+function volumeErrno(cause: unknown): string {
+  const code = cause instanceof Error ? (cause as NodeJS.ErrnoException).code : undefined;
+  return code === undefined ? 'no errno name' : code;
+}
+
+/**
+ * The refusal for an entry this reading could not answer, in the shape the store's mirror gives the same
+ * mistake: the entry asked for, what each witness answered, and the statement that no history follows from that.
+ *
+ * A plain `Error` carries it rather than `EpochJournalError` because a read that never reached bytes says
+ * nothing about what a journal is formatted to hold, so it earns no name in the format's taxonomy of its own.
+ * One builder covers every arm of it so the same operator mistake is the same class of refusal on any host,
+ * whichever of the two witnesses happened to meet it first.
+ */
+function unreadableJournal(read: string, listing: string): Error {
+  return new Error(
+    `a journal read states only the entries it reached: the journal ${EPOCH_JOURNAL_FILE} ${read}, and ${listing}` +
+      ', so an entry this reading did not answer states no history. An empty one is answered by a document that' +
+      ' states none, or by a volume whose read named no entry while its directory answered a listing of itself',
+  );
 }
 
 /**

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -56,13 +56,37 @@ function assertErrorDocument(markdown: string, families: ReadonlyMap<string, rea
   }
 }
 
-function withShippedSource(source: string, check: () => void): void {
-  const file = fileURLToPath(new URL(`../../../gateway/src/doc-discovery-${randomUUID()}.ts`, import.meta.url));
-  writeFileSync(file, source, { flag: 'wx' });
+/**
+ * A directory the family walk reaches that no shipped package owns.
+ *
+ * Discovery enumerates `gateway/src` and the `src` directory under `packages/`, so a source written where
+ * that walk does not look declares no family and the witness proves nothing. A temporary directory under
+ * `packages/` that carries an `src` is the only location the walk reaches which is inside no package's
+ * source: every other root is some package's own `src`, and a manifest is not what puts a file in the walk.
+ * The leading dot is a name rather than a boundary, since any directory under `packages/` carrying an `src` is
+ * reached the same way; the dot is what says the directory is scratch rather than a package that lost its manifest.
+ *
+ * What the location keeps clear is the compile. A leaked scratch reaches the walk wherever it sits, and the
+ * roster names the phantom family when it does; a scratch filed inside a package's `src` is read by that
+ * package's compiler as well, whose include is that `src` and nothing wider. So a worker killed between a
+ * write and its removal costs a build failure beside the roster in the one place, and a directory whose name
+ * says what it was in this one.
+ */
+const SCRATCH_PARENT = fileURLToPath(new URL('../../../packages', import.meta.url));
+
+function discoveryScratch(): string {
+  const directory = mkdtempSync(join(SCRATCH_PARENT, '.doc-discovery-'));
+  mkdirSync(join(directory, 'src'));
+  return directory;
+}
+
+function withDiscoveredSource(source: string, check: () => void): void {
+  const directory = discoveryScratch();
   try {
+    writeFileSync(join(directory, 'src', `doc-discovery-${randomUUID()}.ts`), source, { flag: 'wx' });
     check();
   } finally {
-    unlinkSync(file);
+    rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -132,7 +156,7 @@ describe('docs/error-codes.md', () => {
   });
 
   it('rejects missing docs for a freshly created shipped RefusalCode family and accepts matching docs', () => {
-    withShippedSource(
+    withDiscoveredSource(
       "export type DiscoveryRefusalCode = 'DISCOVERY_ONE' | 'DISCOVERY_TWO';\n" +
       "export class DiscoveryError extends Error { readonly code: DiscoveryRefusalCode = 'DISCOVERY_ONE'; }\n",
       () => {
@@ -149,7 +173,7 @@ describe('docs/error-codes.md', () => {
     ['GenericDecision', 'class Base<T> extends Error { declare value: T; }\n' +
       'export class Child extends Base<string> { declare code: GenericDecision; }'],
   ])('discovers the exclusive %s family and requires its documentation', (family, source) => {
-    withShippedSource(`type ${family} = 'EXCLUSIVE_ONE' | 'EXCLUSIVE_TWO';\n${source}`, () => {
+    withDiscoveredSource(`type ${family} = 'EXCLUSIVE_ONE' | 'EXCLUSIVE_TWO';\n${source}`, () => {
       const fresh = discoverCodeFamilies();
       expect(fresh.get(family)).toEqual(['EXCLUSIVE_ONE', 'EXCLUSIVE_TWO']);
       expect(() => assertErrorDocument(markdown, fresh)).toThrow(/roster/u);
@@ -157,7 +181,8 @@ describe('docs/error-codes.md', () => {
   });
 
   it('resolves getters, renamed imports, transparent aliases and inherited constructor codes from source', () => {
-    const directory = mkdtempSync(fileURLToPath(new URL('../src/doc-discovery-', import.meta.url)));
+    const scratch = discoveryScratch();
+    const directory = join(scratch, 'src');
     try {
       writeFileSync(join(directory, 'families.ts'), [
         "export type Decision_7 = 'ONE' | // 'COMMENT_ONLY'; not a member",
@@ -191,12 +216,12 @@ describe('docs/error-codes.md', () => {
         ['Decision_7', fresh.get('Decision_7')!], ['OtherDecision', fresh.get('OtherDecision')!],
       ]));
     } finally {
-      rmSync(directory, { recursive: true });
+      rmSync(scratch, { recursive: true, force: true });
     }
   });
 
   it('diagnoses every code-bearing unsupported shape instead of silently dropping a family', () => {
-    withShippedSource([
+    withDiscoveredSource([
       'type Broad = string; class BroadError extends Error { declare code: Broad; }',
       'type Unsafe = any; class AnyError extends Error { declare code: Unsafe; }',
       'type Empty = never; class NeverError extends Error { declare code: Empty; }',

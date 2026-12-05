@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { appendFile, cp, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toHex } from '../src/digest.js';
 import {
   openFileReceiptStore,
+  readReceiptStoreCheckpoint,
   RECEIPT_OWNER_FILE,
   RECEIPT_SIDECAR_FILE,
   RECEIPT_STORE_FILE,
@@ -31,12 +33,19 @@ import { fixedClock } from './helpers.js';
  * chain endpoints the store holds. That is what keeps a reader from shipping a document its own store
  * contradicts.
  *
- * The second and third blocks hold the door to the two things it owes the directory it reads and the document
- * it hands back. It is a second opening of the operator's store, so the deployment's durability and serving
- * bounds go into that opening: an opening the gateway refuses at startup is refused here, and a window the
- * deployment would have pruned is not read as a window it holds. And a reader of evidence has no business
- * writing it, so the sidecar is declined unless the caller asks for it by name, which a listing taken before
- * and after a read is able to show. Where the caller gave the reader neither a period nor a count, the evidence
+ * The second and third blocks hold the door to what it owes the directory it reads and the document it hands
+ * back. It is a reading of the operator's store rather than a second opening of it, so it writes neither a
+ * claim nor a log nor an index nor a cut end. The case that holds that sentence reads through a directory
+ * carried by copy off the store this file wrote, and asks the listing, the log's length and the bytes of both
+ * store files before and after one reading, so the sentence is witnessed on a copy and not on the volume that
+ * made it. That a directory still holds an index is a different answer from that a reading believes it, and the
+ * last pair here drives both arms over one set of bytes: a carried copy holds the same log, the same index and
+ * the same names, and answers under another file number, which is the term the index is believed on. The pair
+ * keeps the door's sentence about reading an index it would not write from being read as a promise that a
+ * deployment keeping one is always seen to keep one. The deployment's durability bound is not carried into any
+ * walk either: the window the evidence states is the volume's held set, which is wider than what a bounded
+ * deployment serves, and the bound is named beside it so that difference is stated rather than silently read as
+ * the deployment's own keeping. Where the caller gave the reader neither a period nor a count, the evidence
  * says so itself, because a span read from a file nobody bounded is not the deployment's own duty.
  */
 
@@ -45,6 +54,11 @@ const STAMP = 1_780_000_000;
 const IDS = ['rcpt_01', 'rcpt_02', 'rcpt_03'];
 /** Ten receipts sharing one instant at a durability bound of ten: a store exactly at its bound. */
 const BURST = Array.from({ length: 10 }, (_, i) => `rcpt_${String(i).padStart(3, '0')}`);
+/**
+ * The bytes an interrupted append leaves past a log's last whole record: a declared length with no record
+ * behind it, so no walk can chain it and no reader can serve it.
+ */
+const RESIDUE = Buffer.alloc(40, 0xa5);
 
 const DECLARATION = {
   subject: { kind: 'deployment', id: 'evidence-deployment' },
@@ -108,7 +122,7 @@ describe('readRetentionEvidence', () => {
     const head = toHex(await reference.head());
     const anchor = toHex((await reference.chainState()).anchor);
 
-    const evidence = await readRetentionEvidence({ dir, sidecarIndex: false, ...DECLARATION });
+    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
     expect(evidence.coverage.checkpoints).toEqual([]);
     expect(evidence.coverage.observedHead).toBeNull();
     expect(evidence.coverage.runs).toEqual([]);
@@ -139,7 +153,7 @@ describe('readRetentionEvidence', () => {
   });
 });
 
-describe('the bounds the door opens under', () => {
+describe('what the door owes the directory it reads', () => {
   /**
    * The sorted names in a store directory, so a case can show what a read left behind.
    *
@@ -158,48 +172,49 @@ describe('the bounds the door opens under', () => {
     }
   }
 
-  it('refuses the pairing the gateway refuses at startup, rather than assessing past it', async () => {
-    // Ten receipts sharing one instant are a store exactly at its durability bound, and a two second
-    // period takes more receipts at that traffic than the bound allows: the count is what cut the window
-    // short. `openFileReceiptStore` refuses that pairing since the window derivation landed, and this door is a second opening
-    // of the same directory, so the refusal it owes is the same one and not a wider span read as evidence.
+  it('answers the pairing a gateway refuses at startup from the bytes rather than refusing it', async () => {
+    // Ten receipts sharing one instant are a store exactly at its durability bound, and a two second period
+    // takes more receipts at that traffic than the bound allows, so a gateway asked to serve this directory
+    // refuses to start on it. This door starts nothing: it retires no record and compacts nothing, so the
+    // pairing costs no byte and the held set comes back whole. What the deployment undertook is stated beside
+    // it, because an answer about a volume is not an answer about a serving window.
     const dir = await emptyDir();
     const retention: ReceiptRetention = { maxAgeSeconds: 2, maxCount: 10, time: fixedClock(() => STAMP) };
     await burstUnder(dir, BURST, retention);
 
-    await expect(readRetentionEvidence({ dir, retention, ...DECLARATION })).rejects.toMatchObject({
-      code: 'RETENTION_WINDOW_UNHOLDABLE',
-    });
+    const evidence = await readRetentionEvidence({ dir, retention, ...DECLARATION });
+    expect(evidence.retained).toEqual({ from: STAMP, to: STAMP, count: BURST.length });
+    expect(evidence.readerBound).toEqual({ stated: 'given', maxAgeSeconds: 2, maxCount: 10 });
   });
 
-  it('reports the window the deployment retains, not the wider span still on the volume', async () => {
+  it('reports the window the volume holds, which is wider than a bounded deployment serves', async () => {
     // Three receipts a minute apart, and a deployment that keeps a period shorter than the gap between the
-    // first two: the opening ages the oldest out of what it serves, and the evidence is of what the store
-    // serves. The clock is injected because the window is a statement about an instant, and the host clock
-    // would age all three out of the case rather than one.
+    // first two: a store opened on that bound ages the oldest out of what it serves, and it is the opening
+    // that does the aging, not this door. The reading states the three survivors the file holds, because the
+    // bound it was handed retires nothing it can see, and the span it draws runs from the oldest byte on the
+    // volume. The clock is injected because the bound is a statement about an instant.
     const dir = await emptyDir();
     const retention: ReceiptRetention = { maxAgeSeconds: 70, maxCount: 10, time: fixedClock(() => STAMP + 120) };
     await fileWith(dir, IDS, true);
 
     const evidence = await readRetentionEvidence({ dir, retention, ...DECLARATION });
+    expect(evidence.retained).toEqual({ from: STAMP, to: STAMP + 120, count: IDS.length });
     expect(evidence.coverage.span).toEqual({
-      from: STAMP + 60,
+      from: STAMP,
       to: STAMP + 120,
       oldestHead: expect.any(String),
       newestHead: expect.any(String),
     });
-
-    // The same directory read with no bound gives the wider span, which is the difference the case above
-    // is for: the bytes are the same and the deployment's answer about them is not.
-    const unbounded = await readRetentionEvidence({ dir, ...DECLARATION });
-    expect(unbounded.coverage.span!.from).toBe(STAMP);
+    // The other half of the answer: the door states the bound it was handed, so the wider span cannot leave
+    // this file as a claim about what the deployment undertakes to keep.
+    expect(evidence.readerBound).toEqual({ stated: 'given', maxAgeSeconds: 70, maxCount: 10 });
   });
 
-  it('leaves no new file in the store directory when the caller did not ask for an index', async () => {
+  it('leaves no new file in a store directory that holds no index', async () => {
     // The store is written by openings that all declined the index, so the volume holds the log and the
     // claim an opening writes beside it, and no index. A read of that directory is then asked to leave it
     // as it found it: the index an opening would bootstrap is a file in the operator's evidence directory,
-    // and a presentation command that writes one has changed the thing it was asked to look at.
+    // and a door that came to look at a directory has no member that could add one to it.
     const dir = await emptyDir();
     await fileWith(dir, IDS, true);
     const before = await listing(dir);
@@ -207,22 +222,212 @@ describe('the bounds the door opens under', () => {
 
     const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
     expect(await listing(dir)).toEqual(before);
-    // Reading without the index is reading a store that states no checkpoint, which the evidence says so.
+    // A volume with no index states no checkpoint, which the evidence says so, and the span it offers in its
+    // place is drawn from the records the log chains.
     expect(evidence.coverage.checkpoints).toEqual([]);
     expect(evidence.coverage.span).not.toBeNull();
   });
 
-  it('writes the index only when the caller asks for it by name', async () => {
-    // The other half of the default: a caller that wants the index names it, and the door then opens with
-    // one and the volume gains it. A hard refusal to index would fail this case, and so would a default
-    // that writes one for a reader that never asked.
-    const dir = await emptyDir();
-    await fileWith(dir, IDS, true);
-    const before = await listing(dir);
+  /**
+   * The one directory an operator brings to a reading: a recursive copy of a store this file wrote, a log whose
+   * last append never finished, the index that log earned, and no claim, because the claim names a process on
+   * the volume it came from.
+   *
+   * The crossing is the point of the helper. Every byte and every name of the writer's directory arrives in the
+   * copy, the residue past the last whole record among them, and only the claim is taken back out: an opening
+   * this file ran wrote it, and a door handed a directory that already holds a claim would be asked to leave a
+   * file it found rather than one it wrote. The two digests returned are the source's own, read before the
+   * crossing, so the case below can tell a copy that carried these bytes from a copy that carried others. What
+   * no copy brings across is the number the volume happens to have for the log, and that number is a term the
+   * index states, so a reading taken through the copy is answered without a checkpoint.
+   */
+  async function carriedCopy(dir: string): Promise<{
+    readonly dir: string;
+    readonly log: string;
+    readonly index: string;
+    readonly bytes: Buffer;
+    readonly digest: string;
+    readonly indexDigest: string;
+  }> {
+    await fileWith(dir, IDS, false);
+    const sourceLog = join(dir, RECEIPT_STORE_FILE);
+    await appendFile(sourceLog, RESIDUE);
+    const bytes = await readFile(sourceLog);
+    const sourceIndex = await readFile(join(dir, RECEIPT_SIDECAR_FILE));
+    const carried = join(await emptyDir(), 'carried');
+    await cp(dir, carried, { recursive: true });
+    await rm(join(carried, RECEIPT_OWNER_FILE), { force: true });
+    return {
+      dir: carried,
+      log: join(carried, RECEIPT_STORE_FILE),
+      index: join(carried, RECEIPT_SIDECAR_FILE),
+      bytes,
+      digest: createHash('sha256').update(bytes).digest('hex'),
+      indexDigest: createHash('sha256').update(sourceIndex).digest('hex'),
+    };
+  }
 
-    const evidence = await readRetentionEvidence({ dir, sidecarIndex: true, ...DECLARATION });
-    expect(await listing(dir)).toEqual([...before, RECEIPT_SIDECAR_FILE].sort());
+  it('leaves a carried directory exactly as it found it', async () => {
+    // An opening answers a directory's questions by writing to it: it takes the claim beside the log, it cuts
+    // whatever will not chain off the end, and it rewrites the index it had to re-derive. Each of those is
+    // right for the process that means to append, and each is an answer about a store this door is not going to
+    // become, so the listing, the log's length and the bytes of both files are asked about here, before and
+    // after one reading taken through the carried directory rather than the one this file wrote.
+    const dir = await emptyDir();
+    const carried = await carriedCopy(dir);
+    const before = await listing(carried.dir);
+    expect(
+      before,
+      'the copy arrived holding something other than the log and the index the writer left',
+    ).toEqual([RECEIPT_STORE_FILE, RECEIPT_SIDECAR_FILE]);
+    expect(
+      createHash('sha256').update(await readFile(carried.log)).digest('hex'),
+      'the copy carried other log bytes than the ones the writer left',
+    ).toBe(carried.digest);
+    expect(
+      createHash('sha256').update(await readFile(carried.index)).digest('hex'),
+      'the copy carried no index under the name this reader asks for, so this case holds nothing to leave',
+    ).toBe(carried.indexDigest);
+
+    const evidence = await readRetentionEvidence({ dir: carried.dir, ...DECLARATION });
+
+    expect(await listing(carried.dir), 'the reading wrote a claim into the directory it came to look at').toEqual(before);
+    expect((await stat(carried.log)).size, 'the reading cut the unfinished record off the end of the log').toBe(carried.bytes.length);
+    expect(
+      createHash('sha256').update(await readFile(carried.log)).digest('hex'),
+      'the reading left other bytes on the log than the ones it read',
+    ).toBe(carried.digest);
+    expect(
+      createHash('sha256').update(await readFile(carried.index)).digest('hex'),
+      'the reading rewrote the index that crossed into the copy',
+    ).toBe(carried.indexDigest);
+
+    // What the residue costs is a count, not a rewrite: the sealed records are answered and the unfinished
+    // bytes are neither served nor counted. The index crossed whole and is still not believed, because it names
+    // the number the source's volume had for its own log, so the coverage states the span the copy's records
+    // support and the checkpoint the writer earned stays in the directory that earned it.
+    expect(evidence.retained).toEqual({ from: STAMP, to: STAMP + 120, count: IDS.length });
+    expect(evidence.coverage.checkpoints).toEqual([]);
+    expect(evidence.coverage.observedHead).toBeNull();
+    expect(evidence.coverage.span).not.toBeNull();
+  });
+
+  it('asks a directory that holds no log to stay without one', async () => {
+    // Creating the file a store is going to append to is what an opening is for, and a reading has no file
+    // to create. The answer such a directory gets is the answer an empty log gets, because each yielded no
+    // record: what has to survive the reading is the difference an operator can still see afterwards.
+    const dir = await emptyDir();
+
+    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
+
+    expect(await readdir(dir), 'the reading created the log it was asked to read').toEqual([]);
+    expect(evidence.retained).toEqual({ from: 0, to: 0, count: 0 });
+    expect(evidence.coverage.checkpoints).toEqual([]);
+    expect(evidence.coverage.span).toBeNull();
+  });
+
+  it('reads the index the volume holds without asking to write one', async () => {
+    // Declining to write an index is not declining to read one. The store kept its sidecar, so the checkpoint
+    // the deployment states reaches the coverage whether or not a caller named an index, which is the whole of
+    // what a reader of evidence can ask for: the arm the evidence lands in is decided by the volume, and a
+    // door that came to look has no member that could move a store from a span into a checkpoint.
+    const dir = await emptyDir();
+    await fileWith(dir, IDS, false);
+    const before = await listing(dir);
+    const indexBefore = await readFile(join(dir, RECEIPT_SIDECAR_FILE));
+
+    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
     expect(evidence.coverage.checkpoints).toHaveLength(1);
+    expect(await listing(dir), 'a reading that writes no index wrote one anyway').toEqual(before);
+    expect(await readFile(join(dir, RECEIPT_SIDECAR_FILE)), 'the index was rewritten by the reading').toEqual(indexBefore);
+  });
+
+  /**
+   * The number a volume carries for a file, spelled the way the sidecar header spells it.
+   *
+   * Written out here rather than read from the module because this is the premise of the pair below, not a
+   * member of the answer: a case that asked the store to name the number it believed would be asking the
+   * thing under test to grade itself.
+   */
+  async function fileNumber(path: string): Promise<string> {
+    const stats = await stat(path);
+    return `${String(stats.dev)}:${String(stats.ino)}`;
+  }
+
+  /**
+   * A byte-for-byte recursive copy of a directory this process wrote, sitting beside the one it came from.
+   *
+   * Every byte and every name crosses over, and the claim does not: it names a process, and the directory an
+   * operator brings to a reading has none on it, which is the reason `carriedCopy` gives beside its own name.
+   * What a copy cannot carry across is the number the volume happens to have for the log, and that number is
+   * the one the index states, so the copy is the one place these cases can move that term and no other.
+   */
+  async function carriedBeside(dir: string): Promise<string> {
+    const root = await emptyDir();
+    const carried = join(root, 'carried');
+    await cp(dir, carried, { recursive: true });
+    await rm(join(carried, RECEIPT_OWNER_FILE), { force: true });
+    return carried;
+  }
+
+  it('believes the index whose log still answers under the number that index names', async () => {
+    // The believed arm, stated with the term belief rests on. A directory left where its writer left it
+    // answers the log under the number the index carries, so the checkpoint the store states reaches the
+    // coverage as one sequence run with an observed head, and no span is built beside it.
+    const dir = await emptyDir();
+    await fileWith(dir, IDS, false);
+
+    const believed = await readReceiptStoreCheckpoint(dir);
+    expect(believed).toMatchObject({ present: true, firstSequence: 0, lastSequence: IDS.length - 1 });
+
+    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
+    expect(evidence.coverage.checkpoints).toHaveLength(1);
+    expect(evidence.coverage.observedHead).not.toBeNull();
+    expect(evidence.coverage.span).toBeNull();
+  });
+
+  it('declines the index of a copy whose log answers under another number, reporting a span', async () => {
+    // The other arm, one term away from the first. The log's bytes and the index's bytes cross to the copy
+    // unchanged and the index arrives under the name this reader asks for, so what the copy is answered is
+    // not an absent witness: it is a witness that names a file it is not on, and belief is the number's
+    // rather than the directory's. The refusal costs the temporal half of the evidence and nothing else,
+    // which is why the held set the copy carries is asserted to be the set the volume holds.
+    const dir = await emptyDir();
+    await fileWith(dir, IDS, false);
+    const carried = await carriedBeside(dir);
+
+    const sourceNumber = await fileNumber(join(dir, RECEIPT_STORE_FILE));
+    const carriedNumber = await fileNumber(join(carried, RECEIPT_STORE_FILE));
+    expect(
+      carriedNumber,
+      'the copy left the log under the same number, so this case moved nothing',
+    ).not.toBe(sourceNumber);
+    expect(
+      createHash('sha256').update(await readFile(join(carried, RECEIPT_STORE_FILE))).digest('hex'),
+      'the copy carried other log bytes than the ones the volume holds',
+    ).toBe(createHash('sha256').update(await readFile(join(dir, RECEIPT_STORE_FILE))).digest('hex'));
+    expect(
+      await readFile(join(carried, RECEIPT_SIDECAR_FILE)),
+      'the copy holds no index under the name the reader asks for, so this case proves nothing about belief',
+    ).toEqual(await readFile(join(dir, RECEIPT_SIDECAR_FILE)));
+
+    const checkpoint = await readReceiptStoreCheckpoint(carried);
+    expect(checkpoint.present).toBe(false);
+    // Zero here is the stated absence the reader answers with when it believes nothing, not a measurement of
+    // the residue past the last whole block: the index it could not believe still holds one it never read.
+    expect(checkpoint.tornBlockBytes).toBe(0);
+    expect(checkpoint.head).toBe('');
+
+    const evidence = await readRetentionEvidence({ dir: carried, ...DECLARATION });
+    expect(evidence.coverage.checkpoints).toEqual([]);
+    expect(evidence.coverage.observedHead).toBeNull();
+    expect(evidence.coverage.span).toEqual({
+      from: STAMP,
+      to: STAMP + 120,
+      oldestHead: expect.any(String),
+      newestHead: expect.any(String),
+    });
+    expect(evidence.retained).toEqual({ from: STAMP, to: STAMP + 120, count: IDS.length });
   });
 });
 
@@ -275,6 +480,22 @@ describe('what the evidence states about the bound it was given', () => {
     expect(evidence.readerBound).toEqual({ stated: 'given', maxAgeSeconds: null, maxCount: 10_000 });
   });
 
+  it('carries the clock the caller declared, with the bound stated on it', async () => {
+    // A reading has no clock of its own to consult, and a record's bytes name the source that stamped them
+    // without stating the uncertainty declared on that source. So the basis the scope carries is the one the
+    // caller handed the door, named in its own words, and an answer read off the store would have been a
+    // figure this reading invented.
+    const dir = await emptyDir();
+    await fileWith(dir, IDS, false);
+
+    const evidence = await readRetentionEvidence({
+      dir,
+      retention: { maxAgeSeconds: 600, time: fixedClock(() => STAMP, 3) },
+      ...DECLARATION,
+    });
+    expect(evidence.scope.timeBasis).toEqual({ source: 'fixture clock', uncertaintySeconds: 3 });
+  });
+
   it('names both when the deployment configured both', async () => {
     const dir = await emptyDir();
     await fileWith(dir, IDS, false);
@@ -282,7 +503,6 @@ describe('what the evidence states about the bound it was given', () => {
     const evidence = await readRetentionEvidence({
       dir,
       retention: { maxAgeSeconds: 600, maxCount: 10_000, time: fixedClock(() => STAMP) },
-      serving: { maxServedReceipts: 500 },
       ...DECLARATION,
     });
     expect(evidence.readerBound).toEqual({ stated: 'given', maxAgeSeconds: 600, maxCount: 10_000 });

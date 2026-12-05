@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createPublicKey, verify } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import { randomNonce } from '@ashaveri/receipt';
 import { fixtureCapture, fixtureIssuerPin, fixtureManifestKeys } from './checkpoint-fixture.js';
 import { DEFAULT_RECEIPT_DURABILITY_COUNT } from './receipt-volume.js';
@@ -88,6 +88,7 @@ export const DRILL_SCENARIOS: readonly Scenario[] = [
 ];
 
 const PROBE = fileURLToPath(new URL('./evidence-probe.mjs', import.meta.url));
+const SEAL = fileURLToPath(new URL('./seal-index.mjs', import.meta.url));
 
 /** What the customer declares about one batch: the positions it holds and whether a checkpoint covers it. */
 export interface DeclaredBatch {
@@ -368,12 +369,84 @@ function declarationOf(declared: DeclaredScope): string {
   });
 }
 
-// A separate process releases store ownership when the sealed reading ends.
-function probeEvidence(paths: DrillPaths, declared: DeclaredScope, instant: number, askForIndex: boolean): ProbeAnswer {
-  const run = spawnSync(process.execPath, [PROBE, paths.volume, deploymentRetention(instant), declarationOf(declared), String(askForIndex)], {
+/** The volume's own state at one instant: the entry names it lists, and the digest of each file among them. */
+interface VolumeState {
+  readonly listing: string[];
+  readonly digests: readonly { readonly name: string; readonly hex: string }[];
+}
+
+/**
+ * Reads the volume the way an operator does after a command has run: what is in the directory, and what every
+ * file it holds now is.
+ *
+ * A listing alone lets a command rewrite a file it was handed and leave every name where it found it, and one
+ * file's digest alone lets it add or rewrite another. Every regular file is therefore digested under its own
+ * name, so the claim beside the log is inside the witness rather than beside it: a command that left every
+ * name and the log's content alone while rewriting `receipts.log.owner` for a new process moves this state.
+ * A subdirectory is listed and not read, because this rehearsal's volume holds files, and a name that is not a
+ * file still has to be named for the pair to say what the directory is.
+ */
+async function volumeState(dir: string): Promise<VolumeState> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const digests: { name: string; hex: string }[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const bytes = await readFile(join(dir, entry.name));
+    digests.push({ name: entry.name, hex: createHash('sha256').update(bytes).digest('hex') });
+  }
+  digests.sort((left, right) => left.name.localeCompare(right.name));
+  return { listing: entries.map((entry) => entry.name).sort(), digests };
+}
+
+/** Whether two states of one volume are the same state, said in the two figures the witness rests on. */
+function volumeHeldStill(before: VolumeState, after: VolumeState): boolean {
+  const stated = (state: VolumeState) => state.digests.map((file) => `${file.name} ${file.hex}`).join(', ');
+  return before.listing.join(', ') === after.listing.join(', ') && stated(before) === stated(after);
+}
+
+/** One volume state in the words a report prints: the names, then every file's digest short enough to read. */
+function volumeStateText(state: VolumeState): string {
+  const files = state.digests.map((file) => `${file.name} ${file.hex.slice(0, 16)}`).join(', ');
+  return `${state.listing.join(', ')} | ${files}`;
+}
+
+// A separate process reads the volume as an operator's own command does, and holds nothing when it answers.
+// The reading seals nothing, so the index it believes is sealed first by an opening that names itself: a
+// block reaches a whole one only through an opening, which is what a deployment's next start does, and a
+// rehearsal that wanted an indexless volume declines the seal as well as the sidecar it restores. That the
+// reading writes nothing is witnessed rather than narrated: the directory is listed and the log digested on
+// both sides of the spawn. Both snapshots are taken after the seal, so the claim the seal child leaves and the
+// stale claim it files aside name an exited process on either side and the whole directory is comparable. A
+// state that moved stops the run instead of reaching an assessment, because it is the rehearsal's own claim
+// that failed and not the deployment's answer that differs.
+async function probeEvidence(
+  paths: DrillPaths,
+  declared: DeclaredScope,
+  instant: number,
+  sealedByOpening: boolean,
+  note: (line: string) => void,
+): Promise<ProbeAnswer> {
+  const seal = spawnSync(process.execPath, [SEAL, paths.volume, deploymentRetention(instant), String(sealedByOpening)], {
     encoding: 'utf8',
     timeout: PROBE_DEADLINE_MS,
   });
+  if (seal.status !== 0) {
+    return { ok: false, evidence: null, code: 'SEAL_FAILED', message: `${seal.stdout} ${seal.stderr}` };
+  }
+  const before = await volumeState(paths.volume);
+  const run = spawnSync(process.execPath, [PROBE, paths.volume, deploymentRetention(instant), declarationOf(declared)], {
+    encoding: 'utf8',
+    timeout: PROBE_DEADLINE_MS,
+  });
+  const after = await volumeState(paths.volume);
+  note(`volume before the reading, ${declared.label}: ${volumeStateText(before)}`);
+  note(`volume after the reading, ${declared.label}: ${volumeStateText(after)}`);
+  if (!volumeHeldStill(before, after)) {
+    throw new Error(
+      `the reading moved the volume it came to look at, ${declared.label}: it held ${volumeStateText(before)}, ` +
+        `and left ${volumeStateText(after)}`,
+    );
+  }
   if (run.error !== undefined) {
     return { ok: false, evidence: null, code: 'PROBE_SPAWN_FAILED', message: run.error.message };
   }
@@ -550,7 +623,7 @@ async function runDrill(paths: DrillPaths, report: (line: string) => void): Prom
       intake: { from: 0, to: acknowledged.length - 1 },
       batches: ledgerOf({ A: true, B: true, C: true, D: true, E: true }).filter((each) => each.from <= each.to && each.to <= acknowledged.length - 1),
     });
-    const probe = probeEvidence(paths, declared, instant, true);
+    const probe = await probeEvidence(paths, declared, instant, true, (line) => reportLine(report, table, line));
     if (!probe.ok || probe.evidence === null) {
       throw new Error(`the checkpoint reading for ${label} was refused: ${String(probe.code)} ${String(probe.message)}`);
     }
@@ -647,7 +720,8 @@ async function runDrill(paths: DrillPaths, report: (line: string) => void): Prom
       readonly mutate?: (bytes: Buffer) => Buffer;
       readonly removeSidecar?: boolean;
       readonly declare?: Partial<DeclaredScope>;
-      readonly askForIndex?: boolean;
+      /** Whether the opening that seals the index runs before the reading asks what it states. */
+      readonly sealsIndex?: boolean;
       /** `witnessed` reaches the last checkpoint the ledger holds; `whole` reaches the crashed batch too. */
       readonly scope?: 'witnessed' | 'whole';
     },
@@ -672,7 +746,7 @@ async function runDrill(paths: DrillPaths, report: (line: string) => void): Prom
       // Scope-loss scenarios must not rewrite the original capture ledger.
       declared = { ...base, expectedHead: verifyHeadPin(pin, { expectedHolder: holder, evidence: pinEvidence, scope }).head, pinnedBy: 'local-stand-in' };
     }
-    const probe = probeEvidence(paths, declared, instant, options.askForIndex ?? true);
+    const probe = await probeEvidence(paths, declared, instant, options.sealsIndex ?? true, (line) => reportLine(report, table, line));
     const volume = readVolume(await readFile(join(paths.volume, RECEIPT_STORE_FILE)));
     const assessed = assessScope({ declared, probe, volume });
     reportAssessment(report, table, assessed);
@@ -722,7 +796,7 @@ async function runDrill(paths: DrillPaths, report: (line: string) => void): Prom
       pinTo: heads[scenario.pin],
       mutate: scenario.mutation === undefined ? undefined : mutations[scenario.mutation],
       removeSidecar: scenario.noIndex,
-      askForIndex: !scenario.noIndex,
+      sealsIndex: !scenario.noIndex,
       scope: scenario.whole === true ? 'whole' : 'witnessed',
       declare: scenario.omitReplay === true ? { acknowledged: acknowledged.filter((id) => id !== replay.receiptId) } : {},
     });
@@ -747,8 +821,10 @@ async function runDrill(paths: DrillPaths, report: (line: string) => void): Prom
       `${each.label.padEnd(60)} | ${each.refused ? `refused ${String(each.code)}` : `accepted at position ${String(each.head?.sequence)}`} | signer ${each.signer.slice(0, 16)}`,
     );
   }
-  const volumeListing = (await readdir(paths.volume)).sort();
-  reportLine(report, table, `the volume directory the run left holds: ${volumeListing.join(', ')}`);
+  // The same witness every reading is held to, taken once over the directory the whole run leaves behind.
+  const left = await volumeState(paths.volume);
+  const volumeListing = left.listing;
+  reportLine(report, table, `the volume directory the run left holds: ${volumeStateText(left)}`);
 
   return {
     served: acknowledged,
