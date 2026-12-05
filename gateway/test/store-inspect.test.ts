@@ -2465,7 +2465,7 @@ describe('what an inspection says about bytes it could not use', () => {
       // heads rather than folding the disagreement into the word for another file.
       const { dir } = await heldIndexDir();
       const crossed = Buffer.from(await readFile(join(dir, RECEIPT_SIDECAR_FILE)));
-      crossed[9] ^= 0xff;
+      crossed.writeUInt8((crossed.readUInt8(9) ^ 0xff) & 0xff, 9);
       await writeFile(join(dir, RECEIPT_SIDECAR_FILE), crossed);
       const before = await listing(dir);
 
