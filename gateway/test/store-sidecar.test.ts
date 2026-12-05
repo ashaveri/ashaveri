@@ -540,8 +540,15 @@ describe('a sidecar that does not agree with the store file is discarded', () =>
     // is a broken block before it is anything else. The checkpoint answer below is that break, and the
     // belief an index earns or loses on one header field is the other case's subject, stated apart from it.
     const dir = await prepared();
-    expect(readSidecar(await sidecarBytes(dir)).identity).toBe(await serial(storeFile(dir)));
+    const sealed = readSidecar(await sidecarBytes(dir));
+    expect(sealed.identity).toBe(await serial(storeFile(dir)));
     await poison(sidecarFile(dir), HEAD_BYTES + 1);
+    // The two lines below are the offset's own proof rather than a comment about arithmetic: the field this
+    // title names moved, and the field the retired offset sat in did not, so what follows declines on the
+    // block that chains from both and on nothing else.
+    const edited = readSidecar(await sidecarBytes(dir));
+    expect(edited.identity, 'the poison did not land in the identity field').not.toBe(sealed.identity);
+    expect(edited.sealHead, 'the poison reached the chain head as well as the name').toBe(sealed.sealHead);
     expect(
       (await readReceiptStoreCheckpoint(dir)).present,
       'an index whose header was edited was believed',
