@@ -462,6 +462,18 @@ describe('the rights exercise drill', () => {
     expect(result.stdout).toMatch(/--record <file>[\s\S]{0,240}inside this\s+checkout/);
   });
 
+  it('answers --help ahead of a malformed argument that would otherwise throw', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    // `--record` with no value is a parse error on its own, but an operator who
+    // asked for help is owed the help rather than a code frame about a flag.
+    const result = spawnSync(process.execPath, [DRILL, '--help', '--record'], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+    expect(result.stdout).toContain('usage: node scripts/rights-drill/drill.ts --record <file> [options]');
+    expect(result.stdout).not.toContain('Error:');
+    expect(result.stderr).not.toContain('\n    at ');
+  });
+
   it('runs one leg at a time and reports only that leg', { timeout: CEILING }, () => {
     const { status, record, stdout } = runDrill('one-leg', ['--only', '6']);
     expect(status, stdout).toBe(0);

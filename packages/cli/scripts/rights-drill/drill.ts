@@ -75,6 +75,12 @@ const CHECKOUT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..
 
 function parseArgs(argv: readonly string[]): Options {
   const options: Options = { record: null, keep: false, step: false, help: false, only: null };
+  // Help is answered before any argument is judged: an operator who asked to read
+  // the usage is owed it even when the rest of the line is malformed.
+  if (argv.includes('--help') || argv.includes('-h')) {
+    options.help = true;
+    return options;
+  }
   for (let at = 0; at < argv.length; at += 1) {
     const flag = argv[at];
     if (flag === '--help' || flag === '-h') options.help = true;
