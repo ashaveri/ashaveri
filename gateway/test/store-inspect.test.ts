@@ -2487,12 +2487,16 @@ describe('what an inspection says about bytes it could not use', () => {
       const was = (await stat(dir)).mode & 0o777;
       await chmod(dir, 0o111);
       let refusal: unknown;
+      let record: Watched;
       try {
         refusal = await refusedInspection(dir);
       } finally {
+        // The calls are read out before this file restores the mode. The probe
+        // watches `chmod` among the calls that can change a volume, so a bit
+        // this case set with its own hand would be counted as the reader's.
+        record = watched();
         await chmod(dir, was);
       }
-      const record = watched();
 
       expect(refusal, 'an inspection stated figures for a directory that gave up no listing').toBeInstanceOf(Error);
       const message = (refusal as Error).message;
