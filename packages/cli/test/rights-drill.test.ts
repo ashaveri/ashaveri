@@ -22,6 +22,7 @@ import { noteSpawn, spawnCeilingForCalls } from './support/spawn-budget.js';
 
 const DRILL = fileURLToPath(new URL('../scripts/rights-drill/drill.ts', import.meta.url));
 const SCRIPTS = fileURLToPath(new URL('../scripts/rights-drill/', import.meta.url));
+const CHECKOUT = fileURLToPath(new URL('../../../', import.meta.url));
 
 /** One child that boots a gateway, runs erasures as children of its own, and opens stores to restore. */
 const SPAWN_DEADLINE_MS = 60_000;
@@ -398,23 +399,106 @@ describe('the rights exercise drill', () => {
     expect(record.legs[0]?.checks[0]?.observed).toContain(failed === 'traffic' ? 'synthetic concurrent traffic failure' : 'ENOENT');
   });
 
-  it('keeps the default record after removing the temporary store', { timeout: CEILING }, () => {
+  it('refuses in one line before it builds anything when the operator names no record path', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    const refusal = 'drill: --record wants a file path the operator names: the record outlives the store this run removes, so put it in a directory the operator keeps records in, never in the temporary directory this run cleans up.';
+    const result = spawnSync(process.execPath, [DRILL, '--only', '6'], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout).toBe(1);
+    // Asserted as the whole of stdout rather than a line inside it: the run says this one sentence and
+    // nothing else, so a reader meets the refusal and not a code frame, and nothing was built or filed.
+    expect(result.stdout).toBe(`${refusal}\n`);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).not.toContain('Error:');
+    expect(result.stdout).not.toContain('\n    at ');
+    expect(result.stdout).not.toContain('temporary store: ');
+    expect(result.stdout).not.toContain('record: ');
+    expect(tableRows(result.stdout)).toHaveLength(0);
+  });
+
+  it('refuses a record path that lands inside the checkout the drill was run from', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    const refusal = 'drill: --record names a file inside this checkout: the record is the evidence this run leaves, and a repository is nowhere to keep it. Name a directory outside the tree this command runs in.';
+    const inside = join(CHECKOUT, 'packages', 'cli', 'rights-drill-record.json');
+    const result = spawnSync(process.execPath, [DRILL, '--only', '6', '--record', inside], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout).toBe(1);
+    expect(result.stdout).toBe(`${refusal}\n`);
+    expect(result.stderr).toBe('');
+    expect(existsSync(inside), `the drill filed a record inside the checkout at ${inside}`).toBe(false);
+  });
+
+  it('files the record at the path it was told, past the store the run removes', { timeout: CEILING }, () => {
+    // The parent directory does not exist yet, so a record that turns up here arrived where it was named.
+    const namedPath = join(tempDir, 'operator-named', 'exercise-6.json');
+    expect(existsSync(join(tempDir, 'operator-named'))).toBe(false);
     noteSpawn(SPAWN_DEADLINE_MS);
-    const result = spawnSync(process.execPath, [DRILL, '--only', '6'], { encoding: 'utf8', timeout: SPAWN_DEADLINE_MS, killSignal: 'SIGKILL' });
+    const result = spawnSync(process.execPath, [DRILL, '--only', '6', '--record', namedPath], { encoding: 'utf8', timeout: SPAWN_DEADLINE_MS, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.stdout).toContain(`record: ${namedPath}`);
+    expect(result.status, result.stdout).toBe(0);
+    expect(existsSync(namedPath), `no record at the path the flag named: ${namedPath}`).toBe(true);
+    const record = JSON.parse(readFileSync(namedPath, 'utf8')) as DrillRecord;
+    expect(record.legs.map((leg) => leg.leg)).toEqual([6]);
+    expect(record.legs[0]?.verdict).toBe('NOT BUILT');
+    const store = result.stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
+    expect(store).toBeDefined();
+    expect(existsSync(store ?? ''), 'the run left the store it built').toBe(false);
+    expect(record.store).not.toContain('operator-named');
+  });
+
+  it('answers --help without a record path and promises no default one', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    const result = spawnSync(process.execPath, [DRILL, '--help'], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stdout).toBe(0);
-    const recordPath = result.stdout.split('\n').find((line) => line.startsWith('record: '))?.slice('record: '.length);
-    const store = result.stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
-    expect(recordPath).toBeDefined();
-    expect(store).toBeDefined();
-    try {
-      expect(existsSync(recordPath ?? '')).toBe(true);
-      expect(existsSync(store ?? '')).toBe(false);
-      const record = JSON.parse(readFileSync(recordPath ?? '', 'utf8')) as DrillRecord;
-      expect(record.legs[0]?.verdict).toBe('NOT BUILT');
-    } finally {
-      if (recordPath !== undefined) rmSync(recordPath, { force: true });
-    }
+    expect(result.stdout).toContain('usage: node scripts/rights-drill/drill.ts --record <file> [options]');
+    expect(result.stdout).toContain('--record <file>   Required.');
+    // The required flag must not swallow the help an operator reads to learn the flag is required.
+    expect(result.stdout).not.toContain('drill: --record wants a file path');
+    expect(result.stdout).not.toContain('Default: a file in the system temporary directory');
+    // The help states where a name lands, because the drill resolves it against its own working
+    // directory and that is not the directory an operator read the instruction in.
+    expect(result.stdout).toMatch(/--record <file>[\s\S]{0,240}inside this\s+checkout/);
+  });
+
+  it('answers --help ahead of a malformed argument that would otherwise throw', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    // `--record` with no value is a parse error on its own, but an operator who
+    // asked for help is owed the help rather than a code frame about a flag.
+    const result = spawnSync(process.execPath, [DRILL, '--help', '--record'], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+    expect(result.stdout).toContain('usage: node scripts/rights-drill/drill.ts --record <file> [options]');
+    expect(result.stdout).not.toContain('Error:');
+    expect(result.stderr).not.toContain('\n    at ');
+  });
+
+  it('says a refused argument once, in the words the script chose, with no code frame', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    const result = spawnSync(process.execPath, [DRILL, '--bogus'], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout).toBe(1);
+    // Every refusal in this script is written with its own `drill: ` lead, so the
+    // handler that prints one adds nothing: a doubled prefix and a stack turn an
+    // operator's forgotten flag into what reads as a crash.
+    expect(result.stdout).toBe('drill: unexpected argument \'--bogus\'\n');
+    expect(result.stdout).not.toContain('Error:');
+    expect(result.stdout).not.toContain('\n    at ');
+  });
+
+  it('keeps the frame and the attribution for a failure no message was written for', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    // A name whose parent is a regular file reaches the record write with an errno
+    // no `drill:` sentence exists for, and that one is this script's defect to show.
+    const blocked = join(tempDir, 'not-a-directory');
+    writeFileSync(blocked, 'a file where a directory was asked for');
+    const result = spawnSync(process.execPath, [DRILL, '--only', '6', '--record', join(blocked, 'nested', 'record.json')], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout).toBe(1);
+    expect(result.stdout).toContain('drill: ');
+    expect(result.stdout).toMatch(/ENOTDIR|EEXIST|EPERM|ENOTFILE/u);
+    expect(result.stdout).toContain('\n    at ');
   });
 
   it('runs one leg at a time and reports only that leg', { timeout: CEILING }, () => {

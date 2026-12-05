@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline';
 import { mkdirSync, rmSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   hostLine,
@@ -29,13 +29,16 @@ import {
  * says it should, and nothing here states that any duty is discharged: the rows say what a program did
  * to bytes in a temporary directory.
  *
- * Run it as `pnpm drill:rights` from the workspace root, which builds first: the legs drive the built
- * command, the built gateway and the built store, because a drill that exercised a re-typed copy of them
- * would be a claim about the copy.
+ * Run it as `pnpm drill:rights --record <file>` from the workspace root, which builds first, and name
+ * the record with an absolute path: the legs drive the built command, the built gateway and the built
+ * store, because a drill that exercised a re-typed copy of them would be a claim about the copy.
  *
  * The screen gets a table and the failing lines. The full record, every check with its expectation and
- * its observation, every command with its exit status, and every note, goes to the file whose path the
- * run prints last. Nothing is written inside the repository, and no identity is a person's.
+ * its observation, every command with its exit status, and every note, goes to the file the operator
+ * named with `--record`, whose path the run prints last. That record is the evidence this drill leaves,
+ * so a run that was not told where to file it refuses: a path the platform chose would be a path the
+ * platform is free to clean. Nothing the run builds for itself is written inside the repository, and no
+ * identity is a person's.
  */
 
 /** What this run expects to be true of each leg, so a verdict that moved is a failure it reports. */
@@ -56,17 +59,28 @@ interface Options {
   only: number[] | null;
 }
 
-const USAGE = `usage: node scripts/rights-drill/drill.ts [options]
+const USAGE = `usage: node scripts/rights-drill/drill.ts --record <file> [options]
 
-  --record <file>   Where to write the full record. Default: a file in the system temporary directory.
+  --record <file>   Required. Where to write the full record. The name is taken as the command's own
+                    working directory sees it, so pass an absolute path. A record filed inside this
+                    checkout is refused: this is evidence, and a repository is nowhere to keep it.
   --keep            Leave the run's temporary store on the volume and print its path.
   --only <legs>     Comma-separated leg numbers to run, in order. Default: all six.
   --step            Wait for a keypress between legs. Only on a terminal: a piped or CI run never waits.
-  --help            Print this and exit 0.
+  --help            Print this and exit 0, without a record path.
 `;
+
+/** The tree this script runs inside, reached from its own module URL rather than from the caller's cwd. */
+const CHECKOUT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../../..');
 
 function parseArgs(argv: readonly string[]): Options {
   const options: Options = { record: null, keep: false, step: false, help: false, only: null };
+  // Help is answered before any argument is judged: an operator who asked to read
+  // the usage is owed it even when the rest of the line is malformed.
+  if (argv.includes('--help') || argv.includes('-h')) {
+    options.help = true;
+    return options;
+  }
   for (let at = 0; at < argv.length; at += 1) {
     const flag = argv[at];
     if (flag === '--help' || flag === '-h') options.help = true;
@@ -173,6 +187,19 @@ async function main(argv: readonly string[]): Promise<number> {
     say(USAGE);
     return 0;
   }
+  // The record outlives the store it describes, so the operator names where it goes and the run refuses
+  // before it builds anything: a path the platform chose is a path the platform is free to clean, and a
+  // path inside the checkout is evidence committed as source. Said in one line rather than a stack,
+  // because a forgotten flag is the operator's to read, not this script's defect.
+  if (options.record === null) {
+    say('drill: --record wants a file path the operator names: the record outlives the store this run removes, so put it in a directory the operator keeps records in, never in the temporary directory this run cleans up.');
+    return 1;
+  }
+  if (options.record === CHECKOUT || options.record.startsWith(CHECKOUT + sep)) {
+    say('drill: --record names a file inside this checkout: the record is the evidence this run leaves, and a repository is nowhere to keep it. Name a directory outside the tree this command runs in.');
+    return 1;
+  }
+  const recordPath = options.record;
   const here = fileURLToPath(new URL('.', import.meta.url));
   const cli = resolve(here, '../../dist/cli.js');
   const root = await mkdtemp(join(tmpdir(), 'ashaveri-rights-drill-'));
@@ -221,10 +248,6 @@ async function main(argv: readonly string[]): Promise<number> {
   printTable(settled);
 
   const finishedAt = new Date();
-  // The record outlives the store it describes, so the default path cannot sit inside the directory the
-  // run clears: an operator who ran the command without flags would have printed a path to a file the
-  // same command had just deleted.
-  const recordPath = options.record ?? join(tmpdir(), 'ashaveri-rights-drill-records', `rights-drill-${startedAt.toISOString().replace(/[:.]/gu, '-')}.json`);
   const counts = {
     legs: settled.length,
     exercised: settled.filter((one) => one.verdict === 'EXERCISED').length,
@@ -269,7 +292,11 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    say(`drill: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+    const text = error instanceof Error ? error.message : String(error);
+    // A refusal arrives already written in this command's own voice, so it is
+    // printed as it stands. Anything else is a failure nobody wrote a sentence
+    // for, and its attribution and its frames are the evidence a reader needs.
+    say(text.startsWith('drill: ') ? text : `drill: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
     process.exitCode = 1;
   },
 );
