@@ -1523,11 +1523,28 @@ describe('an inspection that cannot write', () => {
     expect(plainSentence, 'the refusal does not say what that record is').toContain(
       `the bounded kind, stating a ${String(BOUND_SECONDS)} second period ahead of its receipt bytes`,
     );
-    expect(plainSentence, 'the refusal does not say what this reader was asked to read').toContain(
-      'this store writes the receipt kind, which states no period',
-    );
+    expect(plainSentence, 'the refusal does not say which byte it stopped at').toContain('at byte 0');
+    // The reading-side kind is asserted off behaviour rather than off the words: the caller handed in no
+    // kind, so the receipt kind the refusal names for the reading is this reader's own default, and the
+    // reader that named it filed nothing. The same bytes answer under the kind they hold, which is what
+    // makes the refusal a fact about the reading instead of a fact about a write this call never made.
+    expect(
+      boundedRecord.reads,
+      'the refusal did not read the log it says it refused',
+    ).toContain(`open(r, ${join(boundedDir, RECEIPT_STORE_FILE)})`);
     expectNoWrites(boundedRecord, boundedDir, 'the claim');
     expect(await listing(boundedDir), 'a kind refusal repaired the file it refused').toEqual(boundedBefore);
+
+    const heldDir = await emptyDir();
+    await writeFile(join(heldDir, RECEIPT_STORE_FILE), bounded.log);
+    const heldBefore = await listing(heldDir);
+    const held = await inspected(heldDir, BOUNDED_KIND);
+    expect(Array.from(await held.get('rcpt_b1')), 'the same bytes refused the kind they hold').toEqual(
+      Array.from(RECEIPT),
+    );
+    const heldRecord = watched();
+    expectNoWrites(heldRecord, heldDir, 'the claim');
+    expect(await listing(heldDir), 'answering under the held kind claimed the directory').toEqual(heldBefore);
 
     const plainDir = await emptyDir();
     await writeFile(join(plainDir, RECEIPT_STORE_FILE), plain.log);
@@ -1539,9 +1556,27 @@ describe('an inspection that cannot write', () => {
     expect((asBounded as { code?: string }).code).toBe('STORE_RECEIPT_KIND_MISMATCH');
     const boundedSentence = (asBounded as Error).message;
     expect(boundedSentence, 'the refusal does not name the record it stopped at').toContain('rcpt_01');
-    expect(boundedSentence, 'the refusal does not say what this reader was asked to read').toContain(
-      `this store writes the bounded kind, stating a ${String(BOUND_SECONDS)} second period ahead of its receipt bytes`,
+    expect(boundedSentence, 'the refusal does not say which byte it stopped at').toContain('at byte 0');
+    // The reading-side kind is the caller's argument and nothing else: this log states no period in any of
+    // its records, so a number it never carries can only have come from the kind the call was handed. That
+    // is the behaviour the old sentence stood for, and it holds with a word the published vectors spell.
+    const namedPeriod = 41;
+    const namedDir = await emptyDir();
+    await writeFile(join(namedDir, RECEIPT_STORE_FILE), plain.log);
+    const namedBefore = await listing(namedDir);
+    const asNamed = await refusedInspection(namedDir, { kind: 'bounded', boundSeconds: namedPeriod });
+    expect((asNamed as { code?: string }).code, 'a caller period changed which code refused').toBe(
+      'STORE_RECEIPT_KIND_MISMATCH',
     );
+    expect(
+      (asNamed as Error).message,
+      'the refusal did not state the period the caller named for the reading',
+    ).toContain(
+      `and the reading was made under the bounded kind, stating a ${String(namedPeriod)} second period ahead of its receipt bytes`,
+    );
+    const namedRecord = watched();
+    expectNoWrites(namedRecord, namedDir, 'the claim');
+    expect(await listing(namedDir), 'the refusal that names a caller period wrote to the copy').toEqual(namedBefore);
     expectNoWrites(plainRecord, plainDir, 'the claim');
     expect(await listing(plainDir), 'a kind refusal read the file apart instead of refusing it').toEqual(plainBefore);
   });

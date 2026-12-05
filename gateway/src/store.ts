@@ -1553,7 +1553,7 @@ function parseRecords(bytes: Buffer, base: number, scan: Scan, entries: Checkpoi
   // The kind this walk was made under, settled once: it does not change record to record, and the
   // refusal below reads a record's kind against it rather than against whatever the scan has met.
   const writes = receiptKindByte(scan.receiptKind);
-  const writesSentence = configuredKindSentence(scan.receiptKind);
+  const readingSentence = configuredKindSentence(scan.receiptKind);
   let at = 0;
   while (at + FRAME_LEN_BYTES <= bytes.length) {
     const position = base + at;
@@ -1626,7 +1626,7 @@ function parseRecords(bytes: Buffer, base: number, scan: Scan, entries: Checkpoi
           'STORE_RECEIPT_KIND_MISMATCH',
           `receipt store refuses record ${id} at byte ${position}: it is ` +
             `${kindSentence(kind, kind === KIND_RECEIPT_BOUNDED ? bytes.readUInt32BE(payloadStart) : null)}, ` +
-            `and this store writes ${writesSentence}. A store's log holds receipt records of one kind, ` +
+            `and the reading was made under ${readingSentence}. A store's log holds receipt records of one kind, ` +
             `because what the deployment keeps has to be readable off the file it keeps it in; trim ` +
             `records are the store's own bookkeeping and are not one of the two kinds`,
         );
