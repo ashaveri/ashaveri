@@ -721,6 +721,18 @@ of readable records rather than of lines. It is a count of what survives, not of
 an operator who pruned early sees a shorter window rather than a number that implies the missing days
 exist somewhere. `--access-log-days` is the request; the window is the result.
 
+The same answer carries `partsGone`: how many of the parts the listing named the read did not find. A dated
+part the retention sweep collected between the listing and the read takes its own lines out of `count`, and
+the figure is the window stating that subtraction beside its own `count` rather than leaving an operator to
+infer it from a shorter number. The surface that answers it is `window()` on each of the three readers: the
+gateway's own log, the reading `inspectFileAccessLog` takes of a carried copy, and the in-memory log. Each
+states the figure under that one name, and each states `0` where nothing left, so a missing member is never
+what answers "did this window lose a part". Where an operator reads it without writing a call of their own:
+leg one of the rights exercise drill, run as `pnpm drill:rights --record <file>`, prints the live
+log's whole answer and names `partsGone` in the note beside it. The figure answers the one question a
+listing and a read can disagree about, how many of the parts it named the read could not open, and the
+span it counts across arrives in the same answer beside `from`, `to` and `count`.
+
 The journal family sits beside those files in the same directory, and its names carry a sequence and
 no date on purpose. The retention sweep collects dated names: an `access` part whose day has run out,
 and a scrub marker on its own day's schedule. It never matches a journal part, because a journal

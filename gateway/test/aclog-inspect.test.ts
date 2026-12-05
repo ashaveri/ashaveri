@@ -442,6 +442,7 @@ describe('the reader a volume hands nothing to write', () => {
       from: T0,
       to: T0 + 60_000,
       count: 2,
+      partsGone: 0,
     });
     expect(answers.pending.map((part) => part.name)).toEqual([JOURNAL_NAME]);
   });
@@ -498,6 +499,7 @@ describe('the reader a volume hands nothing to write', () => {
       from: T0,
       to: T0,
       count: 1,
+      partsGone: 0,
     });
     expect(answers.pending.map((part) => part.name), 'a record that reached a day part was named as pending').toEqual(
       [],
@@ -544,6 +546,7 @@ describe('the reader a volume hands nothing to write', () => {
       from: T0,
       to: T0,
       count: 1,
+      partsGone: 0,
     });
     expect(
       named.map((path) => basename(path)),
@@ -632,10 +635,11 @@ describe('the reader a volume hands nothing to write', () => {
     const answers = await driveReader(reader);
     const seen = watched();
 
-    expect(answers.window, 'a part gone between the listing and the read was refused rather than discounted').toEqual({
+    expect(answers.window, 'a part gone between the listing and the read was answered with the parts that remain and a figure naming it').toEqual({
       from: T0,
       to: T0 + 120_000,
       count: 2,
+      partsGone: 1,
     });
     expect(answers.files, 'the listing withheld the name the read could not find').toEqual(listed);
     expect(answers.pending, 'a day part the read lost was reported as a journal part').toEqual([]);
@@ -664,7 +668,7 @@ describe('the reader a volume hands nothing to write', () => {
     let refusal: unknown = null;
     const answered: AccessWindow = await live.window().catch((cause: unknown): AccessWindow => {
       refusal = cause;
-      return { from: null, to: null, count: -1 };
+      return { from: null, to: null, count: -1, partsGone: -1 };
     });
     const stillListed = await live.files();
     await withoutWatching(async () => {
@@ -677,8 +681,160 @@ describe('the reader a volume hands nothing to write', () => {
       from: T0,
       to: T0 + 120_000,
       count: 2,
+      partsGone: 1,
     });
     expect(stillListed, 'the start took the armed name off the list it holds').toEqual(listed);
+  });
+
+  it('a reading states how many listed parts were gone at the read', async () => {
+    // The shorter count above is the number that dropped; this is the figure saying a part is what dropped
+    // it. One named part answers `ENOENT` while the listing still names it, which is the state a sweep
+    // leaves between a reader's two calls, and the same read after the part comes back answers the whole
+    // set with no subtraction, so the figure belongs to the reading rather than to the volume.
+    const dir = await volume();
+    const live = await openFileAccessLog({ dir, days: 184, maxBytesPerFile: 250, nowMillis: () => T0 });
+    await live.record(entry({ rid: 'first' }));
+    await live.record(entry({ rid: 'second', t: T0 + 60_000 }));
+    await live.record(entry({ rid: 'third', t: T0 + 120_000 }));
+    await live.drain();
+    const listed = await live.files();
+    await live.close();
+    expect(listed.length, 'the fixture rotated into no third part to lose').toBe(3);
+    const middle = listed[1] as string;
+
+    startWatching();
+    probe.partErrno = { name: basename(middle), code: 'ENOENT' };
+    const reader = await inspectFileAccessLog({ dir });
+    const lost = await reader.window();
+    probe.partErrno = null;
+    const restored = await reader.window();
+    const seen = watched();
+
+    expect(lost, 'a reading that lost a part did not say by how many it lost it').toEqual({
+      from: T0,
+      to: T0 + 120_000,
+      count: 2,
+      partsGone: 1,
+    });
+    expect(restored, 'the reading carried the loss into the answer after the part came back').toEqual({
+      from: T0,
+      to: T0 + 120_000,
+      count: 3,
+      partsGone: 0,
+    });
+    expectNoWrites(seen, [`readdir(${dir})`, `readFile(${middle})`]);
+  });
+
+  it('a start states how many listed parts were gone at the read', async () => {
+    // The state above on the arm that made the volume, named by the same member: a reader of a copy and the
+    // writer of its own log lose a part the same way, and an operator comparing the two figures has to be
+    // comparing one thing. The list keeps naming the part, because a count that swallowed its own gaps
+    // would answer a different question than the listing does.
+    const dir = await volume();
+    const live = await openFileAccessLog({ dir, days: 184, maxBytesPerFile: 250, nowMillis: () => T0 });
+    await live.record(entry({ rid: 'first' }));
+    await live.record(entry({ rid: 'second', t: T0 + 60_000 }));
+    await live.record(entry({ rid: 'third', t: T0 + 120_000 }));
+    await live.drain();
+    const listed = await live.files();
+    expect(listed.length, 'the fixture rotated into no third part to lose').toBe(3);
+    const middle = listed[1] as string;
+
+    startWatching();
+    probe.partErrno = { name: basename(middle), code: 'ENOENT' };
+    const lost = await live.window();
+    probe.partErrno = null;
+    const restored = await live.window();
+    const seen = watched();
+    await withoutWatching(async () => {
+      await live.close();
+    });
+
+    expect(lost, 'a start that lost a part of its own log did not say by how many it lost it').toEqual({
+      from: T0,
+      to: T0 + 120_000,
+      count: 2,
+      partsGone: 1,
+    });
+    expect(restored, 'the start carried the loss into the answer after the part came back').toEqual({
+      from: T0,
+      to: T0 + 120_000,
+      count: 3,
+      partsGone: 0,
+    });
+    expect(
+      seen.reads.filter((call) => call === `readFile(${middle})`).length,
+      'the watch held no read of the part this case armed',
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a reading that lost nothing states the zero rather than leaving the figure off', async () => {
+    const dir = await volume();
+    const live = await openFileAccessLog({ dir, days: 184, maxBytesPerFile: 250, nowMillis: () => T0 });
+    await live.record(entry({ rid: 'first' }));
+    await live.record(entry({ rid: 'second', t: T0 + 60_000 }));
+    await live.record(entry({ rid: 'third', t: T0 + 120_000 }));
+    await live.drain();
+    const oldest = (await live.files())[0] as string;
+    await live.close();
+
+    startWatching();
+    const reader = await inspectFileAccessLog({ dir });
+    const answered = await reader.window();
+    const seen = watched();
+
+    expect(answered, 'a window with nothing to subtract left the figure off the answer').toEqual({
+      from: T0,
+      to: T0 + 120_000,
+      count: 3,
+      partsGone: 0,
+    });
+    expect(Object.keys(answered).sort(), 'the stated zero is not a member of the answer').toEqual([
+      'count',
+      'from',
+      'partsGone',
+      'to',
+    ]);
+    expectNoWrites(seen, [`readdir(${dir})`, `readFile(${oldest})`]);
+  });
+
+  it('a start that lost nothing states the zero rather than leaving the figure off', async () => {
+    // Paired with the reading above so the zero belongs to both arms on the same bytes, and with the
+    // in-memory log below so the member is not a fact only a volume can answer.
+    const dir = await volume();
+    const live = await openFileAccessLog({ dir, days: 184, maxBytesPerFile: 250, nowMillis: () => T0 });
+    await live.record(entry({ rid: 'first' }));
+    await live.record(entry({ rid: 'second', t: T0 + 60_000 }));
+    await live.record(entry({ rid: 'third', t: T0 + 120_000 }));
+    await live.drain();
+    const answered = await live.window();
+    await withoutWatching(async () => {
+      await live.close();
+    });
+
+    expect(answered, 'a start with nothing to subtract left the figure off the answer').toEqual({
+      from: T0,
+      to: T0 + 120_000,
+      count: 3,
+      partsGone: 0,
+    });
+    expect(
+      JSON.stringify(answered),
+      'the figure a caller reads off the wire is not the one the member states',
+    ).toBe('{"from":1772000000000,"to":1772000120000,"count":3,"partsGone":0}');
+  });
+
+  it('the in-memory log states the same member, and has no part to lose', async () => {
+    const memory = openMemoryAccessLog({ days: 184, nowMillis: () => T0 });
+    await memory.record(entry({ rid: 'first' }));
+    await memory.record(entry({ rid: 'second', t: T0 + 60_000 }));
+
+    expect(await memory.window(), 'the memory arm answered a window with no figure beside it').toEqual({
+      from: T0,
+      to: T0 + 60_000,
+      count: 2,
+      partsGone: 0,
+    });
   });
 
   it('the live log still replays a crash journal', async () => {
@@ -690,7 +846,7 @@ describe('the reader a volume hands nothing to write', () => {
     const held = await live.window();
     const listed = await live.files();
 
-    expect(held, 'the replayed window lost or doubled a record').toEqual({ from: T0, to: T0 + 120_000, count: 3 });
+    expect(held, 'the replayed window lost or doubled a record').toEqual({ from: T0, to: T0 + 120_000, count: 3, partsGone: 0 });
     expect(listed, 'the replay wrote a second part where one held the whole day').toEqual([join(dir, PART_NAME)]);
     const lines = (await readFile(join(dir, PART_NAME), 'utf8')).trimEnd().split('\n');
     expect(lines.map((line) => (JSON.parse(line) as { rid: string }).rid)).toEqual([
@@ -726,6 +882,7 @@ describe('the reader a volume hands nothing to write', () => {
       from: T0,
       to: T0 + 600_000,
       count: 4,
+      partsGone: 0,
     });
   });
 
@@ -776,6 +933,7 @@ describe('the reader a volume hands nothing to write', () => {
       from: T0,
       to: T0,
       count: 1,
+      partsGone: 0,
     });
     await log.close();
   });
@@ -855,6 +1013,7 @@ describe('the volume an inspection was handed', () => {
       from: null,
       to: null,
       count: 0,
+      partsGone: 0,
     });
     expect(answers.files).toEqual([]);
     expect(answers.pending).toEqual([]);

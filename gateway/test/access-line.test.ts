@@ -444,13 +444,13 @@ const LATER = renderAccessLine(entry({ t: T0 + 60_000, rid: 'req-2' })).trimEnd(
  */
 describe('what the reader answers for a file of bytes', () => {
   it('counts a final line that carries no newline exactly as one that does', async () => {
-    expect(await windowOver(GOOD + LF)).toEqual({ from: T0, to: T0, count: 1 });
-    expect(await windowOver(GOOD)).toEqual({ from: T0, to: T0, count: 1 });
-    expect(await windowOver(GOOD + LF + LATER + LF)).toEqual({ from: T0, to: T0 + 60_000, count: 2 });
-    expect(await windowOver(GOOD + LF + LATER)).toEqual({ from: T0, to: T0 + 60_000, count: 2 });
+    expect(await windowOver(GOOD + LF)).toEqual({ from: T0, to: T0, count: 1, partsGone: 0 });
+    expect(await windowOver(GOOD)).toEqual({ from: T0, to: T0, count: 1, partsGone: 0 });
+    expect(await windowOver(GOOD + LF + LATER + LF)).toEqual({ from: T0, to: T0 + 60_000, count: 2, partsGone: 0 });
+    expect(await windowOver(GOOD + LF + LATER)).toEqual({ from: T0, to: T0 + 60_000, count: 2, partsGone: 0 });
     // The terminator is what the writer appends, not what the reader asks for: a file truncated between
     // two writes and a file the writer left clean are told apart by nothing here.
-    expect(await windowOver(LF + GOOD + LF + LF + LF + LATER + LF + LF)).toEqual({ from: T0, to: T0 + 60_000, count: 2 });
+    expect(await windowOver(LF + GOOD + LF + LF + LF + LATER + LF + LF)).toEqual({ from: T0, to: T0 + 60_000, count: 2, partsGone: 0 });
   });
 
   it('leaves the count where it was for a blank line and for a line it cannot read', async () => {
@@ -461,12 +461,13 @@ describe('what the reader answers for a file of bytes', () => {
         from: T0,
         to: T0 + 60_000,
         count: 2,
+        partsGone: 0,
       });
     }
   });
 
   it('answers a torn final line and a corrupt middle line with the same report', async () => {
-    const whole = { from: T0, to: T0, count: 1 };
+    const whole = { from: T0, to: T0, count: 1, partsGone: 0 };
     for (const cut of [1, 2, 8, 40, GOOD.length - 40, GOOD.length - 8, GOOD.length - 2, GOOD.length - 1]) {
       const torn = GOOD.slice(0, cut);
       // Same bytes, same reader, same answer, whichever side of the good record the unreadable piece sits
@@ -478,14 +479,14 @@ describe('what the reader answers for a file of bytes', () => {
 
   it('loses a record split across two lines instead of counting it twice or handing back half', async () => {
     const split = GOOD.length - 40;
-    expect(await windowOver(GOOD.slice(0, split) + LF + GOOD.slice(split) + LF)).toEqual({ from: null, to: null, count: 0 });
-    expect(await windowOver(GOOD.slice(0, split) + LF + GOOD.slice(split))).toEqual({ from: null, to: null, count: 0 });
+    expect(await windowOver(GOOD.slice(0, split) + LF + GOOD.slice(split) + LF)).toEqual({ from: null, to: null, count: 0, partsGone: 0 });
+    expect(await windowOver(GOOD.slice(0, split) + LF + GOOD.slice(split))).toEqual({ from: null, to: null, count: 0, partsGone: 0 });
   });
 
-  it('gives a caller nothing beyond two timestamps and a count to reason from', async () => {
+  it('gives a caller two stamps, a count, and the parts the read did not find', async () => {
     const seen = await windowOver(GOOD + LF + 'not json' + LF);
-    expect(Object.keys(seen).sort()).toEqual(['count', 'from', 'to']);
-    expect(JSON.stringify(seen)).toBe('{"from":1772000000000,"to":1772000000000,"count":1}');
+    expect(Object.keys(seen).sort()).toEqual(['count', 'from', 'partsGone', 'to']);
+    expect(JSON.stringify(seen)).toBe('{"from":1772000000000,"to":1772000000000,"count":1,"partsGone":0}');
   });
 
   it('reads back through the window what the writer was asked to record', async () => {
@@ -501,7 +502,7 @@ describe('what the reader answers for a file of bytes', () => {
     await rm(dir, { recursive: true, force: true });
     // The writer terminates every line, so the window sees all three, and the range is over the field,
     // not over the order the records arrived in.
-    expect(seen).toEqual({ from: T0, to: T0 + 120_000, count: 3 });
+    expect(seen).toEqual({ from: T0, to: T0 + 120_000, count: 3, partsGone: 0 });
     expect(parts).toHaveLength(1);
   });
 
@@ -529,7 +530,7 @@ describe('what the reader answers for a file of bytes', () => {
     await rm(dir, { recursive: true, force: true });
     // `MAX_ACCESS_FILE_BYTES` chooses which file the next line goes to; it bounds neither a line nor a
     // part, so the oversized record stands alone in its own file and reads back whole.
-    expect(seen).toEqual({ from: T0, to: T0, count: 1 });
+    expect(seen).toEqual({ from: T0, to: T0, count: 1, partsGone: 0 });
     expect(parts).toHaveLength(1);
     measure(`one line of ${Buffer.byteLength(line)} bytes: wrote in ${wroteIn.toFixed(0)} ms, windowed in ${readIn.toFixed(0)} ms, accepted`);
   });
@@ -544,7 +545,7 @@ describe('what the reader answers for a file of bytes', () => {
     // counted the good record or it lost it. Nothing here adds a depth limit to the ones that do exist.
     measure(`nested ${NEST_DEPTH} deep: parse ${answer.threw ? `refused (${answer.message.slice(0, 60)})` : 'accepted'}, windowed in ${readIn.toFixed(0)} ms`);
     expect(answer.threw, 'a non-record is not a record').toBe(true);
-    expect(seen).toEqual({ from: T0, to: T0, count: 1 });
+    expect(seen).toEqual({ from: T0, to: T0, count: 1, partsGone: 0 });
   });
 });
 

@@ -199,7 +199,7 @@ describe('the replay a start runs over an undrained journal', () => {
         renderAccessLine(entry({ rid: 'req-1' })) + renderAccessLine(entry({ rid: 'req-2' })),
       );
       expect(await journalFileNames(dir)).toEqual([]);
-      expect(await revived.window()).toEqual({ from: T0, to: T0, count: 2 });
+      expect(await revived.window()).toEqual({ from: T0, to: T0, count: 2, partsGone: 0 });
     } finally {
       await revived.close();
       await rm(dir, { recursive: true, force: true });
@@ -286,7 +286,7 @@ describe('the family the sweep and the scrub must agree on', () => {
     const log = await openFileAccessLog({ ...aged, dir });
     try {
       await log.record(entry({ rid: 'req-1' }));
-      expect(await log.window()).toEqual({ from: T0, to: T0, count: 1 });
+      expect(await log.window()).toEqual({ from: T0, to: T0, count: 1, partsGone: 0 });
       expect(await log.files()).toEqual([join(dir, `access-${DAY}-000.jsonl`)]);
     } finally {
       await log.close();

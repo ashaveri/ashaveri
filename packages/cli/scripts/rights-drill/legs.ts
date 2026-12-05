@@ -252,7 +252,7 @@ export async function legSubjectAccess(run: Run): Promise<LegOutcome> {
     checks.push(check('the probed access-log route refuses a subject listing', 'refused before any record is read', `${list.status} ${list.reason.slice(0, 90)}`, list.status >= 400));
     const held = await booted.access.window();
     notes.push(`served on 127.0.0.1:${String(booted.port)} for two synthetic subjects`);
-    notes.push(`the access-log reader the gateway itself holds answers ${JSON.stringify(held)}, which counts every subject's lines and names no subject`);
+    notes.push(`the access-log reader the gateway itself holds answers ${JSON.stringify(held)}, which counts every subject's lines and names no subject, and whose partsGone is how many of the parts that listing named the read did not find`);
     notes.push(`a refusal that quotes no id of another tenant: ${foreign.reason.slice(0, 80)}`);
   } finally {
     await shutdown(booted);

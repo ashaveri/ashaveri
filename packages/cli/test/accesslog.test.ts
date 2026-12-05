@@ -258,7 +258,7 @@ describe('ashaveri accesslog scrub', () => {
     await log.close();
     const revived = await openFileAccessLog({ dir, days: 184, nowMillis: () => T0 });
     try {
-      expect(await revived.window()).toEqual({ from: T0, to: T0, count: 1 });
+      expect(await revived.window()).toEqual({ from: T0, to: T0, count: 1, partsGone: 0 });
       const parts = readdirSync(dir).filter((name) => name.startsWith('access-'));
       const text = parts.map((each) => readFileSync(join(dir, each), 'utf8')).join('');
       expect(text).not.toContain('rid-gone');
