@@ -721,6 +721,14 @@ of readable records rather than of lines. It is a count of what survives, not of
 an operator who pruned early sees a shorter window rather than a number that implies the missing days
 exist somewhere. `--access-log-days` is the request; the window is the result.
 
+The same answer carries `partsGone`: how many of the parts the listing named the read did not find. A dated
+part the retention sweep collected between the listing and the read takes its own lines out of `count`, and
+the figure is the window stating that subtraction rather than leaving an operator to infer it from a shorter
+number. A reading of a carried copy and the gateway's own start state it under that one name, and both state
+`0` where nothing left, so a missing member is never what answers "did this window lose a part". What
+`partsGone` is not: it counts names the volume would not hand over at the read, and it says nothing about why
+a part left, nothing about whether a retention duty was met, and nothing about whether anything was erased.
+
 The journal family sits beside those files in the same directory, and its names carry a sequence and
 no date on purpose. The retention sweep collects dated names: an `access` part whose day has run out,
 and a scrub marker on its own day's schedule. It never matches a journal part, because a journal
