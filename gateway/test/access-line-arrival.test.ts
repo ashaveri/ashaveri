@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
@@ -17,6 +17,7 @@ import { newPopCredential, serializeCredentialFile } from '../src/access.js';
 import { ACCESS_PART_NAME, openFileAccessLog, parseAccessLine } from '../src/aclog.js';
 import { JOURNAL_PART_NAME } from '../src/journal.js';
 import { bootBudget, bootServing, complete, signedGet } from './support/served-gateway.js';
+import { releaseVolumes } from './support/volume-release.js';
 
 // Killing the server after an answer makes the volume the only witness to its access append. The
 // write whose settlement the answer waits for lands in a journal part that holds every record the
@@ -962,6 +963,17 @@ describe('unfinished streams do not invent successful receipts', () => {
 
 describe('what ended the exchange, read off the volume', () => {
   /**
+   * The volumes this block drew, held from the moment each one exists. The boot below waits again after the
+   * drawing and its caller can only hand the directory back once the boot has answered, so a boot that never
+   * returned would otherwise leave the volume on the root with nothing to say so.
+   */
+  const swept: string[] = [];
+
+  afterEach(async () => {
+    await releaseVolumes(swept);
+  });
+
+  /**
    * Boots the gateway on a real socket with the file arm as its access log, because the claim is about
    * the bytes a deployment keeps: a cause the writer dropped would still be visible on a record handed
    * to a memory log, and a cause the reader could not carry back would never reach an operator.
@@ -973,6 +985,7 @@ describe('what ended the exchange, read off the volume', () => {
     close: () => Promise<void>;
   }> {
     const dir = await mkdtemp(join(tmpdir(), 'ashaveri-end-'));
+    swept.push(dir);
     const file = await openFileAccessLog({ dir });
     const entered = deferred<AccessRecord>();
     const log: AccessLog = {

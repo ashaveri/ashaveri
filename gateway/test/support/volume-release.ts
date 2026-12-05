@@ -6,9 +6,10 @@ import { rm } from 'node:fs/promises';
  * A file registers each volume it draws the moment that volume exists, so a case that throws before its own
  * removal still gives the directory back. One removal answering `EBUSY` or `EPERM`, which is what a Windows run
  * produces when a handle is held a moment too long, must then not cost the rest of the batch: the sweep here
- * attempts every name it was given, collects the ones that stayed, and hands those back to the registry so the
- * next hook tries them again. What stays after the last hook is printed, so a stranded volume is named on the
- * run's own output rather than turned into a failure of a case that passed.
+ * attempts every name it was given, collects the ones that stayed, and pushes those back onto the registry, so a
+ * file that hands the hook again gets another attempt at them. A file whose drain runs once gives no such
+ * chance, which is why what stays is printed on every call: a stranded volume is named on the run's own output
+ * rather than turned into a failure of a case that passed, and that line is then the whole account of it.
  */
 
 /** A volume the file system would not give up, and the reason it gave. */
@@ -58,11 +59,8 @@ export async function releaseVolumes(
   }
   if (stranded.length > 0) {
     pending.push(...stranded.map((one) => one.dir));
-    report(
-      `volumes left on the root: ${stranded
-        .map((one) => `${one.dir} (${one.reason})`)
-        .join(', ')}: they stay registered, so the next sweep attempts them again.`,
-    );
+    const named = stranded.map((one) => `${one.dir} (${one.reason})`).join(', ');
+    report(`volumes left on the root: ${named}: they stay registered, so a hook that runs again attempts them, and a file that drains once has named them on this line and nowhere else.`);
   }
   return { removed, stranded };
 }

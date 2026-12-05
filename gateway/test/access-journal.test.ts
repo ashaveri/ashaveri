@@ -45,8 +45,10 @@ afterEach(async () => {
 });
 
 /**
- * One temporary volume. A case that throws before its own `rm` still hands the directory back here, so a
- * red run leaves the temporary root as empty as a green one.
+ * One temporary volume, registered the instant it exists. A case that throws before its own `rm` still hands
+ * the directory back here, so nothing this file draws survives a red run of it: measured by forcing every case
+ * that draws through this helper to fail at the first statement after the registration, which added no name to
+ * the temporary root. The claim is about this file, since other files draw volumes this hook never sees.
  */
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'ashaveri-journal-'));

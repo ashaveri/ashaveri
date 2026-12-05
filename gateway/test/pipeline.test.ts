@@ -486,9 +486,8 @@ describe('the credential file the floor reads before it admits', () => {
   it('takes a revocation on the next request rather than on the next restart', async () => {
     // The volume is drawn inside the `try` rather than before it, so a case that fails on the way to the first
     // statement after the drawing still reaches the hand-back in the `finally`.
-    let dir = '';
     try {
-      dir = await mkdtemp(join(tmpdir(), 'ashaveri-pipeline-'));
+      const dir = await mkdtemp(join(tmpdir(), 'ashaveri-pipeline-'));
       swept.push(dir);
       const path = join(dir, 'credentials.json');
       const credential = generated('reload-1', ['read', 'complete']);
@@ -510,9 +509,9 @@ describe('the credential file the floor reads before it admits', () => {
       await h.app.close();
     } finally {
       // The registered hand-back rather than a bare removal: a volume the file system will not give up is
-      // printed and stays in the registry, so the next hook attempts it again rather than a passed case
-      // turning into a teardown fault. A drawing call that never answered leaves the registry empty, so the
-      // guard the bare removal needed is not needed here.
+      // printed and stays in the registry rather than turning a passed case into a teardown fault. This is the
+      // file's only drain, so that line is the whole account of a volume this case could not remove. A drawing
+      // call that never answered leaves the registry empty, so the guard the bare removal needed is not needed.
       await releaseVolumes(swept);
     }
   });
