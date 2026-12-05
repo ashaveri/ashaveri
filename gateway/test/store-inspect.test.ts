@@ -2312,14 +2312,15 @@ describe('what an inspection says about bytes it could not use', () => {
   );
 
   it(
-    'an index carried to a log that answers under another number is stated present and declined',
+    'an index carried to a log that answers under another number is named and believed',
     { timeout: spawnCeilingForCalls(1, PROBE_DEADLINE_MS) + CASE_TIMEOUT },
     async () => {
-      // The arm `present: false` was read as the arm above: the log's bytes and the index's bytes crossed
+      // The arm the volume's number used to decide on its own. The log's bytes and the index's bytes crossed
       // to the copy whole, the index arrived under the very name a reader asks for, and only the number the
-      // volume carries for the log moved. So the witness is there and is not believed, and this case holds
-      // both halves at once: the word that says a file sits beside the log, and the figures that say none
-      // of them came out of it.
+      // volume carries for the log moved, which is an allocator's answer about a file rather than a fact
+      // about a chain. So the witness is there, it is believed, and the naming term is still stated: this
+      // case holds both halves at once, the word that says which file the header names, and the figures
+      // that say none of them were read out of it.
       const { dir, index, number } = await heldIndexDir();
       const carriedDir = await carriedBeside(dir);
       const before = await listing(carriedDir);
@@ -2349,8 +2350,8 @@ describe('what an inspection says about bytes it could not use', () => {
       expectNoWrites(record, carriedDir, 'the log');
       expect(
         checkpoint.present,
-        'this door believes the copy index, so the answer below states no refusal an operator was missing',
-      ).toBe(false);
+        'the copy carries the chain the index binds to, so the door that weighs a witness believes it',
+      ).toBe(true);
       expect(seen.inspection.index, 'a carried index was answered as no index at all').toBe('for-another-file');
       expect(seen.inspection.log, 'the copy holds a log and this word says it does not').toBe('present');
       expect(seen.inspection.held, 'the carried witness was read for a figure').toEqual(apart.inspection.held);
@@ -2448,6 +2449,44 @@ describe('what an inspection says about bytes it could not use', () => {
       expect(message, 'the refusal carried the directory it was handed').not.toContain(dir);
       expectNoWrites(record, dir, 'the log');
       expect(await listing(dir), 'refusing an index this reading could not meet changed the copy').toEqual(before);
+    },
+  );
+
+  it(
+    'an index bound to a chain this copy never met is refused by name and leaves the copy as it arrived',
+    { timeout: spawnCeilingForCalls(1, PROBE_DEADLINE_MS) + CASE_TIMEOUT },
+    async () => {
+      // The witness this format makes is a statement about content, so a copy can hold an index that is
+      // well formed, readable, and sealed against a chain its own bytes do not state. Flipping one byte
+      // of the head the header binds to is the whole of the construction: the magic, the version, the
+      // kind and both names still parse, and only the claim about which chain sits beneath them belongs
+      // to somebody else. An opening meets that and walks the file, which is what a declined index has
+      // always cost. An inspection writes nothing and has no walk to fall back to, so it names the two
+      // heads rather than folding the disagreement into the word for another file.
+      const { dir } = await heldIndexDir();
+      const crossed = Buffer.from(await readFile(join(dir, RECEIPT_SIDECAR_FILE)));
+      crossed[9] ^= 0xff;
+      await writeFile(join(dir, RECEIPT_SIDECAR_FILE), crossed);
+      const before = await listing(dir);
+
+      const refusal = await refusedInspection(dir);
+      const message = String((refusal as Error)?.message ?? '');
+
+      expect(refusal, 'an index sealed against another chain answered with figures').toBeInstanceOf(Error);
+      expect((refusal as { code?: string }).code, 'the refusal answered some other code').toBe(
+        'STORE_SIDECAR_SEAL_UNMATCHED',
+      );
+      expect(message, 'the refusal named no witness').toContain(RECEIPT_SIDECAR_FILE);
+      expect(message, 'the refusal named no log to weigh the binding against').toContain(RECEIPT_STORE_FILE);
+      expect(message, 'the refusal did not state the head the index binds to').toContain(
+        crossed.subarray(9, 41).toString('hex'),
+      );
+      expect(message, 'the refusal did not state the head this reading recomputed').toContain('00'.repeat(32));
+      expect(message, 'the refusal carried the directory it was handed').not.toContain(dir);
+      expect(await readFile(join(dir, RECEIPT_SIDECAR_FILE)), 'the refusal rewrote the witness it declined').toEqual(
+        crossed,
+      );
+      expect(await listing(dir), 'the reading that refused moved an entry of the copy').toEqual(before);
     },
   );
 
