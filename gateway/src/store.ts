@@ -2063,7 +2063,7 @@ async function readCheckpoint(file: FileHandle, path: string, fileSize: number, 
   if (stated === null) {
     return null;
   }
-  const { headerEnd, sealed } = stated;
+  const { headerEnd } = stated;
   // Whether an index worth walking follows this header is a question about the blocks rather than about
   // the header, so the reader that walks them asks it. An inspection of a carried copy reads the header
   // and no block, and the two readers must not disagree about what a well-formed header is.
