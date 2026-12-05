@@ -69,6 +69,19 @@ export interface AccessWindow {
   from: number | null;
   to: number | null;
   count: number;
+  /**
+   * How many of the parts this answer was listed out of the volume did not answer the read.
+   *
+   * The figure rides beside `count` because a part that left takes its lines with it, and a shorter window
+   * read alone is a subtraction with nothing marking it. Every window this file answers states it under one
+   * name: the log that made the directory, the reader of a copy, and the in-memory log, which lists no part,
+   * loses none, and answers the zero. An operator weighing two of those figures is weighing one thing. Zero
+   * is stated, not left off, because a window that lost nothing is an answer too and an absent figure cannot
+   * tell it from a reader that never looked. What this member is not: a counted part is a name the listing
+   * gave and the read could not open, which says nothing about whether a retention duty was met, and no
+   * clause of it is a claim that anything was erased, on schedule or at all.
+   */
+  partsGone: number;
 }
 
 /**
@@ -90,8 +103,9 @@ export interface AccessWindow {
  * knowing which half of the run it counted.
  *
  * A part a sweep collected between the listing and the read is a part that is gone, and either entry
- * point answers its absence with the parts that remain: a routine crossing of a question is no reason to refuse
- * it. How far a member reaches into a volume it did not make is where this contract stops, and the two arms part
+ * point answers its absence with the parts that remain and states how many were gone: a routine crossing of a
+ * question is no reason to refuse it, and no reason either to leave the subtraction off the answer. How far a
+ * member reaches into a volume it did not make is where this contract stops, and the two arms part
  * there. Of the states an inspection refuses, a start either meets none of them, because the opening made the
  * directory it is asked about, or answers the volume's own error: a writer may conclude its own log is empty, and
  * a reader of a carried copy, which made nothing, may not.
@@ -327,9 +341,11 @@ export function openMemoryAccessLog(options: AccessLogOptions = {}): MemoryAcces
       await pruneLocked(at);
     },
     async window() {
-      if (kept.length === 0) return { from: null, to: null, count: 0 };
+      // No listing and no part behind either: this arm holds its records in a list, so the figure it owes for
+      // a part it lost is the zero that says none was ever there to lose.
+      if (kept.length === 0) return { from: null, to: null, count: 0, partsGone: 0 };
       const times = kept.map((entry) => entry.t);
-      return { from: Math.min(...times), to: Math.max(...times), count: kept.length };
+      return { from: Math.min(...times), to: Math.max(...times), count: kept.length, partsGone: 0 };
     },
     async files() {
       return [];
@@ -503,23 +519,44 @@ function partsNamed(entries: Dirent[], pattern: RegExp): ListedFile[] {
  * asking about. A reader hands back its own sentence, because the caller of an inspection may have named the
  * volume by an absolute path it would rather not see quoted back.
  */
-type ReadPartText = (path: string, name: string) => Promise<string>;
+type ReadPartText = (path: string, name: string) => Promise<PartReading>;
+
+/**
+ * One part as its own read answered it: the text, and whether the volume still had the part at all.
+ *
+ * The absence travels beside the bytes rather than being read off them, because a part standing there holding
+ * nothing is a part that was read, and a window that called it gone would be a figure with a silent error in
+ * the wrong direction.
+ */
+interface PartReading {
+  text: string;
+  gone: boolean;
+}
 
 /**
  * The read the writer's own counts use: only a part that vanished between the listing and this call is forgiven,
- * and any other answer the volume gives surfaces as it was given.
+ * and any other answer the volume gives surfaces as it was given. A forgiven one is reported as gone so the
+ * count it cost has a figure beside it.
  */
-const readForgivingGone: ReadPartText = async (path) => await readFile(path, 'utf8').catch(whenNotFound(''));
+const readForgivingGone: ReadPartText = async (path) =>
+  await readFile(path, 'utf8').then(
+    (text): PartReading => ({ text, gone: false }),
+    (cause: unknown): PartReading => {
+      if (!isNotFound(cause)) throw cause;
+      return { text: '', gone: true };
+    },
+  );
 
 /**
  * The reader's read: the same forgiveness for a part a sweep collected between two of its calls, and this
  * reader's own sentence for every other answer, because a volume's error names the path its caller wrote.
+ * The forgiven part is counted rather than passed over, which is the whole of what the reader now says about it.
  */
 const readRefusingUnreadable: ReadPartText = async (path, name) => {
   try {
-    return await readFile(path, 'utf8');
+    return { text: await readFile(path, 'utf8'), gone: false };
   } catch (cause) {
-    if (isNotFound(cause)) return '';
+    if (isNotFound(cause)) return { text: '', gone: true };
     throw unreadablePart(name, volumeErrno(cause));
   }
 };
@@ -552,7 +589,9 @@ function* recordsIn(text: string): Generator<AccessRecord> {
  * writer's count has always applied and a reader with a stricter one would answer a different question than
  * the live log about the same file. A part the read refuses is raised, not skipped: a count that walked past
  * a part it could not open would report fewer records retained than the volume holds, and "nothing was
- * retained" and "the retention is unreadable" are different answers to a compliance question.
+ * retained" and "the retention is unreadable" are different answers to a compliance question. A part the read
+ * forgives is counted instead, so the shorter figure arrives with the number of parts it was shortened by and
+ * an operator can tell a sweep that ran from a day that held nothing.
  */
 async function windowOverParts(
   dir: string,
@@ -560,16 +599,19 @@ async function windowOverParts(
   read: ReadPartText,
 ): Promise<AccessWindow> {
   let count = 0;
+  let partsGone = 0;
   let from: number | null = null;
   let to: number | null = null;
   for (const each of parts) {
-    for (const record of recordsIn(await read(fileOf(dir, each), each.name))) {
+    const reading = await read(fileOf(dir, each), each.name);
+    if (reading.gone) partsGone += 1;
+    for (const record of recordsIn(reading.text)) {
       count += 1;
       from = from === null ? record.t : Math.min(from, record.t);
       to = to === null ? record.t : Math.max(to, record.t);
     }
   }
-  return { from, to, count };
+  return { from, to, count, partsGone };
 }
 
 /** The record ids the day parts hold, read through the same walk that counts them. */
@@ -580,7 +622,7 @@ async function settledRecordIds(
 ): Promise<Set<string>> {
   const ids = new Set<string>();
   for (const each of parts) {
-    for (const record of recordsIn(await read(fileOf(dir, each), each.name))) ids.add(record.rid);
+    for (const record of recordsIn((await read(fileOf(dir, each), each.name)).text)) ids.add(record.rid);
   }
   return ids;
 }
@@ -603,7 +645,7 @@ async function partsStillPending(
   const settled = await settledRecordIds(dir, dayParts, read);
   const pending: JournalPartRef[] = [];
   for (const each of journalParts) {
-    for (const record of recordsIn(await read(join(dir, each.name), each.name))) {
+    for (const record of recordsIn((await read(join(dir, each.name), each.name)).text)) {
       if (settled.has(record.rid)) continue;
       pending.push(each);
       break;
@@ -863,6 +905,9 @@ export async function openFileAccessLog(options: AccessLogOptions & { dir: strin
     async window() {
       await journal.drain();
       await queue;
+      // The same figure the inspection states, reached on the arm that made the directory: a sweep running
+      // behind this process can collect a part between the listing below and the read of it, and the count
+      // says how many parts that cost.
       return await windowOverParts(dir, await listOwnFiles(), readForgivingGone);
     },
     /**
@@ -916,7 +961,10 @@ export async function openFileAccessLog(options: AccessLogOptions & { dir: strin
  * hold, the second names the journal parts holding a record the first does not, so the pair composes into one
  * count of one log instead of two figures an operator reconciles by guessing which settle ran: a drain moves a
  * line into a day part and leaves the part standing, and a member that listed names alone would count that line
- * twice.
+ * twice. The first answer carries `partsGone` beside `count`, which is how many of the names this reader listed
+ * the copy refused at the read: a shorter window is what a collected part costs, and the figure is the reader
+ * saying so rather than leaving the subtraction for an operator to guess at. It counts names, and reaches no
+ * further than the read does: not why a part left, and not whether anything was erased.
  */
 export async function inspectFileAccessLog(options: { dir: string }): Promise<AccessLogReader> {
   const dir = options.dir;

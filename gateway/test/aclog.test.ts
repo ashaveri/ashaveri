@@ -92,9 +92,9 @@ describe('openMemoryAccessLog', () => {
     const log = openMemoryAccessLog({ nowMillis: () => T0 });
     await log.record(entry({ t: T0 }));
     await log.record(entry({ t: T0 + 100_000, rid: 'req-2' }));
-    expect(await log.window()).toEqual({ from: T0, to: T0 + 100_000, count: 2 });
+    expect(await log.window()).toEqual({ from: T0, to: T0 + 100_000, count: 2, partsGone: 0 });
     await log.close();
-    expect(await log.window()).toEqual({ from: null, to: null, count: 0 });
+    expect(await log.window()).toEqual({ from: null, to: null, count: 0, partsGone: 0 });
   });
 
   it('prunes against the wall clock when the caller names no clock', async () => {
