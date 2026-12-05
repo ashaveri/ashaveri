@@ -132,24 +132,50 @@ interface Sidecar {
   /** Which kind of receipt record the entries below the header index. */
   readonly recordKind: number;
   readonly identity: string;
+  /** The chain head the sealed run chains from, which is what an opening believes this index for. */
+  readonly sealHead: string;
+  /** The disclosure pair every record beneath this header states, and null when the header names none. */
+  readonly sealed: { readonly name: string; readonly uncertaintySeconds: number | null } | null;
   readonly entries: SidecarEntry[];
 }
 
+/** The header widths this file reads the layout at, spelled out of the layout rather than imported. */
+const HEAD_BYTES = 4 + 2 + 1 + 2 + 32 + 1 + 4 + 2;
+/** The one layout version this build reads, held here as the second copy the rest of the layout is. */
+const SIDECAR_LAYOUT_VERSION = 3;
+const SEAL_HEAD_AT = 9;
+const BOUND_STATE_AT = SEAL_HEAD_AT + 32;
+const BOUND_SECONDS_AT = BOUND_STATE_AT + 1;
+const SOURCE_LEN_AT = BOUND_SECONDS_AT + 4;
+
 /**
- * `magic:4 || version:u16 || receiptKind:u8 || identityLen:u16 || identity`, then blocks, each one
+ * `magic:4 || version:u16 || receiptKind:u8 || identityLen:u16 || sealHead:32 || boundState:u8 ||
+ * boundSeconds:u32 || sourceNameLen:u16 || identity || sourceName`, then blocks, each one
  * `recordCount:u32 || checkpointBytes:u64` followed by that many entries and a 32 byte check. An entry is
  * `recordStart:u64 || seq:u64 || iat:u64 || payloadLen:u32 || idLen:u16 || id || digest:32`.
  */
 function readSidecar(bytes: Buffer): Sidecar {
   const identityLength = bytes.length >= 9 ? bytes.readUInt16BE(7) : 0;
+  const sourceLength = bytes.length >= SOURCE_LEN_AT + 2 ? bytes.readUInt16BE(SOURCE_LEN_AT) : 0;
+  const boundState = bytes.length >= BOUND_STATE_AT + 1 ? bytes.readUInt8(BOUND_STATE_AT) : 0;
   const header = {
     magic: bytes.subarray(0, 4).toString('utf8'),
     version: bytes.readUInt16BE(4),
     recordKind: bytes.readUInt8(6),
-    identity: bytes.subarray(9, 9 + identityLength).toString('utf8'),
+    identity: bytes.subarray(HEAD_BYTES, HEAD_BYTES + identityLength).toString('utf8'),
+    sealHead: bytes.subarray(SEAL_HEAD_AT, SEAL_HEAD_AT + 32).toString('hex'),
+    sealed:
+      sourceLength === 0
+        ? null
+        : {
+            name: bytes
+              .subarray(HEAD_BYTES + identityLength, HEAD_BYTES + identityLength + sourceLength)
+              .toString('utf8'),
+            uncertaintySeconds: boundState === 1 ? bytes.readUInt32BE(BOUND_SECONDS_AT) : null,
+          },
   };
   const entries: SidecarEntry[] = [];
-  let at = 9 + identityLength;
+  let at = HEAD_BYTES + identityLength + sourceLength;
   while (at + 12 <= bytes.length) {
     const count = bytes.readUInt32BE(at);
     at += 12;
@@ -607,12 +633,20 @@ describe('a sidecar that does not agree with the store file is discarded', () =>
       const file = await readFile(storeFile(dir));
       const written = readSidecar(await readFile(sidecarFile(dir)));
       expect(written.magic).toBe('ASRI');
-      expect(written.version).toBe(2);
+      expect(written.version).toBe(SIDECAR_LAYOUT_VERSION);
       // The header names the kind of receipt record the entries index, because an entry carries a
       // payload's width and not a kind: this one byte is what lets an opening say whether the index
       // below it speaks for the records it is configured to read.
       expect(written.recordKind).toBe(RECEIPT_RECORD_KIND);
       expect(written.identity).toBe(await serial(storeFile(dir)));
+      // The head the sealed run chains from, stated in the header so a reading can weigh it against the
+      // log's own bytes. A store with no trim record in front of its receipts chains from the empty head,
+      // and that is the binding its index states.
+      expect(written.sealHead).toBe('00'.repeat(32));
+      // The disclosure pair the sealing read off every record beneath this header, in the words the
+      // receipts themselves carry it in: these fixtures file `RECEIPT`, which states the shipped source
+      // and no measured bound.
+      expect(written.sealed).toEqual({ name: HOST_CLOCK_SOURCE.name, uncertaintySeconds: null });
       expect(written.entries).toHaveLength(3);
       expect(endOfRecord(written.entries[2]!.recordStart, IDS[2]!, written.entries[2]!.payloadLen)).toBe(
         file.length,
@@ -1119,7 +1153,7 @@ describe('a checkpoint read costs the volume nothing', () => {
    * the reader walks it, so the answer holds whatever entry count the last block carries.
    */
   function lastBlockStart(bytes: Buffer): number {
-    let at = 9 + bytes.readUInt16BE(7);
+    let at = HEAD_BYTES + bytes.readUInt16BE(7) + bytes.readUInt16BE(SOURCE_LEN_AT);
     let start = at;
     while (at + 12 <= bytes.length) {
       start = at;
