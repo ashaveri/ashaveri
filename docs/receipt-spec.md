@@ -1555,15 +1555,17 @@ compiled store, `gateway/dist/store.js`, on one host, and they belong beside the
 one Node 24 process, calls issued serially, nothing else on the volume, and frames of 191 bytes carrying a
 48-character minted id and a 64-byte payload, which is a synthetic record rather than the signed document
 sections 2 and 3 above lay out. The left column is the published tree `932cc83` and the right column is the
-tree carrying this sentence, both read through one harness, so the two columns answer one question. The three
+tree `83416d7`, both read through one harness, so the two columns answer one question. Neither column travels
+with a later merge: a row states the cost of the build it names, and where a change moved what a call costs, the
+row that moved is named beside it rather than left to be inferred. The three
 caller rows are the same append with that many callers in flight inside that one process, and their medians
 and maxima are measured on those calls.
 
-| Measure on this store | `932cc83` | The tree carrying this sentence |
+| Measure on this store | `932cc83` | `83416d7` |
 |---|---|---|
 | `append`, retention configured, 20,000 retained | 3.823 ms, 262 a second | 1.326 ms, 754 a second |
 | `append`, retention configured, 100,200 retained | 18.67 ms, 54 a second | 1.947 ms, 514 a second |
-| `store.range()` over 20,000 records | 80.14 us per record | 5.11 us per record |
+| `store.range()` over 20,000 records, per record reached | 80.14 us | 5.11 us |
 | `get()` with reads arriving in a run | 575.5 us | 104.7 us |
 | `get()` isolated after an idle interval | 1,150.3 us | 1,179.6 us |
 | `append`, one caller in flight | 488 a second, median 2.00 ms | 790 a second, median 1.26 ms |
@@ -1578,6 +1580,22 @@ queue answers a window of appends with one sync instead of answering each append
 isolated after an idle interval is the one figure that did not move, because that call opens the file again: a
 walk shares one handle across the reads arriving in a run and puts it down once they stop, so a lone read after
 a quiet interval pays the opening it has always paid.
+
+**What one served record costs.** The walk row above is counted on the filler frames its own baseline states, and
+this build declines a record written that way: the walk reaches its payload, finds no document it can open, and
+hands the caller a refusal naming the record instead of a claim beside it. So that row is the cost of reaching
+20,000 records, and no claim is priced in it. What one served claim costs per record turns on which arm the walk
+reads the record's disclosure pair from, and the two arms are an order of magnitude apart over one volume: 3.84
+to 5.12 us per record served through a sidecar header that states the pair the sealing read off every record
+beneath it, and 45.47 to 53.67 us per record served through each record's own payload where a header states none.
+Those two figures carry their own baseline, which is not the one above: one Windows host, one Node 26 process,
+calls issued serially, nothing else on the volume, and 20,000 signed receipts of 659 bytes carrying a 48-character
+minted id, each one the document section 3 lays out and each disclosing the same pair. The ends of the first
+range are the two openings that hold a sealed header, one that derives the index and seals it and one that resumes
+the seal a previous opening wrote; the ends of the second are two readings of one walk over one volume. Neither
+range spans two routes, and neither is a production figure. A run whose records disclose more than one pair ends
+on the second arm whatever its index said before the rotation, because a header may only state what every record
+beneath it states.
 
 A frame reads, field by field:
 
