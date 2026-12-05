@@ -75,8 +75,9 @@ export interface AccessWindow {
    * The figure rides beside `count` because a part that left takes its lines with it, and a shorter window
    * read alone is a subtraction with nothing marking it. Every window this file answers states it under one
    * name: the log that made the directory, the reader of a copy, and the in-memory log, which lists no part,
-   * loses none, and answers the zero. An operator weighing two of those figures is weighing one thing. Zero
-   * is stated, not left off, because a window that lost nothing is an answer too and an absent figure cannot
+   * loses none, and answers the zero. Each of those figures reaches a caller as the `partsGone` member of
+   * that arm's `window()` answer, so an operator weighing two of them is weighing one thing. Zero is
+   * stated, not left off, because a window that lost nothing is an answer too and an absent figure cannot
    * tell it from a reader that never looked. What this member is not: a counted part is a name the listing
    * gave and the read could not open, which says nothing about whether a retention duty was met, and no
    * clause of it is a claim that anything was erased, on schedule or at all.
@@ -590,8 +591,8 @@ function* recordsIn(text: string): Generator<AccessRecord> {
  * the live log about the same file. A part the read refuses is raised, not skipped: a count that walked past
  * a part it could not open would report fewer records retained than the volume holds, and "nothing was
  * retained" and "the retention is unreadable" are different answers to a compliance question. A part the read
- * forgives is counted instead, so the shorter figure arrives with the number of parts it was shortened by and
- * an operator can tell a sweep that ran from a day that held nothing.
+ * forgives is counted instead, so the shorter `count` arrives with the `partsGone` this walk states beside it
+ * and an operator reading the `window()` answer can tell a sweep that ran from a day that held nothing.
  */
 async function windowOverParts(
   dir: string,
