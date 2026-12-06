@@ -1583,21 +1583,26 @@ a quiet interval pays the opening it has always paid.
 **What one served record costs.** The walk row above is counted on the filler frames its own baseline states, and
 this build declines a record written that way: the walk reaches its payload, finds no document it can open, and
 hands the caller a refusal naming the record instead of a claim beside it. So that row is the cost of reaching
-20,000 records, and no claim is priced in it. What one served claim costs per record turns on which arm the walk
-reads the record's disclosure pair from: 3.41 to 5.64 us per record served where the sidecar header states the
-pair the sealing read off every record beneath it, and 36.08 to 51.06 us per record served through each record's
-own payload where this opening holds no such pair. Both ranges are counted on the compiled store of `629a74c`,
-and neither travels with a later merge, for the reason the table above gives. A header stating none leads to that
-second arm, and so does a resumed header whose records past its checkpoint disclose a pair it does not name, an
-append that discloses a pair the index does not state, and every record of a reading that declines the index.
-Their baseline is not the one above: one Windows host, one Node 26 process at a time with no second runtime
-process live across any series, calls issued serially, and 20,000 signed receipts of 686 bytes carrying a
-48-character minted id, each one the document section 3 lays out and each disclosing the same pair. The ends of
-the first range are the two openings that hold a sealed header, the low the one that resumes the seal a previous
-opening wrote and the high the one that derives the index and seals it; the ends of the second are the two
-openings that hold none, the low the reading that declines the index and the high the opening that appended the
-records it then walked. Even the least favourable pairing of the two arms, the cheapest payload reading against
-the dearest sealed reading, costs 6.4 times as much for one record. Neither range spans two routes, and neither
+20,000 records, and no claim is priced in it. On the compiled store of `629a74c` that same walk over the same
+frames reads 12.13 to 14.26 us per record reached, and of the 20,000 records it reaches it serves none: every one
+is answered `MALFORMED_CBOR`, the refusal this build files for a payload it cannot open. What one served claim
+costs per record turns on which arm the walk reads the record's disclosure pair from: 3.26 to 4.57 us per record
+served where the sidecar header states the pair the sealing read off every record beneath it, and 43.82 to 53.23
+us per record served through each record's own payload where this opening holds no such pair. All three ranges
+are counted on the compiled store of `629a74c`, and none of them travels with a later merge, for the reason the
+table above gives. A header stating none leads to that second arm, and so does a resumed header whose records past
+its checkpoint disclose a pair it does not name, an append that discloses a pair the index does not state, and
+every record of a reading that declines the index. Their baseline is not the one above: one Windows host, one
+Node 26 process at a time with no second runtime process live at either end of any series or after any reading,
+calls issued serially, and 20,000 records in the volume each reading walks. The two served ranges were taken on
+signed receipts of 686 bytes carrying a 48-character minted id, each one the document section 3 lays out and each
+disclosing the same pair; the reached range was taken on frames of 191 bytes carrying that id width and a 64-byte
+payload, the synthetic record the baseline above states. Each range is the narrowest and the widest reading kept
+on its arm, eleven readings to each of the two openings it covers after a dropped warm-up. Within the first of
+the served ranges those openings separate, all eleven readings of the opening that derives the index and seals it
+sitting above all eleven of the one that resumes it; within the second they interleave, so neither of its ends
+names an opening. Even the least favourable pairing of the two served arms, the cheapest payload reading against
+the dearest sealed reading, costs 9.6 times as much for one record. Neither range spans two routes, and neither
 is a production figure. A run whose records disclose more than one pair ends on the second arm whatever its index
 said before the rotation, because a header may only state what every record beneath it states.
 
