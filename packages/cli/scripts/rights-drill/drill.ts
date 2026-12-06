@@ -194,7 +194,7 @@ function tally(settled: readonly LegOutcome[]): { legs: number; exercised: numbe
  */
 function storeState(root: string, kept: boolean, stranded: string | null): string {
   if (kept) return root;
-  return stranded === null ? `${root} (removed at the end of the run)` : `${root} (LEFT ON THE VOLUME: ${stranded})`;
+  return stranded === null ? `${root} (removed at the end of the run)` : `${root} (left on the volume: ${stranded})`;
 }
 
 function column(value: string, width: number): string {

@@ -271,7 +271,7 @@ describe('the rights exercise drill', () => {
     try {
       // The first of the record's three store states: an operator who asked to keep the volume is told so by
       // the bare path, with no clause about a removal this run was told not to attempt.
-      expect(record.store, JSON.stringify(record)).not.toMatch(/removed at the end of the run|LEFT ON THE VOLUME/u);
+      expect(record.store, JSON.stringify(record)).not.toMatch(/removed at the end of the run|left on the volume/u);
       const dir = join(record.store, 'leg2');
       const markerName = readdirSync(dir).find((name) => name.startsWith('scrub-'));
       expect(markerName).toBeDefined();
@@ -562,7 +562,7 @@ describe('the rights exercise drill', () => {
       // The record is filed after the hand-back has settled, so beside a directory that is demonstrably still
       // on the volume it states the refusal the file system gave rather than the removal the run meant. The
       // evidence and the host agree, and the exit status answers the same fact the member now carries.
-      expect(record.store, JSON.stringify(record)).toBe(`${String(store)} (LEFT ON THE VOLUME: EBUSY resource busy or locked, rmSync)`);
+      expect(record.store, JSON.stringify(record)).toBe(`${String(store)} (left on the volume: EBUSY resource busy or locked, rmSync)`);
       expect(existsSync(store ?? ''), 'the store was removed after all, so nothing here was stranded').toBe(true);
       expect(stderr, `${stdout}\n${stderr}`).toContain(`store left on the volume: the run could not remove ${String(store)}`);
       expect(stderr).toContain('EBUSY');
