@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { releaseVolumes } from './support/volume-release.js';
 
 /**
  * Which volumes the gateway suites take out of the temporary root, and where each one is promised back.
@@ -18,6 +19,10 @@ import { describe, expect, it } from 'vitest';
  * `afterAll` or a module-scope variable a hook empties, which is why they are not in the registry tables. A
  * drawing that belongs to neither group is a directory nobody promised back, and the last case is the one
  * that says so.
+ *
+ * The four cases above read sources, so they can say a registration line exists and cannot say what becomes of
+ * a name the file system refused. The describe at the foot of this file is the one case that runs the helper
+ * instead of reading it, and it is here for that refusal.
  */
 
 const TEST_DIR = fileURLToPath(new URL('./', import.meta.url));
@@ -175,5 +180,74 @@ describe('the volumes the gateway suites take out of the temporary root', () => 
       if (!promised) unread.push(`${file}:${prefix}`);
     }
     expect(unread).toEqual([]);
+  });
+});
+
+/**
+ * What the injected removal was asked for, in the order it was asked, and which of those names it refuses.
+ *
+ * `eff520b` cut the two options that let a caller hand the helper its own removal and its own report, so the
+ * only way left to the refusal branch is the one these suites already use wherever a file system has to
+ * misbehave on purpose: replace `rm` in `node:fs/promises` for this file alone, and give the helper names
+ * instead of directories. Nothing in this describe reaches the temporary root, which is why the directory
+ * counts elsewhere on this branch stay the only instrument measuring what a real host gives back, and why a
+ * case here cannot move one of them.
+ */
+const handBack = vi.hoisted(() => ({ refuses: [] as string[], asks: [] as string[] }));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const rm: typeof actual.rm = async (path, options) => {
+    const name = String(path);
+    handBack.asks.push(name);
+    if (handBack.refuses.includes(name)) {
+      throw Object.assign(new Error('resource busy or locked, rm'), { code: 'EBUSY' });
+    }
+    return actual.rm(path, options);
+  };
+  return { ...actual, rm };
+});
+
+/** The sentence the helper owes a stranded volume, as its own file writes it. */
+const ACCOUNT = 'volumes left on the root:';
+
+describe('the hand-back over a name the volume refused to give up', () => {
+  afterEach(() => {
+    handBack.refuses = [];
+    handBack.asks = [];
+  });
+
+  it('attempts every name it was given, keeps the refused one registered, and prints it', async () => {
+    const gave = 'ashaveri-registration-gave';
+    const stayed = 'ashaveri-registration-stayed';
+    const registry = [gave, stayed];
+    handBack.refuses = [stayed];
+    // Spied rather than replaced, so the run's own output keeps flowing and the line this case reads is the
+    // line a reader of a red suite would have seen anyway.
+    const spy = vi.spyOn(process.stderr, 'write');
+    try {
+      await releaseVolumes(registry);
+      const named = () => spy.mock.calls.map((call) => String(call[0])).filter((one) => one.includes(ACCOUNT)).join('');
+      const first = named();
+
+      // One refusal does not cost the rest of the batch: both names were asked, in the order the registry
+      // held them, and the one that went was not put back.
+      expect(handBack.asks).toEqual([gave, stayed]);
+      // What stayed goes back where a hook reads it, so the registry is never quieter than the volume.
+      expect(registry).toEqual([stayed]);
+      expect(first).toContain(`${ACCOUNT} ${stayed} (EBUSY resource busy or locked, rm)`);
+      expect(first, `the stranded account named the volume that came back: ${first}`).not.toContain(gave);
+
+      // The account the cut left behind is the printed line, so a strand that printed nothing would be
+      // invisible to every reader but the root itself.
+      handBack.asks = [];
+      handBack.refuses = [];
+      await releaseVolumes(registry);
+      expect(handBack.asks, 'a name pushed back onto the registry was never attempted again').toEqual([stayed]);
+      expect(registry, 'the second drain did not empty the registry it had promised to try again').toEqual([]);
+      expect(named(), 'a drain that gave everything back announced a strand of its own').toBe(first);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
