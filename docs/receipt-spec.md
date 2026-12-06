@@ -1599,12 +1599,12 @@ walks. The two served ranges were taken on signed receipts of 686 bytes carrying
 one the document section 3 lays out and each disclosing the same pair; the reached range was taken on frames of
 191 bytes carrying that id width and a 64-byte payload, the synthetic record the baseline above states. Each
 range is the narrowest and the widest reading kept in one pass of twenty readings on each of the two openings
-its route covers, the first of each dropped as warm-up, so nineteen readings stand behind every band; a band is
-the spread of both openings, so no end of one is an opening's own figure and none names the opening it came
-from. Even the least favourable pairing of the two served routes, the cheapest payload reading against the
-dearest sealed reading, costs 7.0 times as much for one record. No range above spans two routes, and none of
-them is a production figure. A run whose records disclose more than one pair ends on the second route whatever
-its index said before the rotation, because a header may only state what every record beneath it states.
+its route covers, nineteen kept after the first of each is dropped as warm-up; a band is the spread of both
+openings, so no end of one is an opening's own figure and none names the opening it came from. Even the
+least favourable pairing of the two served routes, the cheapest payload reading against the dearest sealed
+reading, costs 7.0 times as much for one record. No range above spans two routes, and none of them is a
+production figure. A run whose records disclose more than one pair ends on the second route whatever its
+index said before the rotation, because a header may only state what every record beneath it states.
 
 A frame reads, field by field:
 
