@@ -396,7 +396,7 @@
       "imageBase64Url": "AAAAuwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABpnpMAADA1NDY5ODBmYWFkODY4YTBhODA5NzZjNmNkZTQ0ZDVmYTAzYTcwNTIxMjliMzc0MGb4zmk1EtPUtswv5ZGTv6vT63qNWxtUIE2CPIS-7mI-z-4WB3F3OILt8a7oQEEELo0TscLq7aBXd2Qe5wW4qB-X4Fr5p-SMLo4PrnXw8vydHLXBQ2eKO_jkOiNn5KHLOMYAAAC_AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGmekwAAMGFhMTA5MDUzMzg0YTg0NTczNGM0ZDVhMmE4MGY0N2Q3ZThlMTdhNWNkN2RiNjM5ZQAAASyemMXNCDWITWEhImvm609T04sZFiWnBsvSuo01d8acgJ49YiO8LRON7O_MvW6ityyEViONCaRl7ZfV3qQopEy07c35QjhKA0o4GGemEWEZLHTet6xJNNH2yKXHH1R3NmI",
       "imageByteLength": 386,
       "code": "STORE_RECEIPT_KIND_MISMATCH",
-      "message": "STORE_RECEIPT_KIND_MISMATCH: receipt store refuses record aa109053384a845734c4d5a2a80f47d7e8e17a5cd7db639e at byte 191: it is the bounded kind, stating a 300 second period ahead of its receipt bytes, and this store writes the receipt kind, which states no period. A store's log holds receipt records of one kind, because what the deployment keeps has to be readable off the file it keeps it in; trim records are the store's own bookkeeping and are not one of the two kinds"
+      "message": "STORE_RECEIPT_KIND_MISMATCH: receipt store refuses record aa109053384a845734c4d5a2a80f47d7e8e17a5cd7db639e at byte 191: it is the bounded kind, stating a 300 second period ahead of its receipt bytes, and the reading was made under the receipt kind, which states no period. A store's log holds receipt records of one kind, because what the deployment keeps has to be readable off the file it keeps it in; trim records are the store's own bookkeeping and are not one of the two kinds"
     },
     {
       "name": "receipt-log-opened-as-bounded",
@@ -412,7 +412,7 @@
         "boundSeconds": 300
       },
       "code": "STORE_RECEIPT_KIND_MISMATCH",
-      "message": "STORE_RECEIPT_KIND_MISMATCH: receipt store refuses record 7ac7a987d58fd4694bc11cb2f4bc1d999ee57e2ae5740bc3 at byte 0: it is the receipt kind, which states no period, and this store writes the bounded kind, stating a 300 second period ahead of its receipt bytes. A store's log holds receipt records of one kind, because what the deployment keeps has to be readable off the file it keeps it in; trim records are the store's own bookkeeping and are not one of the two kinds"
+      "message": "STORE_RECEIPT_KIND_MISMATCH: receipt store refuses record 7ac7a987d58fd4694bc11cb2f4bc1d999ee57e2ae5740bc3 at byte 0: it is the receipt kind, which states no period, and the reading was made under the bounded kind, stating a 300 second period ahead of its receipt bytes. A store's log holds receipt records of one kind, because what the deployment keeps has to be readable off the file it keeps it in; trim records are the store's own bookkeeping and are not one of the two kinds"
     }
   ]
 }

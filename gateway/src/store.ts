@@ -1550,10 +1550,11 @@ function chainStateOf(state: StoreState): ChainState {
  * wrong offset.
  */
 function parseRecords(bytes: Buffer, base: number, scan: Scan, entries: CheckpointEntry[] | null): void {
-  // The kind this walk was made under, settled once: it does not change record to record, and the
-  // refusal below reads a record's kind against it rather than against whatever the scan has met.
-  const writes = receiptKindByte(scan.receiptKind);
-  const writesSentence = configuredKindSentence(scan.receiptKind);
+  // The byte of the kind the reading was made under, settled once: it does not change record to
+  // record, and the refusal below reads a record's kind against it rather than against whatever the
+  // scan has met.
+  const readingKindByte = receiptKindByte(scan.receiptKind);
+  const readingSentence = configuredKindSentence(scan.receiptKind);
   let at = 0;
   while (at + FRAME_LEN_BYTES <= bytes.length) {
     const position = base + at;
@@ -1621,12 +1622,12 @@ function parseRecords(bytes: Buffer, base: number, scan: Scan, entries: Checkpoi
       // under is not a record whose predecessor anything can interpret, and an operator told the file is
       // broken when the file belongs to a different kind of store would go looking for an edit that
       // never happened.
-      if (kind !== writes) {
+      if (kind !== readingKindByte) {
         throw new StoreError(
           'STORE_RECEIPT_KIND_MISMATCH',
           `receipt store refuses record ${id} at byte ${position}: it is ` +
             `${kindSentence(kind, kind === KIND_RECEIPT_BOUNDED ? bytes.readUInt32BE(payloadStart) : null)}, ` +
-            `and this store writes ${writesSentence}. A store's log holds receipt records of one kind, ` +
+            `and the reading was made under ${readingSentence}. A store's log holds receipt records of one kind, ` +
             `because what the deployment keeps has to be readable off the file it keeps it in; trim ` +
             `records are the store's own bookkeeping and are not one of the two kinds`,
         );
