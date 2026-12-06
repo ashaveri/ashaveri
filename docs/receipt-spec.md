@@ -1584,16 +1584,20 @@ a quiet interval pays the opening it has always paid.
 this build declines a record written that way: the walk reaches its payload, finds no document it can open, and
 hands the caller a refusal naming the record instead of a claim beside it. So that row is the cost of reaching
 20,000 records, and no claim is priced in it. What one served claim costs per record turns on which arm the walk
-reads the record's disclosure pair from: 3.84 to 5.12 us per record served where the sidecar header states the
-pair the sealing read off every record beneath it, and 45.47 to 53.67 us per record served through each record's
-own payload where this opening holds no such pair. A header stating none leads to that second arm, and so does a
-resumed header whose records past its checkpoint disclose a pair it does not name, an append that discloses a pair
-the index does not state, and every record of a reading that declines the index. Those two figures carry their own
-baseline, which is not the one above: one Windows host, one Node 26 process, calls issued serially, nothing else
-on the volume, and 20,000 signed receipts of 659 bytes carrying a 48-character minted id, each one the document
-section 3 lays out and each disclosing the same pair. The ends of the first range are the two openings that hold
-a sealed header, one that derives the index and seals it and one that resumes the seal a previous opening wrote;
-the ends of the second are two readings of one walk over one volume. Neither range spans two routes, and neither
+reads the record's disclosure pair from: 3.41 to 5.64 us per record served where the sidecar header states the
+pair the sealing read off every record beneath it, and 36.08 to 51.06 us per record served through each record's
+own payload where this opening holds no such pair. Both ranges are counted on the compiled store of `97601f5`,
+and neither travels with a later merge, for the reason the table above gives. A header stating none leads to that
+second arm, and so does a resumed header whose records past its checkpoint disclose a pair it does not name, an
+append that discloses a pair the index does not state, and every record of a reading that declines the index.
+Their baseline is not the one above: one Windows host, one Node 26 process at a time with no second runtime
+process live across any series, calls issued serially, and 20,000 signed receipts of 686 bytes carrying a
+48-character minted id, each one the document section 3 lays out and each disclosing the same pair. The ends of
+the first range are the two openings that hold a sealed header, the low the one that resumes the seal a previous
+opening wrote and the high the one that derives the index and seals it; the ends of the second are the two
+openings that hold none, the low the reading that declines the index and the high the opening that appended the
+records it then walked. Even the least favourable pairing of the two arms, the cheapest payload reading against
+the dearest sealed reading, costs 6.4 times as much for one record. Neither range spans two routes, and neither
 is a production figure. A run whose records disclose more than one pair ends on the second arm whatever its index
 said before the rotation, because a header may only state what every record beneath it states.
 

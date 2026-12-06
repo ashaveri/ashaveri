@@ -111,12 +111,12 @@ sealing read off every record beneath it, the walk takes that pair once for the 
 to find it, and where the opening holds no pair for the run it decodes every record it serves. The second arm is
 not only a header stating none: a resumed header the records filed past its checkpoint no longer agree with
 takes it, an append that disclosed a pair the index does not state takes it, and every record of a reading that
-declines the index takes it. The served figures are a signed record's and carry a baseline of their own, stated
-beside them in section 5.2 of [receipt-spec.md](receipt-spec.md), which also carries the filler-frame set above
-against the two trees it compares. `--receipts-per-query` decides how many records one batch of either walk
-carries. With thirty-two callers in flight inside that one process the store answers 18,867 appends a second at
-a 1.54 ms median, so at concurrency the ceiling sits on what the volume can hold and on the walk over its bytes
-rather than on the write path.
+declines the index takes it. The served figures are a signed record's, counted on the compiled store of the tree
+named beside them in section 5.2 of [receipt-spec.md](receipt-spec.md), which states their baseline and carries
+the filler-frame set above against the two trees it compares. `--receipts-per-query` decides how many records one
+batch of either walk carries. With thirty-two callers in flight inside that one process the store answers 18,867
+appends a second at a 1.54 ms median, so at concurrency the ceiling sits on what the volume can hold and on the
+walk over its bytes rather than on the write path.
 
 ## 2. Shipped defaults named in source
 
