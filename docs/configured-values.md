@@ -95,23 +95,28 @@ number in these tables moves, and a pairing that `--receipts-days` or `--access-
 beside an active hold with the identical sentence. The doors a hold reaches, and what each keeps, are section
 8.2 of [access-control.md](access-control.md).
 
-The two receipt bounds are counts, and each has a measured cost beside it on this store's compiled output. The
-baseline is part of every number in this paragraph that states one: one Windows host, one Node 24 process, calls
-issued serially, nothing else on the volume, and frames of 191 bytes carrying a 48-character minted id and a
-64-byte payload, which is a synthetic record rather than a signed receipt. With retention configured an append
-costs 1.326 ms against 20,000 receipts retained and 1.947 ms against 100,200, so the size of the set
-`--receipts-keep` bounds is not what an append's cost is a function of. A walk over 20,000 of those frames reads
-5.11 us per record reached, which is a cost of the framing and not of a claim: a payload written that way is one
-this build declines, so the figure states what reaching a record costs and never what serving one costs. What a
-served record costs is decided by the arm a walk reads its disclosure pair from, and the two arms are an order of
-magnitude apart on one volume: a sidecar header stating the pair the sealing read off every record beneath it
-costs the walk one field read per record, and a header stating none costs one decode per record. The served
-figures are a signed record's and carry a baseline of their own, stated beside them in section 5.2 of
-[receipt-spec.md](receipt-spec.md), which also carries the filler-frame set above against the two trees it
-compares. `--receipts-per-query` decides how many records one batch of either walk carries. With thirty-two
-callers in flight inside that one process the store answers 18,867 appends a second at a 1.54 ms median, so at
-concurrency the ceiling sits on what the volume can hold and on the walk over its bytes rather than on the write
-path.
+The two receipt bounds are counts, and each has a measured cost beside it, counted on the compiled store of a
+tree named in section 5.2 of [receipt-spec.md](receipt-spec.md) rather than on this one's: every figure in this
+paragraph is that section's `83416d7` column, and what a later build costs is what its own measurement says. The
+baseline travels with those figures: one Windows host, one Node 24 process, calls issued serially, nothing else
+on the volume, and frames of 191 bytes carrying a 48-character minted id and a 64-byte payload, which is a
+synthetic record rather than a signed receipt. With retention configured an append costs 1.326 ms against 20,000
+receipts retained and 1.947 ms against 100,200, so the size of the set `--receipts-keep` bounds is not what an
+append's cost is a function of. A walk over 20,000 of those frames reads 5.11 us per record reached, and it was
+also the price of serving one on the tree it was counted on, because that walk opened no record's payload and
+stated each claim from the source its own opening held. This build reads a payload written that way and declines
+it, so the figure states what reaching a record costs and prices no served record here. What one served record
+costs turns on the arm the walk reads its disclosure pair from: where the sidecar header states the pair the
+sealing read off every record beneath it, the walk takes that pair once for the whole run and opens none of them
+to find it, and where the opening holds no pair for the run it decodes every record it serves. The second arm is
+not only a header stating none: a resumed header the records filed past its checkpoint no longer agree with
+takes it, an append that disclosed a pair the index does not state takes it, and every record of a reading that
+declines the index takes it. The served figures are a signed record's and carry a baseline of their own, stated
+beside them in section 5.2 of [receipt-spec.md](receipt-spec.md), which also carries the filler-frame set above
+against the two trees it compares. `--receipts-per-query` decides how many records one batch of either walk
+carries. With thirty-two callers in flight inside that one process the store answers 18,867 appends a second at
+a 1.54 ms median, so at concurrency the ceiling sits on what the volume can hold and on the walk over its bytes
+rather than on the write path.
 
 ## 2. Shipped defaults named in source
 
