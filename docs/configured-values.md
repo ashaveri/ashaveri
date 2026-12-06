@@ -103,16 +103,17 @@ in that section rather than measured here: one Windows host, one Node 24 process
 else on the volume, and frames of 191 bytes carrying a 48-character minted id and a 64-byte payload, which is a
 synthetic record rather than a signed receipt. With retention configured an append costs 1.326 ms against 20,000
 receipts retained and 1.947 ms against 100,200, so the size of the set `--receipts-keep` bounds is not what an
-append's cost is a function of. A walk over 20,000 of those frames on the compiled store of `629a74c` reads 12.13
-to 14.26 us per record reached, and it reaches every one of them and serves none, because this build reads a
-payload written that way and declines it: the figure prices reaching a record and prices no served claim here.
-On the tree the table names, that same walk served every record it reached, so its figure was then the price of
-both. What one served record costs turns on the arm the walk reads its disclosure pair from: where the sidecar
-header states the pair the sealing read off every record beneath it, the walk takes that pair once for the whole
-run and opens none of them to find it, and where the opening holds no pair for the run it decodes every record it
-serves. The second arm is not only a header stating none: a resumed header the records filed past its checkpoint
-no longer agree with takes it, an append that disclosed a pair the index does not state takes it, and every record
-of a reading that declines the index takes it. The served ranges are a signed record's, and all three per-record
+append's cost is a function of. A walk over 20,000 of those frames on the compiled store of `629a74c` reads
+12.01 to 18.14 us per record reached, and it reaches every one of them and serves none, because this build
+reads a payload written that way and declines it: the figure prices reaching a record and prices no served
+claim here. On the tree the table names, that same walk served every record it reached, so its figure was then
+the price of both. What one served record costs turns on the route the walk reads its disclosure pair from:
+where the sidecar header states the pair the sealing read off every record beneath it, the walk takes that pair
+once for the whole run and opens none of them to find it, and where the opening holds no pair for the run it
+decodes every record it serves. The second route is not only a header stating none: a resumed header the
+records filed past its checkpoint no longer agree with takes it, an append that disclosed a pair the index does
+not state takes it, and every record of a reading that declines the index takes it. The served ranges are a
+signed record's, and all three per-record
 ranges are counted on the compiled store of the tree named beside them in section 5.2 of
 [receipt-spec.md](receipt-spec.md), which states their baseline and carries the filler-frame set against the two
 trees it compares. `--receipts-per-query` decides how many records one batch of either walk carries. With
