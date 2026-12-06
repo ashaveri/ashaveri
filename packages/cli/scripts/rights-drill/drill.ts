@@ -41,11 +41,14 @@ import {
  * identity is a person's.
  *
  * The run hands that store back whatever its legs reported, and it files its record only once the hand-back has
- * settled, so the member that names the store states what happened to it: kept where the operator asked for
- * that, removed where the volume answered, and left on the volume with the code and the message where it did
- * not. A store the volume will not give back is a failure of the run rather than a footnote: printed on
- * stderr, named as the verdict on the screen, written into the record, and answered with a non-zero exit,
- * because evidence filed over a store nobody can re-take is not evidence.
+ * settled, so where a record is filed at all the member naming the store states what became of it: kept where the
+ * operator asked for that, removed where the volume answered, and left on the volume with the code and the message
+ * where it did not. A store the volume will not give back is a failure of the run rather than a footnote, and three
+ * channels carry it whatever else the run managed to write: the line on stderr naming the path with its code and
+ * message, the verdict restated on the screen, and a non-zero exit. The record is the fourth channel and a
+ * conditional one, because the very run that strands a store may be failing for the reason that no record could be
+ * filed, and then the screen says that in place of the file. Evidence filed over a store nobody can re-take is not
+ * evidence, and where even the filing fails the run's own output is the record of both facts.
  */
 
 /** What this run expects to be true of each leg, so a verdict that moved is a failure it reports. */

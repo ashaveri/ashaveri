@@ -4,12 +4,17 @@ import { rm } from 'node:fs/promises';
  * The registered hand-back of a volume a suite drew.
  *
  * A file registers each volume it draws the moment that volume exists, so a case that throws before its own
- * removal still gives the directory back. One removal answering `EBUSY` or `EPERM`, which is what a Windows run
- * produces when a handle is held a moment too long, must then not cost the rest of the batch: the sweep here
- * attempts every name it was given, collects the ones that stayed, and pushes those back onto the registry, so a
- * file that hands the hook again gets another attempt at them. A file whose drain runs once gives no such
+ * removal still gives the directory back. One removal answering `EBUSY` or `EPERM` must then not cost the
+ * rest of the batch: the sweep here attempts every name it was given, collects the ones that stayed, and
+ * pushes those back onto the registry, so a file that hands the hook again gets another attempt at them. A
+ * file whose drain runs once gives no such
  * chance, which is why what stays is printed on every call: a stranded volume is named on the run's own output
  * rather than turned into a failure of a case that passed, and that line is then the whole account of it.
+ *
+ * Those two codes are named as they were met rather than as a mechanism. A gateway run on this host logged an
+ * `EPERM` against a file inside a volume it had drawn and went on to pass, and a handle the platform had not
+ * finished closing is the likeliest reading of that; nothing here timed how long one holds, so the cause is
+ * carried as likely and the line is printed for whichever it turns out to be.
  */
 
 /** A volume the file system would not give up, and the reason it gave. */
