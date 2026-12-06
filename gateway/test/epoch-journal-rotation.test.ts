@@ -172,13 +172,16 @@ async function write(dir: string, name: string, data: string | Buffer): Promise<
  *
  * A second boot over the same `dir` is the rotation: the successor opens the same `receipts.log`, reads the
  * same journal, and appends its own entry to it. Every case calls this and so owns every byte it publishes.
+ *
+ * The ground goes onto the registry before this function waits for anything, because the hook below is what
+ * hands the directory back and a case that failed on the way into the volume would otherwise leave it.
  */
 async function rehearse(): Promise<Rehearsal> {
   const dir = await mkdtemp(join(tmpdir(), 'ashaveri-epoch-journal-rotation-'));
-  const volume = join(dir, 'volume');
-  await mkdir(volume);
   const ground: Ground = { dir, booted: [] };
   tilled.push(ground);
+  const volume = join(dir, 'volume');
+  await mkdir(volume);
 
   async function boot(key: SigningKey, epoch: number, opened: number, record: boolean): Promise<Booted> {
     const store = await openFileReceiptStore({ dir: volume });

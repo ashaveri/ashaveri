@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +19,7 @@ import {
   type CredentialRecord,
 } from '../src/access.js';
 import type { TimeSource } from '../src/store.js';
+import { releaseVolumes } from './support/volume-release.js';
 
 /**
  * The code and the HTTP status a call refuses with, as one pair, so a refusal that carries
@@ -226,9 +227,28 @@ describe('credential file round trip', () => {
   });
 });
 
+/** The volumes this file drew, held from the moment each one exists rather than at the end of a case. */
+const swept: string[] = [];
+
+afterEach(async () => {
+  await releaseVolumes(swept);
+});
+
+/**
+ * One temporary volume, registered the instant it exists. A case that throws before its own `rm` still hands
+ * the directory back here, so nothing this file draws survives a red run of it: measured by forcing every case
+ * that draws through this helper to fail at the first statement after the registration, which added no name to
+ * the temporary root. The claim is about this file, since other files draw volumes this hook never sees.
+ */
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'ashaveri-creds-'));
+  swept.push(dir);
+  return dir;
+}
+
 describe('loadCredentialFile', () => {
   it('reads from disk and reports the file it refused', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ashaveri-creds-'));
+    const dir = await tempDir();
     const path = join(dir, 'credentials.json');
     await writeFile(path, VALID, 'utf8');
     const loaded = await loadCredentialFile(path);
@@ -246,7 +266,7 @@ describe('loadCredentialFile', () => {
   // message: the message already opens with the sentence the constructor prefixes, and writing the
   // path in front of that printed the same clause twice.
   it('names the file on the detail and the clause once in the message', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ashaveri-creds-'));
+    const dir = await tempDir();
     const path = join(dir, 'credentials.json');
     await writeFile(path, '{"version":2,"credentials":[]}', 'utf8');
     const refusal = await loadCredentialFile(path).catch((error: unknown) => error);

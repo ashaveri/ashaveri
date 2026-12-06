@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +28,7 @@ import {
   type CredentialRecord,
   type Scope,
 } from '../src/access.js';
+import { releaseVolumes } from './support/volume-release.js';
 
 const KEY_SEED = new Uint8Array(32).fill(3);
 const NOW = 1_772_000_000;
@@ -656,6 +657,13 @@ describe('the shape of a record, checked where records enter', () => {
 });
 
 describe('a store that reads its credential file from disk', () => {
+  /** The volumes this block drew, held from the moment each one exists rather than at the end of a case. */
+  const swept: string[] = [];
+
+  afterEach(async () => {
+    await releaseVolumes(swept);
+  });
+
   const dirOf = async (): Promise<{
     dir: string;
     path: string;
@@ -663,6 +671,7 @@ describe('a store that reads its credential file from disk', () => {
     file: (records: CredentialRecord[]) => string;
   }> => {
     const dir = await mkdtemp(join(tmpdir(), 'ashaveri-admission-'));
+    swept.push(dir);
     const path = join(dir, 'credentials.json');
     let tick = 1_772_000_000_000;
     const write = async (text: string): Promise<void> => {

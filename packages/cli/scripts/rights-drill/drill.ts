@@ -39,6 +39,16 @@ import {
  * so a run that was not told where to file it refuses: a path the platform chose would be a path the
  * platform is free to clean. Nothing the run builds for itself is written inside the repository, and no
  * identity is a person's.
+ *
+ * The run hands that store back whatever its legs reported, and it files its record only once the hand-back has
+ * settled, so where a record is filed at all the member naming the store states what became of it: kept where the
+ * operator asked for that, removed where the volume answered, and left on the volume with the code and the message
+ * where it did not. A store the volume will not give back is a failure of the run rather than a footnote, and three
+ * channels carry it whatever else the run managed to write: the line on stderr naming the path with its code and
+ * message, the verdict restated on the screen, and a non-zero exit. The record is the fourth channel and a
+ * conditional one, because the very run that strands a store may be failing for the reason that no record could be
+ * filed, and then the screen says that in place of the file. Evidence filed over a store nobody can re-take is not
+ * evidence, and where even the filing fails the run's own output is the record of both facts.
  */
 
 /** What this run expects to be true of each leg, so a verdict that moved is a failure it reports. */
@@ -110,6 +120,27 @@ const say = (text: string): void => {
   process.stdout.write(`${text}\n`);
 };
 
+/** An errno and its message as one phrase, so a failure names itself the way the screen shows it. */
+const faultOf = (error: unknown): string => {
+  const code = typeof error === 'object' && error !== null && 'code' in error ? `${String(error.code)} ` : '';
+  return `${code}${error instanceof Error ? error.message : String(error)}`;
+};
+
+/**
+ * How the run gives its store back.
+ *
+ * `RELEASE_ATTEMPTS` is the number of asks, not of retries, because a removal that answers `force: true` for a
+ * directory already gone is a success: what is being waited out is a handle the platform has not finished
+ * closing. How long that takes to let go is not measured anywhere here, so the count and the wait are this
+ * command's judgement rather than a figure a run produced: few asks, a short timer between them, and a store
+ * that never comes back is called stranded after them. The wait is a timer rather than a spin, so a run on a
+ * loaded runner costs a child nothing it would not have spent anyway.
+ */
+const RELEASE_ATTEMPTS = 3;
+const RELEASE_WAIT_MS = 150;
+
+const wait = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms); });
+
 /**
  * The pause an operator asked for, and only where an operator is present.
  *
@@ -137,6 +168,36 @@ function verdictOf(leg: LegOutcome, expected: boolean): Verdict {
   const passed = leg.checks.every((one) => one.passed);
   if (!passed) return 'NOT EXERCISED';
   return expected ? 'EXERCISED' : 'NOT BUILT';
+}
+
+/** Each leg as this run expected to find it: what the table shows and the record files. */
+function verdicted(legs: readonly LegOutcome[]): LegOutcome[] {
+  return legs.map((leg) => ({ ...leg, verdict: verdictOf(leg, (LEGS.find((one) => one.leg === leg.leg) ?? { built: leg.built }).built) }));
+}
+
+/** What a set of judged legs adds up to, spelled the way the record's `counts` member spells it. */
+function tally(settled: readonly LegOutcome[]): { legs: number; exercised: number; not_built: number; failed: number; checks: number; checks_failed: number } {
+  return {
+    legs: settled.length,
+    exercised: settled.filter((one) => one.verdict === 'EXERCISED').length,
+    not_built: settled.filter((one) => one.verdict === 'NOT BUILT').length,
+    failed: settled.filter((one) => one.verdict === 'NOT EXERCISED').length,
+    checks: settled.reduce((sum, one) => sum + one.checks.length, 0),
+    checks_failed: settled.reduce((sum, one) => sum + one.checks.filter((each) => !each.passed).length, 0),
+  };
+}
+
+/**
+ * The record's `store` member, in whichever of its three states this run reached.
+ *
+ * Kept, because an operator asked for the volume; removed, because the hand-back answered; or left on the
+ * volume beside the code and the message the file system gave. Nothing here predicts: the run writes the
+ * record after the asks are spent, so the member is a report of what happened rather than a promise of what
+ * was meant, which is the whole reason a reader can trust the file without the screen beside it.
+ */
+function storeState(root: string, kept: boolean, stranded: string | null): string {
+  if (kept) return root;
+  return stranded === null ? `${root} (removed at the end of the run)` : `${root} (left on the volume: ${stranded})`;
 }
 
 function column(value: string, width: number): string {
@@ -203,88 +264,136 @@ async function main(argv: readonly string[]): Promise<number> {
   const here = fileURLToPath(new URL('.', import.meta.url));
   const cli = resolve(here, '../../dist/cli.js');
   const root = await mkdtemp(join(tmpdir(), 'ashaveri-rights-drill-'));
+  // The store belongs to the run rather than to its verdict. Two questions decide the exit status: did every
+  // leg report what the code did, and did the run get its volume back. A leg, the table or the record path
+  // that throws still reaches the hand-back and the filing in the `finally` below, so nothing an operator
+  // reads as a clean run rests on a volume nobody accounted for, and no filed record can state an act the run
+  // had not yet attempted.
   const startedAt = new Date();
   const warnings: { code: string; message: string }[] = [];
+  const legs: LegOutcome[] = [];
+  let finishedAt: Date | null = null;
+  let verdict = 1;
+  let stranded: string | null = null;
+  let unfilable: string | null = null;
   process.on('warning', (warning) => {
     warnings.push({ code: 'code' in warning ? String(warning.code) : warning.name, message: warning.message });
   });
-  const run: Run = {
-    dir(name: string): string {
-      const dir = join(root, name);
-      mkdirSync(dir, { recursive: true });
-      return dir;
-    },
-    shipped(args: readonly string[]): Promise<ChildResult> {
-      return shipped(cli, args);
-    },
-  };
+  try {
+    const run: Run = {
+      dir(name: string): string {
+        const dir = join(root, name);
+        mkdirSync(dir, { recursive: true });
+        return dir;
+      },
+      shipped(args: readonly string[]): Promise<ChildResult> {
+        return shipped(cli, args);
+      },
+    };
 
-  say(`rights exercise drill, synthetic identities only, started ${startedAt.toISOString()}`);
-  say(`${hostLine()}`);
-  say(`temporary store: ${root}`);
+    say(`rights exercise drill, synthetic identities only, started ${startedAt.toISOString()}`);
+    say(`${hostLine()}`);
+    say(`temporary store: ${root}`);
 
-  const legs: LegOutcome[] = [];
-  for (const entry of ORDER) {
-    if (options.only !== null && !options.only.includes(entry.leg)) continue;
-    if (entry.pauseBefore.length > 0) await pauseIfAsked(options.step, entry.pauseBefore);
+    for (const entry of ORDER) {
+      if (options.only !== null && !options.only.includes(entry.leg)) continue;
+      if (entry.pauseBefore.length > 0) await pauseIfAsked(options.step, entry.pauseBefore);
+      try {
+        legs.push(await entry.run(run));
+      } catch (error) {
+        legs.push({
+          leg: entry.leg,
+          name: entry.name,
+          built: LEGS.find((one) => one.leg === entry.leg)!.built,
+          verdict: 'NOT EXERCISED',
+          summary: 'the leg stopped before its observations were complete',
+          checks: [{ name: 'the leg completes', expect: 'no exception', observed: error instanceof Error ? error.message : String(error), passed: false }],
+          commands: [],
+          notes: [],
+          missing: [],
+        });
+      }
+    }
+
+    const judged = verdicted(legs);
+    printTable(judged);
+    finishedAt = new Date();
+    const counts = tally(judged);
+    // Making room for the record stays in the body rather than joining the write below: a name the volume
+    // will not take is a failure this script owns, and its attribution and frames are the evidence for it,
+    // which the handler at the foot of this file prints once the store has been handed back.
+    await mkdir(join(recordPath, '..'), { recursive: true });
+    say(counts.failed === 0 ? `legs: every leg reported what the code did (${String(counts.exercised)} exercised, ${String(counts.not_built)} not built)` : `legs: ${String(counts.failed)} leg(s) did not report as pinned`);
+    verdict = counts.failed === 0 ? 0 : 1;
+  } finally {
+    if (!options.keep) {
+      // A handle the platform has not finished closing answers EBUSY or EPERM for a moment and then lets go,
+      // so the hand-back asks a few times before the run calls the store stranded. What is not waited out is
+      // an accident this command owns rather than the host's: the record below names the store as the run
+      // found it, so a stranded volume is evidence anyone can read, and the run says so on stderr, restates
+      // it as the verdict, and refuses to report a clean run.
+      let fault: unknown = null;
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          rmSync(root, { recursive: true, force: true });
+          fault = null;
+          break;
+        } catch (error) {
+          fault = error;
+          if (attempt >= RELEASE_ATTEMPTS) break;
+          await wait(RELEASE_WAIT_MS);
+        }
+      }
+      if (fault !== null) {
+        verdict = 1;
+        stranded = faultOf(fault);
+      }
+    }
+    // One write, after the asks are spent, so the member that names the store states what happened to it. The
+    // account is built from what the body reached: legs that ran are counted, and a run whose body threw
+    // before it named a finish is timed to the instant the `finally` took it over.
+    const settled = verdicted(legs);
+    const ended = finishedAt ?? new Date();
     try {
-      legs.push(await entry.run(run));
+      await writeFile(
+        recordPath,
+        `${JSON.stringify({
+          started: startedAt.toISOString(),
+          finished: ended.toISOString(),
+          duration_ms: Math.round(ended.getTime() - startedAt.getTime()),
+          host: hostLine(),
+          argv: [...argv],
+          store: storeState(root, options.keep, stranded),
+          counts: tally(settled),
+          scope: 'Synthetic observations only. Quiesced erasure does not require coordinated erasure. Missing legs remain NOT BUILT; privacy and operations approval of a custody offer is separate.',
+          warnings,
+          legs: settled,
+          missing: settled.flatMap((one) => one.missing),
+        }, null, 2)}\n`,
+        'utf8',
+      );
+      say(`record: ${recordPath}`);
     } catch (error) {
-      legs.push({
-        leg: entry.leg,
-        name: entry.name,
-        built: LEGS.find((one) => one.leg === entry.leg)!.built,
-        verdict: 'NOT EXERCISED',
-        summary: 'the leg stopped before its observations were complete',
-        checks: [{ name: 'the leg completes', expect: 'no exception', observed: error instanceof Error ? error.message : String(error), passed: false }],
-        commands: [],
-        notes: [],
-        missing: [],
-      });
+      // A record this run cannot file is the deliverable missing, which is a failure of the run. It is said
+      // here rather than thrown, because a filing fault that reached the caller would arrive as the failure
+      // and leave whatever the body was already carrying unread.
+      unfilable = faultOf(error);
+      verdict = 1;
+    }
+    if (stranded !== null) {
+      // Inside the `finally` rather than after it, because the body is allowed to throw on its way to this
+      // point: an account that only prints on a settled run is no account for a run that failed twice over.
+      // One line on the screen is what a reader of the run gets beside the exit status, which is what a caller
+      // that reads neither has to go on. The path is named because the directory is still there.
+      process.stderr.write(`store left on the volume: the run could not remove ${root}: ${stranded}\n`);
+      say(`verdict: the store this run drew is still on the volume at ${root}, so this run is a failure whatever its legs reported`);
+    }
+    if (unfilable !== null) {
+      process.stderr.write(`record not filed: the run could not write ${recordPath}: ${unfilable}\n`);
+      say(`verdict: this run filed no record at ${recordPath}, so it leaves no evidence whatever its legs reported`);
     }
   }
-
-  const settled = legs.map((leg) => ({ ...leg, verdict: verdictOf(leg, (LEGS.find((one) => one.leg === leg.leg) ?? { built: leg.built }).built) }));
-  printTable(settled);
-
-  const finishedAt = new Date();
-  const counts = {
-    legs: settled.length,
-    exercised: settled.filter((one) => one.verdict === 'EXERCISED').length,
-    not_built: settled.filter((one) => one.verdict === 'NOT BUILT').length,
-    failed: settled.filter((one) => one.verdict === 'NOT EXERCISED').length,
-    checks: settled.reduce((sum, one) => sum + one.checks.length, 0),
-    checks_failed: settled.reduce((sum, one) => sum + one.checks.filter((each) => !each.passed).length, 0),
-  };
-  const missing = settled.flatMap((one) => one.missing);
-  await mkdir(join(recordPath, '..'), { recursive: true });
-  await writeFile(
-    recordPath,
-    `${JSON.stringify({
-      started: startedAt.toISOString(),
-      finished: finishedAt.toISOString(),
-      duration_ms: Math.round(finishedAt.getTime() - startedAt.getTime()),
-      host: hostLine(),
-      argv: [...argv],
-      store: options.keep ? root : `${root} (removed at the end of the run)`,
-      counts,
-      scope: 'Synthetic observations only. Quiesced erasure does not require coordinated erasure. Missing legs remain NOT BUILT; privacy and operations approval of a custody offer is separate.',
-      warnings,
-      legs: settled,
-      missing,
-    }, null, 2)}\n`,
-    'utf8',
-  );
-  if (!options.keep) {
-    try {
-      rmSync(root, { recursive: true, force: true });
-    } catch (error) {
-      say(`store left on the volume: the run could not remove ${root}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  say(counts.failed === 0 ? `verdict: every leg reported what the code did (${String(counts.exercised)} exercised, ${String(counts.not_built)} not built)` : `verdict: ${String(counts.failed)} leg(s) did not report as pinned`);
-  say(`record: ${recordPath}`);
-  return counts.failed === 0 ? 0 : 1;
+  return verdict;
 }
 
 main(process.argv.slice(2)).then(

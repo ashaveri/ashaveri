@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import net, { type AddressInfo } from 'node:net';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -17,6 +17,7 @@ import {
   type AccessWindow,
 } from '../src/aclog.js';
 import { generated, harness } from './helpers.js';
+import { releaseVolumes } from './support/volume-release.js';
 
 /**
  * What one line of the access log is, in both directions, and what keeps a refusal to one line on the way
@@ -131,8 +132,23 @@ function entry(overrides: Partial<AccessRecord> = {}): AccessRecord {
   };
 }
 
+/** The volumes this file drew, held from the moment each one exists rather than at the end of a case. */
+const swept: string[] = [];
+
+afterEach(async () => {
+  await releaseVolumes(swept);
+});
+
+/**
+ * One temporary volume, registered the instant it exists. A case that throws before its own `rm` still hands
+ * the directory back here, so nothing this file draws survives a red run of it: measured by forcing every case
+ * that draws through this helper to fail at the first statement after the registration, which added no name to
+ * the temporary root. The claim is about this file, since other files draw volumes this hook never sees.
+ */
 async function tempDir(): Promise<string> {
-  return mkdtemp(join(tmpdir(), 'ashaveri-access-line-'));
+  const dir = await mkdtemp(join(tmpdir(), 'ashaveri-access-line-'));
+  swept.push(dir);
+  return dir;
 }
 
 function partName(day: string, part: number): string {

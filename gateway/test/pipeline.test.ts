@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildGateway } from '../src/server.js';
 import { CredentialStore, ROUTE_SCOPES, newBearerCredential, type CredentialRecord, type Scope } from '../src/access.js';
 import { openMemoryAccessLog } from '../src/aclog.js';
 import { CLOCK_SECONDS, credentialFileAt, generated, harness, type Generated, type Harness } from './helpers.js';
+import { releaseVolumes } from './support/volume-release.js';
 
 const bodies: Record<string, string | null> = {
   'POST /v1/chat/completions': '{"model":"mock-model-1","messages":[{"role":"user","content":"hello"}]}',
@@ -44,6 +45,9 @@ function denyCode(json: Record<string, unknown>): string | undefined {
   const error = json['error'] as { code?: string } | undefined;
   return error?.code;
 }
+
+/** The volume this file draws, registered the moment it exists, so the hand-back does not depend on the case. */
+const swept: string[] = [];
 
 describe('the floor covers every route the instance has', () => {
   const open: Harness[] = [];
@@ -480,10 +484,13 @@ describe('the key a fixture credential is signed with', () => {
 
 describe('the credential file the floor reads before it admits', () => {
   it('takes a revocation on the next request rather than on the next restart', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ashaveri-pipeline-'));
-    const path = join(dir, 'credentials.json');
-    const credential = generated('reload-1', ['read', 'complete']);
+    // The volume is drawn inside the `try` rather than before it, so a case that fails on the way to the first
+    // statement after the drawing still reaches the hand-back in the `finally`.
     try {
+      const dir = await mkdtemp(join(tmpdir(), 'ashaveri-pipeline-'));
+      swept.push(dir);
+      const path = join(dir, 'credentials.json');
+      const credential = generated('reload-1', ['read', 'complete']);
       await credentialFileAt(path, [credential.record]);
       const h = await harness({ credentials: [credential], storePath: path });
       // Read once here the way a deployment's start-up read would, so the only reload this
@@ -501,7 +508,11 @@ describe('the credential file the floor reads before it admits', () => {
       expect(denyCode(refused.json)).toBe('AUTH_REVOKED');
       await h.app.close();
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      // The registered hand-back rather than a bare removal: a volume the file system will not give up is
+      // printed and stays in the registry rather than turning a passed case into a teardown fault. This is the
+      // file's only drain, so that line is the whole account of a volume this case could not remove. A drawing
+      // call that never answered leaves the registry empty, so the guard the bare removal needed is not needed.
+      await releaseVolumes(swept);
     }
   });
 });

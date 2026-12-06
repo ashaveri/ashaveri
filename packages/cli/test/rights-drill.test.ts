@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -114,6 +114,44 @@ function runInjectedDrill(name: string, leg: number, source: string): DrillRun {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, recordPath, record: JSON.parse(readFileSync(recordPath, 'utf8')) as DrillRecord };
 }
 
+/**
+ * A preload that refuses only the drill's own store root, so every directory a leg builds inside it is still
+ * removed for real and nothing stands between the run and a clean verdict but the volume it drew itself.
+ * `refuses` is how many asks the child turns down: `null` refuses every one of them, which is the stranding,
+ * and `1` lets the second ask through, which is the recovery the command's wait exists for.
+ */
+function stuckStorePreload(refuses: number | null): string {
+  return `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const real = fs.rmSync;
+    const drawn = /[\\\\/]ashaveri-rights-drill-[0-9A-Za-z]{6}$/;
+    let refused = ${refuses === null ? 'Infinity' : String(refuses)};
+    fs.rmSync = (path, ...rest) => {
+      if (refused > 0 && drawn.test(String(path))) {
+        if (Number.isFinite(refused)) refused -= 1;
+        throw Object.assign(new Error('resource busy or locked, rmSync'), { code: 'EBUSY' });
+      }
+      return real(path, ...rest);
+    };
+    syncBuiltinESMExports();
+  `;
+}
+
+/**
+ * Asks a stranded store back the way the command under test does. The suite runs in the same process as the
+ * child's parent, so a handle this host has not finished closing is a condition of the host rather than a
+ * defect of the case, and a cleanup that refuses to wait once would be less tolerant than the run it inspects.
+ */
+function giveStoreBack(dir: string): void {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    rmSync(dir, { recursive: true, force: true });
+    if (!existsSync(dir)) return;
+    Atomics.wait(pause, 0, 0, 150);
+  }
+}
+
 /** The table's rows: one per leg, each carrying a verdict and a check count. */
 function tableRows(stdout: string): string[] {
   return stdout.split('\n').filter((line) => /^ {0,2}\d {2}\S/u.test(line));
@@ -134,6 +172,11 @@ describe('the rights exercise drill', () => {
     // The store the run built is the operating system's temporary directory, never this tree, and the
     // sources next to this suite are the files the drill was written from and nothing more.
     expect(record.store).toContain('ashaveri-rights-drill-');
+    // The second of the record's three store states: the run asked for the volume back and got it, so the
+    // member says so beside the path. A run that could not remove it files a different clause, and a run
+    // told to keep it files the bare path, and each of those is read by its own case below.
+    expect(record.store.endsWith(' (removed at the end of the run)'), JSON.stringify(record.store)).toBe(true);
+    expect(existsSync(record.store.slice(0, -' (removed at the end of the run)'.length)), `the record names a store the run left: ${record.store}`).toBe(false);
     expect(readdirSync(SCRIPTS).sort()).toEqual(scripts);
 
     const rows = tableRows(stdout);
@@ -226,6 +269,9 @@ describe('the rights exercise drill', () => {
   it('retains exact foreign bytes and receipts journal rewrites and deletions', { timeout: CEILING }, () => {
     const { status, stdout, record } = runDrill('retained', ['--only', '2', '--keep']);
     try {
+      // The first of the record's three store states: an operator who asked to keep the volume is told so by
+      // the bare path, with no clause about a removal this run was told not to attempt.
+      expect(record.store, JSON.stringify(record)).not.toMatch(/removed at the end of the run|left on the volume/u);
       const dir = join(record.store, 'leg2');
       const markerName = readdirSync(dir).find((name) => name.startsWith('scrub-'));
       expect(markerName).toBeDefined();
@@ -499,6 +545,100 @@ describe('the rights exercise drill', () => {
     expect(result.stdout).toContain('drill: ');
     expect(result.stdout).toMatch(/ENOTDIR|EEXIST|EPERM|ENOTFILE/u);
     expect(result.stdout).toContain('\n    at ');
+    // The throw this case drives sits between the drawing of the store and the statement that removed it, so
+    // it is the shape the hand-back exists for: a run that never filed its record still owes the volume it
+    // drew, and the store it printed is gone by the time the process answers.
+    const store = result.stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
+    expect(store, result.stdout).toBeDefined();
+    expect(existsSync(store ?? ''), `a drill whose record write threw left its store at ${String(store)}`).toBe(false);
+  });
+
+  it('refuses a clean verdict over a store the volume would not give back', { timeout: CEILING }, () => {
+    const { status, stdout, stderr, record } = runInjectedDrill('stuck-store', 6, stuckStorePreload(null));
+    const store = stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
+    expect(store, stdout).toBeDefined();
+    try {
+      expect(record.counts.failed, stdout).toBe(0);
+      // The record is filed after the hand-back has settled, so beside a directory that is demonstrably still
+      // on the volume it states the refusal the file system gave rather than the removal the run meant. The
+      // evidence and the host agree, and the exit status answers the same fact the member now carries.
+      expect(record.store, JSON.stringify(record)).toBe(`${String(store)} (left on the volume: EBUSY resource busy or locked, rmSync)`);
+      expect(existsSync(store ?? ''), 'the store was removed after all, so nothing here was stranded').toBe(true);
+      expect(stderr, `${stdout}\n${stderr}`).toContain(`store left on the volume: the run could not remove ${String(store)}`);
+      expect(stderr).toContain('EBUSY');
+      expect(stdout, `${stdout}\n${stderr}`).toContain('the store this run drew is still on the volume');
+      expect(status, `a drill that left its store on the volume reported a clean run:\n${stdout}\n${stderr}`).toBe(1);
+    } finally {
+      if (store !== undefined) giveStoreBack(store);
+    }
+    expect(existsSync(store ?? ''), 'the store this case stranded stayed behind').toBe(false);
+  });
+
+  it('reports a store that came back on a later ask as removed', { timeout: CEILING }, () => {
+    // The other half of the wait: an ask the host refuses once and the next one grants. Without this the
+    // recovery the loop is written for is a branch no run completes, and the record's removed state would be
+    // asserted only by runs that never had to wait for anything.
+    const { status, stdout, stderr, record } = runInjectedDrill('stuck-once', 6, stuckStorePreload(1));
+    const store = stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
+    expect(store, stdout).toBeDefined();
+    try {
+      expect(record.counts.failed, stdout).toBe(0);
+      expect(record.store, JSON.stringify(record)).toBe(`${String(store)} (removed at the end of the run)`);
+      expect(existsSync(store ?? ''), `a store the second ask freed stayed behind at ${String(store)}`).toBe(false);
+      expect(stderr, `${stdout}\n${stderr}`).not.toContain('store left on the volume');
+      expect(stdout).not.toContain('still on the volume');
+      expect(status, `a drill whose store came back on the next ask failed the run:\n${stdout}\n${stderr}`).toBe(0);
+    } finally {
+      if (store !== undefined) giveStoreBack(store);
+    }
+  });
+
+  it('accounts for a stranded store on the path where the body itself threw', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    // The double fault: the record path is unusable, so the body throws on its way to the table's end, and the
+    // volume the run drew will not come back either. The hand-back and its account sit in the `finally`, so
+    // unwinding reaches them, and the error the body was carrying still arrives with its frames rather than
+    // being buried behind the report of a record that could not be written.
+    const blocked = join(tempDir, 'stranded-and-unwritable');
+    writeFileSync(blocked, 'a file where a directory was asked for');
+    const preload = join(tempDir, 'stranded-unwinding.mjs');
+    writeFileSync(preload, stuckStorePreload(null));
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, DRILL, '--only', '6', '--record', join(blocked, 'nested', 'record.json')], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    const store = result.stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
+    expect(result.error).toBeUndefined();
+    expect(store, result.stdout).toBeDefined();
+    try {
+      expect(result.stderr, `${result.stdout}\n${result.stderr}`).toContain(`store left on the volume: the run could not remove ${String(store)}`);
+      expect(result.stderr).toContain('EBUSY');
+      expect(result.stdout, `${result.stdout}\n${result.stderr}`).toContain('the store this run drew is still on the volume');
+      expect(result.stdout).toContain('drill: ');
+      expect(result.stdout).toMatch(/ENOTDIR|EEXIST|EPERM|ENOTFILE/u);
+      expect(result.stdout).toContain('\n    at ');
+      expect(result.status, `a run that stranded its store while unwinding answered clean:\n${result.stdout}\n${result.stderr}`).toBe(1);
+      expect(existsSync(store ?? ''), 'the store went after all, so this run never drove the double fault').toBe(true);
+    } finally {
+      if (store !== undefined) giveStoreBack(store);
+    }
+    expect(existsSync(store ?? ''), 'the store this case stranded stayed behind').toBe(false);
+  });
+
+  it('names the record it could not write rather than the one it owed', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
+    noteSpawn(15_000);
+    // A directory named where an operator meant a file: the legs run, the store comes back, and the one thing
+    // this command exists to leave behind cannot be written. A run that files nothing says so and refuses a
+    // clean exit, rather than printing a record path no reader will ever find at the end of the run.
+    const named = join(tempDir, 'record-is-a-directory');
+    mkdirSync(named);
+    const result = spawnSync(process.execPath, [DRILL, '--only', '6', '--record', named], { encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(result.error).toBeUndefined();
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
+    expect(result.stderr, result.stdout).toContain(`record not filed: the run could not write ${named}`);
+    expect(result.stdout).toContain('this run filed no record');
+    // The store still goes back: a run that cannot file its account owes the volume all the same, and the
+    // fault is reported beside the exit status rather than in place of the run's own ending.
+    const store = result.stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
+    expect(store, result.stdout).toBeDefined();
+    expect(existsSync(store ?? ''), `a drill that filed nothing kept its store at ${String(store)}`).toBe(false);
   });
 
   it('runs one leg at a time and reports only that leg', { timeout: CEILING }, () => {

@@ -182,13 +182,16 @@ afterEach(async () => {
 /**
  * A rehearsal's own ground: one temporary directory, one durable volume, and no state shared with any
  * other case. Each case calls this and so owns every byte it publishes and every file it hands a child.
+ *
+ * The ground goes onto the registry before this function waits for anything, because the hook below is what
+ * hands the directory back and a case that failed on the way into the volume would otherwise leave it.
  */
 async function rehearse(): Promise<Rehearsal> {
   const dir = await mkdtemp(join(tmpdir(), 'ashaveri-epoch-rotation-'));
-  const volume = join(dir, 'volume');
-  await mkdir(volume);
   const ground: Ground = { dir, booted: [] };
   tilled.push(ground);
+  const volume = join(dir, 'volume');
+  await mkdir(volume);
   const rehearsal: Rehearsal = {
     async boot(key, epoch) {
       // A second process opening the same volume is the rotation's own shape: the records a deployment
