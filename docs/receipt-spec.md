@@ -1602,9 +1602,9 @@ on its arm, eleven readings to each of the two openings it covers after a droppe
 the served ranges those openings separate, all eleven readings of the opening that derives the index and seals it
 sitting above all eleven of the one that resumes it; within the second they interleave, so neither of its ends
 names an opening. Even the least favourable pairing of the two served arms, the cheapest payload reading against
-the dearest sealed reading, costs 9.6 times as much for one record. Neither range spans two routes, and neither
-is a production figure. A run whose records disclose more than one pair ends on the second arm whatever its index
-said before the rotation, because a header may only state what every record beneath it states.
+the dearest sealed reading, costs 9.6 times as much for one record. No range above spans two routes, and none of
+them is a production figure. A run whose records disclose more than one pair ends on the second arm whatever its
+index said before the rotation, because a header may only state what every record beneath it states.
 
 A frame reads, field by field:
 
