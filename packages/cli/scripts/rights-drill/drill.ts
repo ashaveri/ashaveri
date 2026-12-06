@@ -128,8 +128,10 @@ const faultOf = (error: unknown): string => {
  *
  * `RELEASE_ATTEMPTS` is the number of asks, not of retries, because a removal that answers `force: true` for a
  * directory already gone is a success: what is being waited out is a handle the platform has not finished
- * closing, which lets go within a few hundred milliseconds or not at all. The wait is a timer rather than a
- * spin, so a run on a loaded runner costs a child nothing it would not have spent anyway.
+ * closing. How long that takes to let go is not measured anywhere here, so the count and the wait are this
+ * command's judgement rather than a figure a run produced: few asks, a short timer between them, and a store
+ * that never comes back is called stranded after them. The wait is a timer rather than a spin, so a run on a
+ * loaded runner costs a child nothing it would not have spent anyway.
  */
 const RELEASE_ATTEMPTS = 3;
 const RELEASE_WAIT_MS = 150;

@@ -574,6 +574,25 @@ describe('the rights exercise drill', () => {
     expect(existsSync(store ?? ''), 'the store this case stranded stayed behind').toBe(false);
   });
 
+  it('reports a store that came back on a later ask as removed', { timeout: CEILING }, () => {
+    // The other half of the wait: an ask the host refuses once and the next one grants. Without this the
+    // recovery the loop is written for is a branch no run completes, and the record's removed state would be
+    // asserted only by runs that never had to wait for anything.
+    const { status, stdout, stderr, record } = runInjectedDrill('stuck-once', 6, stuckStorePreload(1));
+    const store = stdout.split('\n').find((line) => line.startsWith('temporary store: '))?.slice('temporary store: '.length);
+    expect(store, stdout).toBeDefined();
+    try {
+      expect(record.counts.failed, stdout).toBe(0);
+      expect(record.store, JSON.stringify(record)).toBe(`${String(store)} (removed at the end of the run)`);
+      expect(existsSync(store ?? ''), `a store the second ask freed stayed behind at ${String(store)}`).toBe(false);
+      expect(stderr, `${stdout}\n${stderr}`).not.toContain('store left on the volume');
+      expect(stdout).not.toContain('still on the volume');
+      expect(status, `a drill whose store came back on the next ask failed the run:\n${stdout}\n${stderr}`).toBe(0);
+    } finally {
+      if (store !== undefined) giveStoreBack(store);
+    }
+  });
+
   it('accounts for a stranded store on the path where the body itself threw', { timeout: spawnCeilingForCalls(1, 15_000) }, () => {
     noteSpawn(15_000);
     // The double fault: the record path is unusable, so the body throws on its way to the table's end, and the
