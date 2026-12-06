@@ -14,28 +14,41 @@ import { releaseVolumes } from './support/volume-release.js';
  * registration line, or delete the hook that reads it, and the cases below go red instead of the root quietly
  * filling up again a hundred runs later.
  *
- * The tables are the census, transcribed rather than recounted: thirty root-level drawings across twenty-
- * seven files. Twenty-three hand their name straight to a registry, and seven are held by a `finally`, an
- * `afterAll` or a module-scope variable a hook empties, which is why they are not in the registry tables. A
- * drawing that belongs to neither group is a directory nobody promised back, and the last case is the one
- * that says so.
+ * The tables are the census, transcribed rather than recounted: thirty-five root-level drawings across
+ * thirty-two files, and both spellings of a root drawing are in that count. Thirty take the volume through the
+ * promise-returning call, spread over twenty-seven files, and twenty-three of those hand their name straight to a
+ * registry. Five take it through the synchronous call, one per file, each held in a module-scope name a module
+ * `afterAll` removes. The remaining seven async sites are held by a `finally`, an `afterAll` or a module-scope
+ * variable a hook empties, which is why they are not in the registry tables. A drawing that belongs to neither
+ * group is a directory nobody promised back, and the first case is the one that says so.
  *
- * The four cases above read sources, so they can say a registration line exists and cannot say what becomes of
+ * The pattern asks for `tmpdir()` as the parent, so a directory drawn *inside* a volume already counted is not a
+ * second site: `cli.test.ts` makes two of those, and each goes back with the parent that holds it.
+ *
+ * The five cases above read sources, so they can say a registration line exists and cannot say what becomes of
  * a name the file system refused. The describe at the foot of this file is the one case that runs the helper
  * instead of reading it, and it is here for that refusal.
  */
 
 const TEST_DIR = fileURLToPath(new URL('./', import.meta.url));
 
-/** Every root-level drawing in the gateway suites, by file, with the prefix the name is drawn under. */
-const DRAWING = /mkdtemp\(join\(tmpdir\(\), 'ashaveri-[^']*'\)/gu;
+/**
+ * Every root-level drawing in the gateway suites, by file, with the prefix the name is drawn under. Both
+ * spellings are matched: the promise-returning call and the synchronous one draw the same directory out of the
+ * same root, and a guard that read only the first let the second arrive unregistered without a word.
+ */
+const DRAWING = /mkdtemp(?:Sync)?\(join\(tmpdir\(\), 'ashaveri-[^']*'\)/gu;
+
+/** The same two spellings, read out of one line so a drawing knows which form the census filed it under. */
+const PREFIX = /mkdtemp(?:Sync)?\(join\(tmpdir\(\), '(ashaveri-[^']*)'\)/u;
 
 /** A drawing whose name goes to a registry on the next line, rather than to a variable. */
 const REGISTERING = /(?:^|[^\w$])([A-Za-z][A-Za-z0-9]*)\.push\(/u;
 
 /**
- * The seven drawings that hold their volume somewhere other than a registry, named by file and prefix so a new
- * one cannot hide among them. Each is removed by the hand-back its file says so in.
+ * The twelve drawings that hold their volume somewhere other than a registry, named by file and prefix so a new
+ * one cannot hide among them. Each is removed by the hand-back its file says so in. The last five take the
+ * volume synchronously into a module-scope name that a module `afterAll` removes.
  */
 const DRAINED_ELSEWHERE: readonly (readonly [string, string])[] = [
   ['access-line-arrival.test.ts', 'ashaveri-flush-witness-'],
@@ -45,6 +58,11 @@ const DRAINED_ELSEWHERE: readonly (readonly [string, string])[] = [
   ['intake-guard.test.ts', 'ashaveri-intake-guard-file-'],
   ['namespace-retirement.test.ts', 'ashaveri-namespace-retirement-'],
   ['support/checkpoint-drill.ts', 'ashaveri-checkpoint-drill-'],
+  ['cli.test.ts', 'ashaveri-signerd-'],
+  ['dstack.test.ts', 'ashaveri-evidence-'],
+  ['instruction-record.test.ts', 'ashaveri-instruction-'],
+  ['weights-route.test.ts', 'ashaveri-weights-route-'],
+  ['weights.test.ts', 'ashaveri-weights-'],
 ];
 
 interface Drawing {
@@ -52,6 +70,7 @@ interface Drawing {
   readonly prefix: string;
   readonly line: number;
   readonly registry: string | null;
+  readonly sync: boolean;
 }
 
 /** Every `.ts` file under the gateway suites, by path relative to this directory. */
@@ -69,18 +88,18 @@ function sources(): string[] {
 }
 
 /**
- * One drawing, and the registry it names itself to if any. A drawing counts as registered only if it hands
- * the name over before it waits for anything, since a case that failed on the way to a later registration is
- * the whole reason the registration exists. Four lines is the widest synchronous run between a drawing and
- * its push in these suites.
+ * One drawing per line that takes a volume out of the root, and the registry it names itself to if any. A
+ * drawing counts as registered only if it hands the name over before it waits for anything, since a case that
+ * failed on the way to a later registration is the whole reason the registration exists. Four lines is the
+ * widest synchronous run between a drawing and its push in these suites. The lines arrive as text so the rule
+ * can be driven on a source that is not on disk.
  */
-function drawingsIn(rel: string): Drawing[] {
-  const lines = readFileSync(join(TEST_DIR, rel), 'utf8').split('\n');
+function drawingsFrom(rel: string, lines: string[]): Drawing[] {
   const out: Drawing[] = [];
   lines.forEach((line, index) => {
     DRAWING.lastIndex = 0;
     if (!DRAWING.test(line)) return;
-    const prefix = (line.match(/mkdtemp\(join\(tmpdir\(\), '(ashaveri-[^']*)'\)/u) ?? ['', 'unknown'])[1] ?? 'unknown';
+    const prefix = (line.match(PREFIX) ?? ['', 'unknown'])[1] ?? 'unknown';
     let registry: string | null = null;
     for (let at = index + 1; at <= Math.min(index + 4, lines.length - 1); at += 1) {
       const next = lines[at] ?? '';
@@ -92,13 +111,18 @@ function drawingsIn(rel: string): Drawing[] {
       }
       if (/\bawait\b/u.test(next) || next.trim() === 'try {') break;
     }
-    out.push({ file: rel, prefix, line: index + 1, registry });
+    out.push({ file: rel, prefix, line: index + 1, registry, sync: line.includes('mkdtempSync(') });
   });
   return out;
 }
 
+/** The drawings of one suite file on disk. */
+function drawingsIn(rel: string): Drawing[] {
+  return drawingsFrom(rel, readFileSync(join(TEST_DIR, rel), 'utf8').split('\n'));
+}
+
 function everyDrawing(): Drawing[] {
-  return sources().flatMap(drawingsIn);
+  return sources().flatMap((rel) => drawingsIn(rel));
 }
 
 describe('the volumes the gateway suites take out of the temporary root', () => {
@@ -106,11 +130,54 @@ describe('the volumes the gateway suites take out of the temporary root', () => 
     const drawn = everyDrawing();
     const registered = drawn.filter((one) => one.registry !== null);
     const elsewhere = drawn.filter((one) => one.registry === null).map((one) => `${one.file}:${one.prefix}`).sort();
-    expect(drawn).toHaveLength(30);
+    const synchronous = drawn.filter((one) => one.sync).map((one) => `${one.file}:${one.prefix}`).sort();
+    expect(drawn).toHaveLength(35);
     expect(registered).toHaveLength(23);
-    // A drawing that appears without being added here is a volume nobody has said a word about, and that is
-    // the state the counts in the split report were taken to catch by hand.
+    expect(synchronous).toEqual([
+      'cli.test.ts:ashaveri-signerd-',
+      'dstack.test.ts:ashaveri-evidence-',
+      'instruction-record.test.ts:ashaveri-instruction-',
+      'weights-route.test.ts:ashaveri-weights-route-',
+      'weights.test.ts:ashaveri-weights-',
+    ]);
+    // A drawing that appears without being added here is a volume nobody has said a word about, and the only
+    // other way to learn of one is to count the names left in the temporary root after a run, which nothing
+    // does on a green night. That counting is what this table replaces.
     expect(elsewhere).toEqual(DRAINED_ELSEWHERE.map(([file, prefix]) => `${file}:${prefix}`).sort());
+  });
+
+  /**
+   * The class the guard above could not see until its pattern took both spellings: a root drawing made with the
+   * synchronous call, held in nothing but a name. The three sources here are text handed to the classifier, never
+   * files in this directory, which is why the census above does not count them.
+   */
+  it('counts a root-level drawing in either form, so an unregistered synchronous one cannot hide', () => {
+    const syncCall = ['mkdtemp', 'Sync'].join('');
+    const root = ['tmpdir', '()'].join('');
+    const rootDraw = (callee: string): string => `const dir = ${callee}(join(${root}, 'ashaveri-witness-'));`;
+    const unregistered = drawingsFrom('witness.test.ts', [rootDraw(syncCall), 'expect(1).toBe(1);']);
+    const asynchronous = drawingsFrom('witness.test.ts', [rootDraw('mkdtemp'), 'expect(1).toBe(1);']);
+    const intoRegistry = drawingsFrom('witness.test.ts', [rootDraw(syncCall), 'swept.push(dir);']);
+    const insideAVolume = drawingsFrom('witness.test.ts', [`const dir = ${syncCall}(join(tempDir, 'inner-'));`]);
+
+    // The synchronous site is in the census, and it is in it as a drawing nothing registered.
+    expect(unregistered).toHaveLength(1);
+    expect(unregistered[0]?.sync).toBe(true);
+    expect(unregistered[0]?.registry).toBeNull();
+    expect(unregistered[0]?.prefix).toBe('ashaveri-witness-');
+    expect(asynchronous).toHaveLength(1);
+    expect(asynchronous[0]?.sync).toBe(false);
+    expect(intoRegistry).toHaveLength(1);
+    expect(intoRegistry[0]?.registry).toBe('swept');
+
+    // And a site of that shape is what the first case fails on: the unregistered form lands in the list that
+    // has to equal the table, and this witness name is not in the table, so an unlisted one is refused.
+    const unlisted = `${String(unregistered[0]?.file)}:${String(unregistered[0]?.prefix)}`;
+    expect(unlisted).toBe('witness.test.ts:ashaveri-witness-');
+    expect(DRAINED_ELSEWHERE.map(([file, prefix]) => `${file}:${prefix}`)).not.toContain(unlisted);
+
+    // A directory drawn inside a volume the census already counts is not a second drawing out of the root.
+    expect(insideAVolume).toEqual([]);
   });
 
   it('hand their name to a registry before they wait for anything else', () => {
@@ -175,8 +242,8 @@ describe('the volumes the gateway suites take out of the temporary root', () => 
     for (const [file, prefix] of [...DRAINED_ELSEWHERE].sort()) {
       const source = readFileSync(join(TEST_DIR, file), 'utf8');
       // The name reaches a removal without waiting for the case to finish: a `finally` that removes it, or a
-      // hook that removes the variable it was stored in.
-      const promised = /finally\s*\{[\s\S]{0,900}?\brm\(/u.test(source) || /after(?:Each|All)\(\s*(?:async\s*)?\(\s*\)\s*=>\s*\{[\s\S]{0,900}?\brm\(/u.test(source);
+      // hook that removes the variable it was stored in, by either of the two calls that remove a directory.
+      const promised = /finally\s*\{[\s\S]{0,900}?\brm(?:Sync)?\(/u.test(source) || /after(?:Each|All)\(\s*(?:async\s*)?\(\s*\)\s*=>\s*\{[\s\S]{0,900}?\brm(?:Sync)?\(/u.test(source);
       if (!promised) unread.push(`${file}:${prefix}`);
     }
     expect(unread).toEqual([]);
