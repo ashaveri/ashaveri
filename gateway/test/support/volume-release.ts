@@ -13,15 +13,9 @@ import { rm } from 'node:fs/promises';
  */
 
 /** A volume the file system would not give up, and the reason it gave. */
-export interface Stranded {
+interface Stranded {
   readonly dir: string;
   readonly reason: string;
-}
-
-/** What one sweep of a registry did: how many went, and which stayed. */
-export interface Release {
-  readonly removed: number;
-  readonly stranded: readonly Stranded[];
 }
 
 /**
@@ -31,26 +25,18 @@ export interface Release {
  * another attempt, and a hook that never runs again leaves every stranded name both in the registry the caller
  * holds and on the printed line, rather than only on the volume.
  *
+ * Nothing is returned: no caller reads how many went, because a case that failed to give a volume back is not a
+ * case that passed. The account of one is the printed line, which is written where a reader of the run's output
+ * will find it whether or not they read the exit status.
+ *
  * @param pending the registry a test file holds its drawn volumes in
- * @param options.remove stands in for the real removal, for a caller that needs one volume held busy
- * @param options.report stands in for the stranded line, for a caller that reads it rather than stderr
  */
-export async function releaseVolumes(
-  pending: string[],
-  options: {
-    readonly remove?: (dir: string) => Promise<unknown>;
-    readonly report?: (line: string) => void;
-  } = {},
-): Promise<Release> {
-  const remove = options.remove ?? ((dir: string) => rm(dir, { recursive: true, force: true }));
-  const report = options.report ?? ((line: string) => void process.stderr.write(`${line}\n`));
+export async function releaseVolumes(pending: string[]): Promise<void> {
   const batch = pending.splice(0);
   const stranded: Stranded[] = [];
-  let removed = 0;
   for (const dir of batch) {
     try {
-      await remove(dir);
-      removed += 1;
+      await rm(dir, { recursive: true, force: true });
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
       const message = error instanceof Error ? error.message : String(error);
@@ -60,7 +46,6 @@ export async function releaseVolumes(
   if (stranded.length > 0) {
     pending.push(...stranded.map((one) => one.dir));
     const named = stranded.map((one) => `${one.dir} (${one.reason})`).join(', ');
-    report(`volumes left on the root: ${named}: they stay registered, so a hook that runs again attempts them, and a file that drains once has named them on this line and nowhere else.`);
+    void process.stderr.write(`volumes left on the root: ${named}: they stay registered, so a hook that runs again attempts them, and a file that drains once has named them on this line and nowhere else.\n`);
   }
-  return { removed, stranded };
 }
