@@ -75,10 +75,10 @@ function drawingsIn(rel: string): Drawing[] {
   lines.forEach((line, index) => {
     DRAWING.lastIndex = 0;
     if (!DRAWING.test(line)) return;
-    const prefix = (line.match(/mkdtemp\(join\(tmpdir\(\), '(ashaveri-[^']*)'\)/u) ?? ['', 'unknown'])[1];
+    const prefix = (line.match(/mkdtemp\(join\(tmpdir\(\), '(ashaveri-[^']*)'\)/u) ?? ['', 'unknown'])[1] ?? 'unknown';
     let registry: string | null = null;
     for (let at = index + 1; at <= Math.min(index + 4, lines.length - 1); at += 1) {
-      const next = lines[at];
+      const next = lines[at] ?? '';
       if (next.trim().length === 0 || /^\s*(\/\/|\*|\/\*)/u.test(next)) continue;
       const named = next.match(REGISTERING);
       if (named !== null) {
