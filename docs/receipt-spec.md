@@ -1586,7 +1586,7 @@ hands the caller a refusal naming the record instead of a claim beside it. So th
 20,000 records, and no claim is priced in it. What one served claim costs per record turns on which arm the walk
 reads the record's disclosure pair from: 3.41 to 5.64 us per record served where the sidecar header states the
 pair the sealing read off every record beneath it, and 36.08 to 51.06 us per record served through each record's
-own payload where this opening holds no such pair. Both ranges are counted on the compiled store of `97601f5`,
+own payload where this opening holds no such pair. Both ranges are counted on the compiled store of `629a74c`,
 and neither travels with a later merge, for the reason the table above gives. A header stating none leads to that
 second arm, and so does a resumed header whose records past its checkpoint disclose a pair it does not name, an
 append that discloses a pair the index does not state, and every record of a reading that declines the index.
