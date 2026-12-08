@@ -1400,3 +1400,67 @@ describe('a checkpoint read costs the volume nothing', () => {
     ]);
   });
 });
+
+/**
+ * A checkpoint states the run its index sealed, which is not always the run its log holds.
+ *
+ * An index is a saving, and a saving falls behind the file beneath it as soon as a record is appended that no
+ * sealing has reached. Two ordinary routes leave one: a deployment mixing an opening that keeps an index with
+ * one that declined it, and a copy carried off between the two. Neither moves a byte of the chain, and every
+ * term of belief holds throughout, so the loader returns the shorter run the index speaks for and the probe
+ * reports it.
+ *
+ * These cases record that as the measured reach of a checkpoint arm. A refusal on "the log runs past the
+ * index" was written here and withdrawn: it reddens the unfinished-block case above and the last leg of
+ * `checkpoint-evidence-drill.test.ts`, because a live store holding records its next sealing has not reached
+ * is byte for byte the same shape, and that lag is precisely what the drill reconciles against the customer's
+ * ledger. Nothing either door can weigh separates a saving the next sealing catches up with from a saving
+ * carried in from a volume that stopped earlier, and the two cases below are that division stated as bytes:
+ * one run that repairs itself, and one figure that only the opening would have corrected.
+ */
+describe('a checkpoint states the run its index sealed and not the run its log holds', () => {
+  /** A log of two receipts whose index sealed while it held one and was never rewritten. */
+  async function lagging(): Promise<string> {
+    const dir = await emptyDir();
+    await fileWith(dir, ['rcpt_01']);
+    expect(readSidecar(await sidecarBytes(dir)).entries.map((entry) => entry.seq)).toEqual([0]);
+    const grew = await openFileReceiptStore({ dir, sidecarIndex: false });
+    await grew.put('rcpt_02', OTHER_RECEIPT, STAMP + 60);
+    expect(frames(await readFile(storeFile(dir))).length, 'the log the fixture means to state').toBe(2);
+    return dir;
+  }
+
+  it('states the sealed run beside a log that holds a record past it', { timeout: CASE_TIMEOUT }, async () => {
+    const dir = await lagging();
+    const before = await readdir(dir);
+    const log = await readFile(storeFile(dir));
+    const index = await sidecarBytes(dir);
+
+    const checkpoint = await readReceiptStoreCheckpoint(dir);
+    expect(checkpoint.present, 'a saving behind its own log was refused outright').toBe(true);
+    expect(checkpoint.lastSequence, 'the arm stated an end its own log has moved past').toBe(0);
+
+    // The narrowing belongs to the arm and to nothing the store serves. Opened rather than probed, the same
+    // volume reports both receipts, which is why a reader of a checkpoint arm is reading saved state.
+    const truth = JSON.parse(await answer(dir, { ids: ['rcpt_01', 'rcpt_02'], declined: true }));
+    expect(truth.window.count, 'the log the probe read held only one record').toBe(2);
+
+    // And the look that stated the short run changed neither file to state it.
+    expect(await readdir(dir), 'weighing a lagging saving wrote into the directory').toEqual(before);
+    expect(await readFile(storeFile(dir)), 'the reading touched the log').toEqual(log);
+    expect(await sidecarBytes(dir), 'the reading rewrote the index it reported').toEqual(index);
+  });
+
+  it('is widened back to the file by the next sealing, which no reading can be asked to predict', { timeout: CASE_TIMEOUT }, async () => {
+    // The other half of the division: a live volume repairs this figure by itself, the moment anything opens
+    // it with the index kept. A probe that refused a lagging saving would refuse the ordinary state of every
+    // store between two sealings, which is what the case above pins and what the drill's last leg depends on.
+    const dir = await lagging();
+    expect((await readReceiptStoreCheckpoint(dir)).lastSequence).toBe(0);
+
+    await openFileReceiptStore({ dir });
+    const widened = await readReceiptStoreCheckpoint(dir);
+    expect(widened.present, 'the sealing this volume runs did not leave an index behind').toBe(true);
+    expect(widened.lastSequence, 'the re-derived index still speaks for less than the log beside it').toBe(1);
+  });
+});

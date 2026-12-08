@@ -1,3 +1,4 @@
+import type { ReceiptErrorCode } from '@ashaveri/receipt';
 import { toHex } from './digest.js';
 import {
   DEFAULT_RECEIPT_RECORD_KIND,
@@ -166,6 +167,13 @@ export interface RetentionEvidence {
    * named shortened it, which is the difference `readerBound` is stated for.
    */
   readonly retained: { readonly from: number; readonly to: number; readonly count: number };
+  /**
+   * How much of that held set this build's own reader declined to open, and under which codes. It is a second
+   * answer rather than a correction of the first: the records are in the volume, and the fault that stops them
+   * being handed over is in a decoder rather than in a directory. Beside `retained` is where a caller measuring
+   * what a store can produce has to look, because nothing in the held count separates the two.
+   */
+  readonly declined: EvidenceDeclined;
   /** Which bound, if any, the caller gave the reader that read this store. */
   readonly readerBound: EvidenceReaderBound;
 }
@@ -204,6 +212,7 @@ export interface ReadRetentionEvidenceRequest {
 /** The store's answers and the checkpoint it states, read once and shared by the two coverage shapes. */
 interface StoreReading {
   readonly window: { readonly from: number; readonly to: number; readonly count: number };
+  readonly declined: EvidenceDeclined;
   readonly head: Uint8Array;
   readonly anchor: Uint8Array;
   readonly source: string;
@@ -250,12 +259,51 @@ async function readOnce(
   const checkpoint = await readReceiptStoreCheckpoint(request.dir, receiptKind);
   return {
     window,
+    declined: await declinedByServing(reader, window),
     head,
     anchor: chain.anchor,
     source: declared.name,
     uncertaintySeconds: declared.uncertaintySeconds,
     checkpoint,
   };
+}
+
+/**
+ * What this reading declined to open, counted off the store's own served walk.
+ *
+ * `retained` is a figure about the volume: the records its file holds and this door retires nothing from. A
+ * record whose payload this build cannot read is inside that set and outside the set the store hands over, and
+ * the walk that serves states which of its own codes it met, per record, rather than shortening its answer and
+ * saying nothing. Carrying the refusal count beside the held count is what keeps the first from being quoted as
+ * the second: a caller weighing a duty in what a store can produce has a number for the gap and a code to
+ * branch on, and a caller weighing it in what a store keeps reads `count: 0` and is done.
+ *
+ * The codes are the reader's own, carried across untouched rather than merged here, so records declined under
+ * two answers arrive as two entries. The ids are left behind on purpose: this is a count for a document to
+ * state, and the names are what `range()` hands a caller that means to go and look.
+ */
+export interface EvidenceDeclined {
+  readonly count: number;
+  readonly by: readonly { readonly code: ReceiptErrorCode; readonly count: number }[];
+}
+
+/** Reads what one store directory declined to hand over, across the whole set its window states it holds. */
+async function declinedByServing(
+  reader: ReceiptStoreReader,
+  window: { readonly from: number; readonly to: number; readonly count: number },
+): Promise<EvidenceDeclined> {
+  if (window.count === 0) {
+    return { count: 0, by: [] };
+  }
+  // Half-open at the newer edge, so the last stamp the window states is inside the interval asked for. The
+  // walk is drained rather than abandoned: an iterator left part way through settles `refusal` over the
+  // records it never reached, and the receipts themselves are not what this counts.
+  const range = reader.range(window.from, window.to + 1);
+  for await (const _served of range) {
+    // Bound and unread on purpose: it is the walk that settles the refusals, not the receipts.
+  }
+  const by = (await range.refusal).map((each) => ({ code: each.code, count: each.count }));
+  return { count: by.reduce((total, each) => total + each.count, 0), by };
 }
 
 /** The coverage a store whose index states a checkpoint gives: one run, acknowledged, and its one receipt. */
@@ -342,5 +390,5 @@ export async function readRetentionEvidence(request: ReadRetentionEvidenceReques
     timeBasis: { source: reading.source, uncertaintySeconds: reading.uncertaintySeconds },
     excludes: request.excludes ?? [],
   };
-  return { scope, coverage, retained: { ...reading.window }, readerBound: readerBoundOf(request.retention) };
+  return { scope, coverage, retained: { ...reading.window }, declined: reading.declined, readerBound: readerBoundOf(request.retention) };
 }

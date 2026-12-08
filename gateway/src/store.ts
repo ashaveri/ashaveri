@@ -2076,7 +2076,18 @@ async function loadSidecar(file: FileHandle, path: string, fileSize: number, rec
  * can write the index can shorten the proof an opening makes. It is not a byte served unchecked, which
  * is the other half of the same trade: a location out of the index is read through `readReceipt`, which
  * hashes the bytes it is about to hand over against the digest the index holds and refuses if they
- * disagree. What an index can change is what an opening refuses at the opening, never what it serves.
+ * disagree. What an index can change for an opening is what that opening refuses at the opening, never what
+ * it serves: the resume reads past the checkpoint and files what it finds there, so a saving the log has
+ * outgrown costs that opening a walk and no figure, and the window, the head and the anchor an opening reports
+ * are the file's own. `readReceiptStoreCheckpoint` is the other reader of these bytes and it is not an
+ * opening. It states the run the index sealed as the whole of its answer, with no resume behind it to widen
+ * one, so an index that stopped short of its log narrows what that door states and nothing repairs it. The
+ * two are told apart by no term either of them can weigh: a saving that has not caught up with the records an
+ * opening is still holding pending, and a saving carried in from a volume that stopped earlier, are the same
+ * bytes. What separates them is that the first is repaired by the next sealing and the second is not, and only
+ * the process holding the claim on the directory can tell which one it is looking at. That is why the residue
+ * at the end of an index is reported rather than refused, and why the run a checkpoint probe states is read as
+ * the index's own account of the log and not as a re-derivation of it.
  * The disclosure pair its header states is the one exception, and it is bounded by how it was obtained:
  * only a sealing that read that pair off every record beneath the header writes it, so a served claim
  * named from the header is a claim some earlier reading of these bytes proved record by record.
