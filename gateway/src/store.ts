@@ -2081,13 +2081,14 @@ async function loadSidecar(file: FileHandle, path: string, fileSize: number, rec
  * outgrown costs that opening a walk and no figure, and the window, the head and the anchor an opening reports
  * are the file's own. `readReceiptStoreCheckpoint` is the other reader of these bytes and it is not an
  * opening. It states the run the index sealed as the whole of its answer, with no resume behind it to widen
- * one, so an index that stopped short of its log narrows what that door states and nothing repairs it. The
- * two are told apart by no term either of them can weigh: a saving that has not caught up with the records an
- * opening is still holding pending, and a saving carried in from a volume that stopped earlier, are the same
- * bytes. What separates them is that the first is repaired by the next sealing and the second is not, and only
- * the process holding the claim on the directory can tell which one it is looking at. That is why the residue
- * at the end of an index is reported rather than refused, and why the run a checkpoint probe states is read as
- * the index's own account of the log and not as a re-derivation of it.
+ * one, so an index that stopped short of its log narrows what that door states and this reading repairs
+ * nothing. A saving an opening fell behind because its next block never ran is widened back by that block.
+ * A saving whose header cannot answer for the tail the file now holds is repaired by the opening that read
+ * that tail and gave the index up, which is the one shortening a keeping store can settle for itself, and
+ * what a lagging volume and a carried one hold stay the same bytes to a probe: only the process holding the
+ * claim on the directory can tell them apart. That is why the residue at the end of an index is reported
+ * rather than refused, and why the run a checkpoint probe states is read as the index's own account of the
+ * log and not as a re-derivation of it.
  * The disclosure pair its header states is the one exception, and it is bounded by how it was obtained:
  * only a sealing that read that pair off every record beneath the header writes it, so a served claim
  * named from the header is a claim some earlier reading of these bytes proved record by record.
@@ -2362,7 +2363,8 @@ async function readStore(path: string, file: FileHandle, sidecar: SidecarState |
         // filed by this opening rather than by the sealing that wrote that header. If they disclose
         // another pair, the index this store holds would state one pair over records disclosing another, so
         // this opening stops maintaining it and lets the served walk read each claim off its own record.
-        if (!sameSealed(sealedOf(loaded.scan), loaded.sealed)) {
+        const extendable = sameSealed(sealedOf(loaded.scan), loaded.sealed);
+        if (!extendable) {
           sidecar.previous = null;
           sidecar.sealed = null;
           sidecar.pending = [];
@@ -2372,7 +2374,19 @@ async function readStore(path: string, file: FileHandle, sidecar: SidecarState |
         if (sidecar.previous === null) {
           resumed.stamped = null;
         }
-        return resumed;
+        if (extendable) {
+          return resumed;
+        }
+        // Declining to extend an index is not a licence to leave one standing. The record this opening read
+        // past the checkpoint is in the file, and a saving that stops short of it states a shorter run to
+        // every reading of the checkpoint after this one while the same store serves the longer run: the arm
+        // narrows once and never widens again, whatever later openings find there. What the published framing
+        // already promises is the repair, not the residue: `docs/receipt-spec.md` states the sidecar as an
+        // accelerator that is "discarded and rewritten from the log at any disagreement", and a disagreement
+        // this opening has just read is one. So the walk below seals a new index from the bytes, stating the
+        // whole run and no disclosure pair, since a run that mixed two states none. That is the route every
+        // other reason an index cannot be believed already takes, and what it costs this opening is one more
+        // read of a file it has measured.
       } catch {
         // Past the checkpoint the file answers for itself, and a tail that cannot be read is read again
         // from the first byte rather than refused: the store file is the authority here. A record whose
