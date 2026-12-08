@@ -30,6 +30,7 @@ import {
   RECEIPT_OWNER_STALE_FILE,
   RECEIPT_SIDECAR_FILE,
   RECEIPT_STORE_FILE,
+  StoreError,
   type ChainState,
   type ReceiptRecordKind,
   type ReceiptRangeRefusal,
@@ -2734,4 +2735,48 @@ describe('what an inspection says about bytes it could not use', () => {
       ).toContain(name);
     }
   });
+});
+
+/**
+ * The one member of an inspection that goes back to the file after the reading which stated its figures:
+ * the record asked for by name. A copy an operator is moving is the state this is for, and the refusal
+ * names which of the two facts the reader lost, rather than leaving a caller to read a bare ENOENT as an
+ * answer about the records.
+ */
+describe('the log an inspection goes back to', () => {
+  it(
+    'refuses a record whose file left after the reading stated its figures, and keeps the figures',
+    { timeout: CASE_TIMEOUT },
+    async () => {
+      const dir = await emptyDir();
+      await writeFile(join(dir, RECEIPT_STORE_FILE), (await sealedLog(['rcpt_01', 'rcpt_02'])).log);
+
+      const reader = await inspected(dir);
+      expect(Array.from((await reader.get('rcpt_01'))!), 'the record is there to ask for').toEqual(Array.from(RECEIPT));
+      const stated = await reader.inspect();
+      expectNoWrites(watched(), dir, 'the log');
+
+      // The log goes between one question and the next: a restore over the directory, an archive that
+      // unlinks what it took, or a copy mounted out. The reading holds no claim on the volume, so nothing
+      // here is refusing a claim it made.
+      await rm(join(dir, RECEIPT_STORE_FILE), { force: true });
+      const caught: unknown = await reader.get('rcpt_02').then(() => null, (error: unknown) => error);
+      expect(caught, 'a record of a log that is gone is refused, not answered with nothing').toBeInstanceOf(StoreError);
+      const refusal = caught as StoreError;
+      expect(refusal.code, 'the code the row names').toBe('STORE_LOG_UNREACHED');
+      expect(refusal.message, 'the sentence says what the reading was going back to do').toContain('to read record rcpt_02');
+
+      // The figures that reading already stated stand, because they were folded off bytes it held rather
+      // than inferred from the path it later went back to: this refusal is about a reach, not a record.
+      expect(stated.log, 'the account of the reading says what that reading met').toBe('present');
+      expect(stated.held.records, 'and it still counts the records that reading held').toBe(2);
+      expect((await reader.window()).count, 'the window the same reader states is unchanged').toBe(2);
+
+      // Asked again, the reader answers the same way: the file being gone is not a fact that wears out, and
+      // it does not turn into the answer an absent record earns.
+      const again: unknown = await reader.get('rcpt_02').then(() => null, (error: unknown) => error);
+      expect(again, 'the second ask refuses as the first did').toBeInstanceOf(StoreError);
+      expect((again as StoreError).code).toBe('STORE_LOG_UNREACHED');
+    },
+  );
 });

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   HOST_CLOCK_SOURCE,
+  inspectFileReceiptStore,
   openFileReceiptStore,
   openMemoryReceiptStore,
   receiptsNeededForWindow,
@@ -27,7 +28,9 @@ import {
   type ReceiptServing,
   type ReceiptStore,
   type ReceiptStoreReader,
-  type RetainedWindow
+  type RetainedWindow,
+  type StampDeclaration,
+  type WindowClaim
 } from '../src/store.js';
 import { RECEIPT_ID_CHARS } from '../src/access.js';
 import { daysToSeconds } from '../src/duty-window.js';
@@ -2151,6 +2154,20 @@ describe('a rewrite landing underneath a walk', () => {
    */
   const REFUSED = /not the file its index was read from|does not hold the record that index was read from/u;
 
+  /**
+   * Both halves of that guard answer through one published code, and the sentence is what says which half
+   * met the file: the code is what a caller branches on, the text is what sends an operator to a position.
+   * Reading the code off the caught refusal is the half of these cases a message match cannot do, because a
+   * row of `docs/error-codes.md` is about the answer a caller reads rather than the words wrapped around it.
+   */
+  async function refusedByIndex(ask: Promise<unknown>, said: RegExp): Promise<void> {
+    const caught: unknown = await ask.then(() => null, (error: unknown) => error);
+    expect(caught, 'the read refused rather than answering').toBeInstanceOf(StoreError);
+    const refusal = caught as StoreError;
+    expect(refusal.code, 'the code the refusal carries').toBe('STORE_INDEX_DISAGREES');
+    expect(refusal.message, 'the sentence that says which half met the file').toMatch(said);
+  }
+
   /** The store file `ids` leave behind when every one of them carries `payload`. */
   async function fileOf(payload: Uint8Array, ids: readonly string[]): Promise<Buffer> {
     const dir = await emptyDir();
@@ -2207,7 +2224,7 @@ describe('a rewrite landing underneath a walk', () => {
       // waiting, since the walk has read no byte yet.
       await storeGoesQuiet();
       await rewrite(dir, foreign);
-      await expect(walk.next()).rejects.toThrow(REFUSED);
+      await refusedByIndex(walk.next(), REFUSED);
 
       // The refusal is about which file the index was built from, not about the shape of the record:
       // read the same positions out of the file that replaced the store's own and each holds a whole
@@ -2249,10 +2266,10 @@ describe('a rewrite landing underneath a walk', () => {
       await writeFile(file, foreign);
       expect(await serial(file)).toBe(identity);
 
-      await expect(walk.next()).rejects.toThrow(/does not hold the record that index was read from/u);
+      await refusedByIndex(walk.next(), /does not hold the record that index was read from/u);
       // The single record path is refused for the same reason, so no served path is left answering
       // from whatever the path happens to name.
-      await expect(store.get(IDS[0]!)).rejects.toThrow(/does not hold the record that index was read from/u);
+      await refusedByIndex(store.get(IDS[0]!), /does not hold the record that index was read from/u);
 
       const reopened = await openFileReceiptStore({ dir });
       const replaced = await served(reopened);
@@ -2298,7 +2315,7 @@ describe('a rewrite landing underneath a walk', () => {
 
       const walk = store.range(0, 2_000_000_000)[Symbol.asyncIterator]();
       expect((await walk.next()).value.id).toBe(IDS[0]);
-      await expect(walk.next()).rejects.toThrow(/does not hold the record that index was read from/u);
+      await refusedByIndex(walk.next(), /does not hold the record that index was read from/u);
     },
   );
 
@@ -2318,9 +2335,12 @@ describe('a rewrite landing underneath a walk', () => {
       // The batch the missing record sits in is refused whole: the buffer that read spans went through
       // holds the bytes of the spans read before it, and a record cut out of those is a receipt the file
       // never held, delivered as though the index and the file still agreed.
-      await expect(async () => {
-        for await (const each of store.range(STAMP, STAMP + 100)) seen.push(each.id);
-      }).rejects.toThrow(/bytes short of the span its index claims/u);
+      await refusedByIndex(
+        (async () => {
+          for await (const each of store.range(STAMP, STAMP + 100)) seen.push(each.id);
+        })(),
+        /bytes short of the span its index claims/u,
+      );
       expect(seen, 'the batches before the short one stand, and the short one serves nothing').toEqual(ids.slice(0, 6));
     },
   );
@@ -2342,7 +2362,7 @@ describe('a rewrite landing underneath a walk', () => {
       const walk = store.range(0, 2_000_000_000)[Symbol.asyncIterator]();
       await storeGoesQuiet();
       await rewrite(dir, await fileOf(FOREIGN, ids));
-      await expect(walk.next()).rejects.toThrow(/is not the file its index was read from, so none of the 3 receipts/u);
+      await refusedByIndex(walk.next(), /is not the file its index was read from, so none of the 3 receipts/u);
       await expect(walk.next()).resolves.toMatchObject({ done: true });
     },
   );
@@ -2412,7 +2432,7 @@ describe('a rewrite landing underneath a walk', () => {
       // The record the file lost is refused, and the records it still holds are answered: a read that
       // disagrees about one position does not put the store's handle out of use, and the proof that
       // refused it is the record's own digest, which no sharing of a read can reach.
-      await expect(store.get(mintedId(199))).rejects.toThrow(/bytes short of the span its index claims/u);
+      await refusedByIndex(store.get(mintedId(199)), /bytes short of the span its index claims/u);
       expect(await store.get(mintedId(3))).toEqual(RECEIPT);
     },
   );
@@ -2440,7 +2460,7 @@ describe('a rewrite landing underneath a walk', () => {
       // receipts were indexed from, so the receipts in it are refused rather than read out of it.
       await rewrite(dir, await fileOf(FOREIGN, IDS));
       const walk = store.range(0, 2_000_000_000)[Symbol.asyncIterator]();
-      await expect(walk.next()).rejects.toThrow(REFUSED);
+      await refusedByIndex(walk.next(), REFUSED);
     },
   );
 
@@ -2493,9 +2513,10 @@ describe('a rewrite landing underneath a walk', () => {
       for (let i = 0; i < 12; i++) await store.put(mintedId(i), RECEIPT, STAMP + i);
       await replaceStoreFileWithADifferentChain(dir);
       const seen: string[] = [];
-      await expect(async () => {
-        for await (const each of store.range(STAMP, STAMP + 100)) seen.push(each.id);
-      }).rejects.toThrow(
+      await refusedByIndex(
+        (async () => {
+          for await (const each of store.range(STAMP, STAMP + 100)) seen.push(each.id);
+        })(),
         /not the file its index was read from|does not hold the record|bytes short of the span its index claims/u,
       );
       expect(seen.length, 'the walk refused rather than serving bytes from a file nothing indexed').toBeLessThan(12);
@@ -2588,9 +2609,216 @@ describe('a rewrite landing underneath a walk', () => {
       await storeGoesQuiet();
       await rewrite(dir, foreign);
       const second = store.range(0, 2_000_000_000)[Symbol.asyncIterator]();
-      await expect(second.next()).rejects.toThrow(REFUSED);
+      await refusedByIndex(second.next(), REFUSED);
     },
   );
+});
+
+/**
+ * The rewrite a served store runs on its own file reads the spans its indexing claims, so it is the same
+ * disagreement a served read answers with, met at the point where the store is the reader of its volume.
+ * The row of that code says the refusal lands before the compacted bytes reach the volume beside the file,
+ * which is the half of the claim these cases can disagree with: a rewrite that got as far as writing would
+ * leave both a trim record and a temp file behind.
+ */
+describe('the compaction whose file is shorter than its own indexing', () => {
+  const STAMP = 1_780_000_000;
+
+  it(
+    'answers the filing caller with the code a served read answers with, and files no trim',
+    { timeout: 15_000 },
+    async () => {
+      const dir = await emptyDir();
+      let now = STAMP;
+      const store = await openFileReceiptStore({ dir, retention: { maxAgeSeconds: 1_000, time: fixedClock(() => now) } });
+      for (let i = 0; i < 12; i++) {
+        await store.put(mintedId(i), RECEIPT, STAMP + i);
+      }
+      // Eight of the twelve are past their period now, so the dead prefix outweighs the tail and the next
+      // append is the one the store reclaims space for.
+      now = STAMP + 1_008;
+      const file = join(dir, RECEIPT_STORE_FILE);
+      const bytes = await readFile(file);
+      const frame = bytes.length / 12;
+      // One record taken off the end by a hand other than this store's, while the store still speaks for
+      // the length it wrote: the spans a compaction copies are read through that indexing.
+      await writeFile(file, bytes.subarray(0, bytes.length - 191));
+      expect((await stat(file)).size, 'the file the store is about to read is one record shorter').toBe(bytes.length - 191);
+
+      const caught: unknown = await store.put(mintedId(12), RECEIPT, now).then(() => null, (error: unknown) => error);
+      expect(caught, 'the append whose rewrite refused is answered').toBeInstanceOf(StoreError);
+      const refusal = caught as StoreError;
+      expect(refusal.code, 'the code the refusal carries').toBe('STORE_INDEX_DISAGREES');
+      expect(refusal.message, 'the sentence that says how far short the span came').toMatch(/bytes short of the span its index claims/u);
+
+      // The refused rewrite ran no further than the read that refused it: the window's own bytes are on the
+      // volume, which is why the caller is told not to re-send, and neither a trim record nor a temp file
+      // beside the log was written by a rewrite that never got past copying.
+      expect((await stat(file)).size, 'the refused rewrite wrote nothing past the append that landed').toBe(bytes.length - 191 + frame);
+      expect((await store.chainState()).retired.trims.length, 'no trim record was filed by the refused rewrite').toBe(0);
+      const beside = (await readdir(dir)).filter((name) => name.endsWith('.compacting'));
+      expect(beside, 'no compacted bytes were written beside the file').toEqual([]);
+    },
+  );
+});
+
+/**
+ * The second of the two fields a handed value can make unspeakable, and the reason it is a code rather
+ * than a sentence: the store is told the width it was asked for and the width its own record states a name
+ * in, and which of the two a caller has to move is the whole of what the answer is for.
+ */
+describe('an id the record layout has no spelling for', () => {
+  const STAMP = 1_780_000_000;
+  /** The widest id a record's 2 byte length field states, taken from the same bound the refusal prints. */
+  const CEILING = 65_535;
+
+  it('refuses at the call that files on both engines, and moves neither chain', async () => {
+    const dir = await emptyDir();
+    const store = await openFileReceiptStore({ dir });
+    await store.put(mintedId(0), RECEIPT, STAMP);
+    const head = Buffer.from(await store.head()).toString('hex');
+    const id = 'r'.repeat(CEILING + 1);
+
+    const caught: unknown = await store.put(id, RECEIPT, STAMP + 1).then(() => null, (error: unknown) => error);
+    expect(caught, 'an unstatable id is refused rather than written short').toBeInstanceOf(StoreError);
+    const refusal = caught as StoreError;
+    expect(refusal.code, 'the code the refusal carries').toBe('RECORD_ID_OUT_OF_RANGE');
+    expect(
+      refusal.message,
+      'the sentence prints both the width asked for and the width the field holds',
+    ).toContain(`receipt id of ${String(CEILING + 1)} bytes exceeds the ${String(CEILING)} byte record limit`);
+
+    // Nothing was written and nothing was chained: the refusal lands before the record is encoded, which is
+    // what the row says about the cost of meeting it.
+    expect(Buffer.from(await store.head()).toString('hex'), 'the chain head is the one the filed record left').toBe(head);
+    expect((await store.window()).count, 'the refused append is not in the retained set').toBe(1);
+
+    // The engine that files nothing answers the same ask through the same rule, reached at the encoding
+    // every record of both engines goes through.
+    const memory = openMemoryReceiptStore({});
+    const memoryCaught: unknown = await memory.put(id, RECEIPT, STAMP).then(() => null, (error: unknown) => error);
+    expect(memoryCaught, 'the in-memory engine refuses as well').toBeInstanceOf(StoreError);
+    expect((memoryCaught as StoreError).code, 'and with the same code').toBe('RECORD_ID_OUT_OF_RANGE');
+    expect((await memory.window()).count, 'nothing was filed in memory either').toBe(0);
+
+    // An id at the ceiling is a record the layout can state, so the bound is the field's and not a narrower
+    // choice this file made beside it.
+    await expect(store.put('r'.repeat(CEILING), RECEIPT, STAMP + 2)).resolves.toBeUndefined();
+    expect((await store.window()).count, 'the id the field can state filed').toBe(2);
+  });
+});
+
+/**
+ * Why the three disclosure refusals carry no published code.
+ *
+ * Each sits in the `nowSeconds` of a `TimeSource` that a reading builds out of a record's own disclosure,
+ * and each is reached only by a caller that holds that view. This case is the reach claim kept testable
+ * rather than merely stated: every reader walked here runs to completion over records that disclose a
+ * pair, which none of them can do if any arm of a walk ever asks a disclosure view for an instant, and
+ * every answer that carries a stamp source is weighed for the two fields a claim is built out of and no
+ * reading member. If a later change handed one of these views back to a caller, or read a clock off one,
+ * this goes red at the arm that did it, and the sentence explaining the new code is written against a
+ * reader who can meet it.
+ */
+describe('the disclosure views a reading builds and keeps', () => {
+  const STAMP = 1_780_000_000;
+  /** A source with a stated width, so a claim built beside a record carries both of its fields. */
+  const STAMPING = { name: 'fixture attester', uncertaintySeconds: 30 };
+
+  /** One walk's whole answer, with each record's claim beside it. */
+  async function claimsOf(reader: ReceiptStoreReader): Promise<WindowClaim[]> {
+    const out: WindowClaim[] = [];
+    for await (const item of reader.range(0, 2_000_000_000)) out.push(item.claim);
+    return out;
+  }
+
+  /** The two fields a claim states, and nothing that reads an instant. */
+  function statesNoReadingMember(answer: StampDeclaration, said: string): void {
+    expect(Object.keys(answer).sort(), `${said}: a name and a width, and no clock to read`).toEqual([
+      'name',
+      'uncertaintySeconds',
+    ]);
+  }
+
+  it('walks every reader without asking a disclosure view for an instant', async () => {
+    const dir = await emptyDir();
+    const store = await openFileReceiptStore({ dir, retention: { maxAgeSeconds: 1_000, time: fixedClock(() => STAMP) } });
+    for (let i = 0; i < 4; i++) {
+      await store.put(mintedId(i), receiptStampedBy(STAMPING, STAMP + i), STAMP + i);
+    }
+
+    // The opening that filed the run: an append takes the sealed pair out of the state its walks read
+    // claims from, so this walk builds every view out of a payload rather than out of the header it left
+    // beside the file. The header is there, and this arm reads none of it.
+    const filed = await claimsOf(store);
+    expect(filed.length, 'the opening that filed walked to completion').toBe(4);
+
+    // The sealed-index arm, reached the only way a served store reaches it: a second opening by the same
+    // holder over the same directory, which folds the header the sealing left and answers every claim from
+    // the pair that header states without decoding a record beneath it. Which of the two served views a
+    // walk reads is settled by that folded header, so the leg above and this one are the two arms rather
+    // than one arm measured twice.
+    const reopened = await openFileReceiptStore({ dir, retention: { maxAgeSeconds: 1_000, time: fixedClock(() => STAMP) } });
+    const sealed = await claimsOf(reopened);
+    expect(sealed.length, 'the reopening walked the run its header sealed').toBe(4);
+
+    // The un-indexed opening, the inspection and the in-memory twin: the other three ways a reading reaches
+    // a disclosure view. A walk that ever asked one for an instant would not come back here at all.
+    const plainDir = await emptyDir();
+    const plain = await openFileReceiptStore({ dir: plainDir, sidecarIndex: false });
+    const inspector = await inspectFileReceiptStore({ dir });
+    const memory = openMemoryReceiptStore({});
+    for (const [each, count] of [
+      [plain, 4],
+      [memory, 2],
+    ] as const) {
+      for (let i = 0; i < count; i++) {
+        await each.put(mintedId(i), receiptStampedBy(STAMPING, STAMP + i), STAMP + i);
+      }
+    }
+
+    // An index file is what makes the reopening's fold possible and is what the declined opening never
+    // writes, which is the difference these two assertions state. Neither one settles which served view a
+    // walk reads: the opening that filed the run keeps a header beside its file and reads none of it.
+    expect(
+      (await readdir(dir)).includes(RECEIPT_SIDECAR_FILE),
+      'the indexed run left a header for a reopening to fold',
+    ).toBe(true);
+    expect((await readdir(plainDir)).includes(RECEIPT_SIDECAR_FILE), 'the declined one wrote none').toBe(false);
+
+    const arms: readonly [readonly WindowClaim[], string, boolean][] = [
+      [filed, 'the per-record arm of the opening that filed the run', true],
+      [sealed, 'the sealed index arm of a reopening that folded its header', true],
+      [await claimsOf(plain), 'the per-record arm of an un-indexed opening', true],
+      [await claimsOf(inspector), 'the inspection arm', false],
+      [await claimsOf(memory), 'the engine that files nothing', true],
+    ];
+    for (const [claims, said, statesTheWidth] of arms) {
+      expect(claims.length, `${said}: the walk served its whole run rather than refusing it`).toBeGreaterThan(0);
+      for (const claim of claims) {
+        expect(claim.stamped.name, `${said}: the source a claim states is the record's own`).toBe(STAMPING.name);
+        // The bound is the one place the two readers differ, and it differs by rule rather than by
+        // accident: an inspection holds no measurement of the source a carried copy discloses, so it
+        // declines the width and every edge verdict with it. A name without a width is not a narrower
+        // claim, and a case that let the inspection state one would be reading a clock it never held.
+        expect(
+          claim.stamped.uncertaintySeconds,
+          `${said}: ${statesTheWidth ? 'a served claim weighs the edge against the width the record states' : 'an inspection states no width and weighs no edge'}`,
+        ).toBe(statesTheWidth ? STAMPING.uncertaintySeconds : null);
+        if (!statesTheWidth) {
+          expect(claim.state, `${said}: and the verdict that null buys`).toBe('bound-unknown');
+        }
+        statesNoReadingMember(claim.stamped, said);
+      }
+    }
+
+    // The one member a caller may ask about a clock answers the pair for the reading that holds the store,
+    // and still hands out nothing that reads an instant.
+    statesNoReadingMember(store.timeSource(), 'an opening states its own source');
+    statesNoReadingMember(reopened.timeSource(), 'a reopening states its own source and no view of a record');
+    statesNoReadingMember(plain.timeSource(), 'indexed or not changes what it names, not what it carries');
+    statesNoReadingMember(memory.timeSource(), 'and the in-memory engine answers the same shape');
+  });
 });
 
 /**

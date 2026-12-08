@@ -711,7 +711,7 @@ function windowClaim(source: TimeSource, iat: number, from: number, to: number):
 }
 
 /**
- * Ten refusals, answering ten different questions about five different things: the file on the
+ * Fourteen refusals, answering questions about five different things: the file on the
  * volume, the index beside it, a value being written now, the configuration it was opened with, and who
  * holds the directory.
  *
@@ -740,6 +740,15 @@ function windowClaim(source: TimeSource, iat: number, from: number, to: number):
  * same reason `RECORD_STAMP_OUT_OF_RANGE` is: a value the layout cannot state is not a value a reading
  * of these bytes can be believed for, and on either arm that appends, a saturating write would publish a
  * period nobody chose.
+ * `RETENTION_BOUND_OUT_OF_RANGE` is the same saturating field asked of the other number: the durability
+ * bound a store was opened with, wider than the 4 byte field a trim record files a bound in, so the ceiling
+ * would be filed as the setting and read back as a configuration nobody chose while the retention manifest
+ * beside it copied the true number. It is answered at the opening, at the call that constructs the in-memory
+ * twin, and on the command line as a usage refusal naming the flag an operator typed, all of them before a
+ * byte of the file is touched. It is not either of the two record bounds above, which refuse a period a
+ * record is being filed with and answer at the encoding that record goes through, and it is not
+ * `RETENTION_WINDOW_UNHOLDABLE`, which weighs two configured numbers against the traffic the file has already
+ * carried while this one weighs one number against a field.
  * `STORE_DIRECTORY_OWNED` and `STORE_OWNER_UNCLEAR` are both about the directory rather than about a
  * byte in it, and they are kept apart because the operator's road out is different for each. The first
  * names a holder the caller can see is running: two processes appending to one log fork the chain, so
@@ -765,10 +774,27 @@ function windowClaim(source: TimeSource, iat: number, from: number, to: number):
  * a POSIX one completes the move underneath the handle, which is why the wait is the whole of the fix on
  * one platform and untestable on the other. The refusal is the limit of the wait stated as a code rather
  * than left as whatever the volume's own error string happens to say.
+ * `STORE_INDEX_DISAGREES` is about the index beside the file rather than about either half on its own: the
+ * reading holds positions the store derived from one set of bytes and the read answered from another, so the
+ * record at that position is not the record that indexing named. It is the short read the first paragraph
+ * above declines to call a broken chain, and it is not `STORE_SIDECAR_SEAL_UNMATCHED` either, because that
+ * one weighs a seal a carried copy's header states and this one weighs a position the reading already
+ * trusted. Either reader meets it: an opening at its own record reads and at the rewrite it runs after a
+ * window, and an inspection at the single record it reads back.
+ * `STORE_LOG_UNREACHED` is about the file on the volume being there or not: an inspection read the log, said
+ * so in its own answer, and then found nothing at that path when a record was asked of it. The chain figures
+ * it already stated stand, because they were read off bytes it held, and what is refused is one record this
+ * reading can no longer reach. An opening never answers with it, because an opening that cannot open the path
+ * has no inspection to complete.
+ * `RECORD_ID_OUT_OF_RANGE` is about a value being written now, the sibling of
+ * `RECORD_STAMP_OUT_OF_RANGE` for the other field a record states in a bounded width: an id longer than the
+ * layout's 2-byte length field cannot be spelled in a record at all, and it is handed to the store rather
+ * than derived by it, which is what makes it the caller's to fix. Nothing was written and no chain moved.
  */
 export type StoreErrorCode =
   | 'STORE_CHAIN_BROKEN'
   | 'RECORD_STAMP_OUT_OF_RANGE'
+  | 'RECORD_ID_OUT_OF_RANGE'
   | 'RETENTION_WINDOW_UNHOLDABLE'
   | 'STORE_RECEIPT_KIND_MISMATCH'
   | 'RECORD_BOUND_OUT_OF_RANGE'
@@ -777,6 +803,8 @@ export type StoreErrorCode =
   | 'STORE_DIRECTORY_OWNED'
   | 'STORE_OWNER_UNCLEAR'
   | 'STORE_SIDECAR_SEAL_UNMATCHED'
+  | 'STORE_INDEX_DISAGREES'
+  | 'STORE_LOG_UNREACHED'
   | 'STORE_COMPACTION_HELD_BY_READER';
 
 export class StoreError extends Error {
@@ -1326,7 +1354,10 @@ function assertReceiptKind(kind: ReceiptRecordKind, retention: ReceiptRetention 
  */
 function assertRecordable(idBytes: number, iat: number): void {
   if (idBytes > MAX_ID_BYTES) {
-    throw new Error(`receipt id of ${String(idBytes)} bytes exceeds the ${String(MAX_ID_BYTES)} byte record limit`);
+    throw new StoreError(
+      'RECORD_ID_OUT_OF_RANGE',
+      `receipt id of ${String(idBytes)} bytes exceeds the ${String(MAX_ID_BYTES)} byte record limit`,
+    );
   }
   assertStamp(iat);
 }
@@ -2522,7 +2553,10 @@ async function readRange(file: FileHandle, length: number, position: number): Pr
   const buffer = Buffer.alloc(length);
   const { bytesRead } = await file.read(buffer, 0, length, position);
   if (bytesRead !== length) {
-    throw new Error(`store file ended ${length - bytesRead} bytes short of the span its index claims`);
+    throw new StoreError(
+      'STORE_INDEX_DISAGREES',
+      `store file ended ${length - bytesRead} bytes short of the span its index claims`,
+    );
   }
   return buffer;
 }
@@ -3051,7 +3085,10 @@ async function readWholeSpan(file: FileHandle, scratch: Scratch, start: number, 
   const span = scratchSpace(scratch, end - start);
   const { bytesRead } = await file.read(span, 0, end - start, start);
   if (bytesRead !== end - start) {
-    throw new Error(`store file ended ${String(end - start - bytesRead)} bytes short of the span its index claims`);
+    throw new StoreError(
+      'STORE_INDEX_DISAGREES',
+      `store file ended ${String(end - start - bytesRead)} bytes short of the span its index claims`,
+    );
   }
   return span.subarray(0, end - start);
 }
@@ -3084,7 +3121,8 @@ async function handleOn(
   await putDown(walk);
   walk.file = await open(path, 'r');
   if (serialOf(await walk.file.stat()) !== state.identity) {
-    throw new Error(
+    throw new StoreError(
+      'STORE_INDEX_DISAGREES',
       `receipt store file ${path} is not the file its index was read from, so none of the ` +
         `${String(batch.length)} receipts of this read has a position that is safe to read`,
     );
@@ -3209,7 +3247,8 @@ function provedReceipt(frame: Buffer, where: Location, id: string): Uint8Array {
   const payloadAt = where.offset - where.recordStart;
   const recomputed = Buffer.from(sha256(frame.subarray(FRAME_LEN_BYTES, frame.length - DIGEST_BYTES)));
   if (!recomputed.equals(where.digest) || !frame.subarray(payloadAt + where.length).equals(where.digest)) {
-    throw new Error(
+    throw new StoreError(
+      'STORE_INDEX_DISAGREES',
       `receipt ${id} is indexed at byte ${String(where.recordStart)} of the store file, which does not hold the record that index was read from, so its bytes are not safe to serve`,
     );
   }
@@ -3871,6 +3910,18 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
    * back out of the file first: a record no caller was answered for is not something a later window
    * should find itself written behind, and an opening that walked the file would otherwise read a chain
    * of receipts the store had refused as if they had been accepted.
+   *
+   * The refusal raised below the write is the volume's, not this file's, and it is left exactly as the
+   * volume answered it. `refusal` holds whatever the write, the sync or the rollback raised and hands it
+   * to every caller of the window, so the answer a deployment meets for a disk that will not flush is the
+   * errno the syscall returned and the `code` the platform set beside it, which is what an operator on the
+   * machine with the failing volume acts on. The sentence below is the one arm that is this file's own, and
+   * it is reached only when `refusesSync` has been told to answer true, which only `failNextSyncForTesting`
+   * can do. `gateway/test/index-exports.test.ts` refuses that seam to a deployment: the entry point carries
+   * nothing named for the asking. So a published code here would be a row naming the seam and not the
+   * surface, since the reader it described would be a caller who cannot exist while the caller who does meet
+   * a refused sync meets an errno no row here claims. The class answer for a durability failure is therefore
+   * the volume's own code, stated the way `STORE_COMPACTION_HELD_BY_READER` states the one beside it.
    */
   async function writeWindow(records: readonly WindowRecord[], through: number): Promise<Error | null> {
     const file = await appenderOn();
@@ -4271,6 +4322,19 @@ function servedSourceOf(receipt: Uint8Array, id: string): TimeSource {
  * earlier records under the clock they were stamped from exactly as it did reading them off the payload:
  * the rotation is what costs the pair, since the run beneath a header then holds two disclosures and the
  * header ends up naming neither.
+ *
+ * The reading member is a guard on the same shape as the other two views state of theirs, and it is the
+ * reason this refusal carries no published code. All three views are built inside `claimOf`, which hands
+ * one to `windowClaim` and keeps nothing: `windowClaim` reads `name` and `uncertaintySeconds` and the view
+ * goes out of reach when it returns. No member of `ReceiptStore` or `ReceiptStoreInspector` answers a
+ * `TimeSource`, so no caller of this build can ask a disclosure view for an instant and no reader outside
+ * this repository can meet this line. A code here would be a row about a caller that cannot exist, which
+ * is the shape the row of `RECORD_ID_OUT_OF_RANGE` is not: that one is answered at a call an outside
+ * caller makes. `gateway/test/store.test.ts` keeps the reach claim testable rather than merely stated, and it
+ * walks this arm rather than only the two that read a payload: a second opening over a directory whose sealing
+ * stated a pair folds that header, so the view its walk builds is this one and a walk that read a clock off it
+ * would be refused at this line. What keeps the reading member beside the pair is the declared `TimeSource`
+ * return type, which a deletion trips before any case runs.
  */
 function sealedSourceOf(sealed: StampDeclaration): (receipt: Uint8Array, id: string) => TimeSource {
   return () => ({
@@ -4679,7 +4743,7 @@ export async function inspectFileReceiptStore(options: {
   async function throughLog<T>(what: string, work: (file: FileHandle) => Promise<T>): Promise<T> {
     const file = await open(path, 'r').catch(() => null);
     if (file === null) {
-      throw new Error(`the log this inspection read is not at ${path} to ${what}`);
+      throw new StoreError('STORE_LOG_UNREACHED', `the log this inspection read is not at ${path} to ${what}`);
     }
     try {
       return await work(file);

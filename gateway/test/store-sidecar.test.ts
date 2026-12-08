@@ -861,8 +861,10 @@ describe('no byte leaves without the guard checking it', () => {
       expect(report.refused).toBeNull();
       expect(report.asked.rcpt_01).toBe(hex(RECEIPT));
       expect(report.asked.rcpt_03).toBe(hex(RECEIPT));
+      expect(report.asked.rcpt_02).toContain('STORE_INDEX_DISAGREES: receipt rcpt_02 is indexed at byte');
       expect(report.asked.rcpt_02).toContain('does not hold the record that index was read from');
       expect(report.walked.map((item) => item.id)).toEqual(['rcpt_01']);
+      expect(report.walkRefused).toContain('STORE_INDEX_DISAGREES');
       expect(report.walkRefused).toContain('does not hold the record that index was read from');
 
       // The same bytes re-derived from the file are what the store has always called a broken chain, so
@@ -889,6 +891,7 @@ describe('no byte leaves without the guard checking it', () => {
       asked: Record<string, string>;
     };
     expect(report.walked).toEqual([]);
+    expect(report.walkRefused).toContain('STORE_INDEX_DISAGREES');
     expect(report.walkRefused).toContain('does not hold the record that index was read from');
     expect(report.asked.rcpt_01).toContain('refused:');
     expect(report.asked.rcpt_03).toBe(hex(RECEIPT));

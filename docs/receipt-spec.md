@@ -1821,7 +1821,8 @@ because nothing was ever written there. The head the reader reports afterward is
 complete record, and the next receipt chains onto that head as though the cut had cost only the
 unfinished record (the walk's stop in `gateway/src/store.ts`, and the `partial-tail-repair` tail in
 `chain-v1.json`). A short read behind a length that does not lie about its own size is the different
-case: that is a refusal, not a short file.
+case: that is a refusal, not a short file, and it is the one finding of
+`STORE_INDEX_DISAGREES` where the file ends inside a span the store's own indexing claimed.
 
 **The refusals a reader reproduces.** Two refusals come off the bytes, and each names the byte offset it
 stopped at (`StoreErrorCode` in `gateway/src/store.ts`). A chain that cannot be read raises
