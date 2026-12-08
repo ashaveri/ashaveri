@@ -2713,11 +2713,12 @@ describe('an id the record layout has no spelling for', () => {
  *
  * Each sits in the `nowSeconds` of a `TimeSource` that a reading builds out of a record's own disclosure,
  * and each is reached only by a caller that holds that view. This case is the reach claim kept testable
- * rather than merely stated: all three readers walk to completion over records that disclose a pair, which
- * they cannot do if any arm of the walk ever asks a disclosure view for an instant, and every answer that
- * carries a stamp source is weighed for the two fields a claim is built out of and no reading member. If a
- * later change handed one of these views back to a caller, or read a clock off one, this goes red at the
- * arm that did it, and the sentence explaining the new code is written against a reader who can meet it.
+ * rather than merely stated: every reader walked here runs to completion over records that disclose a
+ * pair, which none of them can do if any arm of a walk ever asks a disclosure view for an instant, and
+ * every answer that carries a stamp source is weighed for the two fields a claim is built out of and no
+ * reading member. If a later change handed one of these views back to a caller, or read a clock off one,
+ * this goes red at the arm that did it, and the sentence explaining the new code is written against a
+ * reader who can meet it.
  */
 describe('the disclosure views a reading builds and keeps', () => {
   const STAMP = 1_780_000_000;
@@ -2746,12 +2747,22 @@ describe('the disclosure views a reading builds and keeps', () => {
       await store.put(mintedId(i), receiptStampedBy(STAMPING, STAMP + i), STAMP + i);
     }
 
-    // The sealed-index arm: the header states the pair the sealing read off every record beneath it, so
-    // this walk builds each view out of the header rather than out of a payload.
-    const sealed = await claimsOf(store);
-    expect(sealed.length, 'the sealed run walked to completion').toBe(4);
+    // The opening that filed the run: an append takes the sealed pair out of the state its walks read
+    // claims from, so this walk builds every view out of a payload rather than out of the header it left
+    // beside the file. The header is there, and this arm reads none of it.
+    const filed = await claimsOf(store);
+    expect(filed.length, 'the opening that filed walked to completion').toBe(4);
 
-    // The per-record arm, the inspection arm and the in-memory twin: the other three ways a reading reaches
+    // The sealed-index arm, reached the only way a served store reaches it: a second opening by the same
+    // holder over the same directory, which folds the header the sealing left and answers every claim from
+    // the pair that header states without decoding a record beneath it. Which of the two served views a
+    // walk reads is settled by that folded header, so the leg above and this one are the two arms rather
+    // than one arm measured twice.
+    const reopened = await openFileReceiptStore({ dir, retention: { maxAgeSeconds: 1_000, time: fixedClock(() => STAMP) } });
+    const sealed = await claimsOf(reopened);
+    expect(sealed.length, 'the reopening walked the run its header sealed').toBe(4);
+
+    // The un-indexed opening, the inspection and the in-memory twin: the other three ways a reading reaches
     // a disclosure view. A walk that ever asked one for an instant would not come back here at all.
     const plainDir = await emptyDir();
     const plain = await openFileReceiptStore({ dir: plainDir, sidecarIndex: false });
@@ -2766,16 +2777,18 @@ describe('the disclosure views a reading builds and keeps', () => {
       }
     }
 
-    // Which of the two served views each arm is walking through is settled by whether the opening keeps an
-    // index, so the two cases below are the two arms rather than one arm measured twice.
+    // An index file is what makes the reopening's fold possible and is what the declined opening never
+    // writes, which is the difference these two assertions state. Neither one settles which served view a
+    // walk reads: the opening that filed the run keeps a header beside its file and reads none of it.
     expect(
       (await readdir(dir)).includes(RECEIPT_SIDECAR_FILE),
-      'the indexed opening sealed a header for the run it filed',
+      'the indexed run left a header for a reopening to fold',
     ).toBe(true);
     expect((await readdir(plainDir)).includes(RECEIPT_SIDECAR_FILE), 'the declined one wrote none').toBe(false);
 
     const arms: readonly [readonly WindowClaim[], string, boolean][] = [
-      [sealed, 'the sealed index arm', true],
+      [filed, 'the per-record arm of the opening that filed the run', true],
+      [sealed, 'the sealed index arm of a reopening that folded its header', true],
       [await claimsOf(plain), 'the per-record arm of an un-indexed opening', true],
       [await claimsOf(inspector), 'the inspection arm', false],
       [await claimsOf(memory), 'the engine that files nothing', true],
@@ -2802,6 +2815,7 @@ describe('the disclosure views a reading builds and keeps', () => {
     // The one member a caller may ask about a clock answers the pair for the reading that holds the store,
     // and still hands out nothing that reads an instant.
     statesNoReadingMember(store.timeSource(), 'an opening states its own source');
+    statesNoReadingMember(reopened.timeSource(), 'a reopening states its own source and no view of a record');
     statesNoReadingMember(plain.timeSource(), 'indexed or not changes what it names, not what it carries');
     statesNoReadingMember(memory.timeSource(), 'and the in-memory engine answers the same shape');
   });

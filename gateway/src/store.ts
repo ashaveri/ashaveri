@@ -740,6 +740,15 @@ function windowClaim(source: TimeSource, iat: number, from: number, to: number):
  * same reason `RECORD_STAMP_OUT_OF_RANGE` is: a value the layout cannot state is not a value a reading
  * of these bytes can be believed for, and on either arm that appends, a saturating write would publish a
  * period nobody chose.
+ * `RETENTION_BOUND_OUT_OF_RANGE` is the same saturating field asked of the other number: the durability
+ * bound a store was opened with, wider than the 4 byte field a trim record files a bound in, so the ceiling
+ * would be filed as the setting and read back as a configuration nobody chose while the retention manifest
+ * beside it copied the true number. It is answered at the opening, at the call that constructs the in-memory
+ * twin, and on the command line as a usage refusal naming the flag an operator typed, all of them before a
+ * byte of the file is touched. It is not either of the two record bounds above, which refuse a period a
+ * record is being filed with and answer at the encoding that record goes through, and it is not
+ * `RETENTION_WINDOW_UNHOLDABLE`, which weighs two configured numbers against the traffic the file has already
+ * carried while this one weighs one number against a field.
  * `STORE_DIRECTORY_OWNED` and `STORE_OWNER_UNCLEAR` are both about the directory rather than about a
  * byte in it, and they are kept apart because the operator's road out is different for each. The first
  * names a holder the caller can see is running: two processes appending to one log fork the chain, so
@@ -4321,7 +4330,11 @@ function servedSourceOf(receipt: Uint8Array, id: string): TimeSource {
  * `TimeSource`, so no caller of this build can ask a disclosure view for an instant and no reader outside
  * this repository can meet this line. A code here would be a row about a caller that cannot exist, which
  * is the shape the row of `RECORD_ID_OUT_OF_RANGE` is not: that one is answered at a call an outside
- * caller makes. `gateway/test/store.test.ts` keeps the reach claim testable rather than merely stated.
+ * caller makes. `gateway/test/store.test.ts` keeps the reach claim testable rather than merely stated, and it
+ * walks this arm rather than only the two that read a payload: a second opening over a directory whose sealing
+ * stated a pair folds that header, so the view its walk builds is this one and a walk that read a clock off it
+ * would be refused at this line. What keeps the reading member beside the pair is the declared `TimeSource`
+ * return type, which a deletion trips before any case runs.
  */
 function sealedSourceOf(sealed: StampDeclaration): (receipt: Uint8Array, id: string) => TimeSource {
   return () => ({

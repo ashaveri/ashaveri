@@ -312,22 +312,34 @@ own file are the refusals raised after a window's bytes have reached the volume,
 later attempt clears by itself,
 because it belongs to a reader rather than to a writer and a reader puts its handle down.
 
-**What this union deliberately does not name.** Three refusals on the read and serve routes stay outside these codes,
-and each stays out for a reason a reader can test rather than prefer. The first is the refusal of an index block asked
-to carry no record: a block is only ever written from a run the store has filed, so the refusal is an invariant about
-this file's own writer rather than an answer to anybody, and publishing a row for it would promise a reader an answer it
-cannot be met with. The second is the refusal of a sync the volume would not complete. The sentence this store states
-for that refusal is reached only through a seam that trades durability away to give a case something to run, and that
-seam is kept off the surface a deployment reaches by a case in `gateway/test/index-exports.test.ts`, so the answer a real
-volume gives is its own errno and the code the platform set beside it, which is what an operator on the machine with the
-failing disk acts on. Naming the seam here would row a caller who cannot exist while leaving the caller who does meet a
-refused sync described by nothing. The third
-is the refusal of a reading that asks a record's disclosed source for an instant. A served claim, an inspection of a
-carried copy and a walk through an index that sealed a pair each build a source view out of what the record says about
-itself, and hand it to the one function that turns a name and a width into a window verdict; no member of the store's
+**What this union deliberately does not name.** Six bare refusals sit in `gateway/src/store.ts` outside these codes,
+and a reader counts them with `grep -cE 'throw new Error\(' gateway/src/store.ts` rather than taking the figure on
+trust: two are refusals of a state no caller can ask the store to be in, one is a wrapper carrying somebody else's
+code rather than a refusal left unnamed, and three are the views a reading builds out of a record's own disclosure.
+Each stays out for a reason a reader can test rather than prefer. Of the first two, the invariant is the refusal in
+`encodeBlock` of an index block asked to carry no record: a block is only ever written from a run the store has filed,
+so the refusal is about this file's own writer rather than an answer to anybody, and publishing a row for it would
+promise a reader an answer that cannot be met with. The second is the refusal in `writeWindow` of a sync the
+volume would not complete. The sentence this store states for that refusal is reached only through a seam that trades
+durability away to give a case something to run, and that seam is kept off the surface a deployment reaches by a case
+in `gateway/test/index-exports.test.ts`, so the answer a real volume gives is its own errno and the code the platform
+set beside it, which is what an operator on the machine with the failing disk acts on. Naming the seam here would row
+a caller who cannot exist while leaving the caller who does meet a refused sync described by nothing. The wrapper is
+`stampDisclosureOf`'s: a cause that states a published code leaves this site raised as a `ReceiptError` carrying that
+code, so the arm which reaches here unnamed is a cause that named nothing to begin with, and quoting it as it arrived
+renames nothing that was named. The three views are `stampedSourceOf`, `servedSourceOf` and `sealedSourceOf`, each a
+refusal of a reading that asks a record's disclosed source for an instant. A served claim, an inspection of a carried
+copy and a walk through an index that sealed a pair each build a source view out of what the record says about itself,
+and hand it to the one function that turns a name and a width into a window verdict; no member of the store's
 interface gives that view back to a caller, so the refusal is a guard against a later reader of this file rather than an
-answer any outside verifier meets. The three are pinned as unreachable by `gateway/test/store.test.ts`, which walks all
-four readers to completion over records that disclose a pair and refuses any answer that carries a reading member.
+answer any outside verifier meets. `gateway/test/store.test.ts` keeps that reach claim testable rather than merely
+stated, and it walks the sealed arm for real: the opening that filed a run reads each claim off the record beneath it,
+because an append takes the sealed pair away from the state its walks read from, and it is a reopening that folds the
+header the sealing left which builds the views out of that header. Every walk the case opens runs to completion over
+records that disclose a pair, and every answer carrying a stamp source is weighed for two fields and no reading member.
+What keeps a reading member beside the name and the width at all is the declared `: TimeSource` return type on the three
+builders, which a deletion trips before any case runs; the case cannot see a refusal removed, because the absence of a
+walk that reads a clock is the very thing it asserts.
 
 | Code | Union | Raised when | What the caller does | Verdict |
 |---|---|---|---|---|
