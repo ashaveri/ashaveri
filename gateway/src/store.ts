@@ -2365,6 +2365,11 @@ async function readStore(path: string, file: FileHandle, sidecar: SidecarState |
         // this opening stops maintaining it and lets the served walk read each claim off its own record.
         const extendable = sameSealed(sealedOf(loaded.scan), loaded.sealed);
         if (!extendable) {
+          // The resets are what the flush below runs against. Leaving `previous` and `pending` set would
+          // append this tail beneath a header that names a pair its own run contradicts, and a process
+          // dying before the walk re-seals would hand the next opening an index that reads as extendable.
+          // No case sees this state, because the walk reaches the same end bytes either way, so the
+          // reason lives here rather than in a test: the window is the defect, not the end state.
           sidecar.previous = null;
           sidecar.sealed = null;
           sidecar.pending = [];

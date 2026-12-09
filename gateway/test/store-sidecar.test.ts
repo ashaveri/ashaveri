@@ -1562,7 +1562,7 @@ describe('an opening that cannot extend its index re-seals it from the file', ()
 
     // One more record, filed by the store that just re-sealed. Its entry waits for a block of them, so the index
     // on disk is once again shorter than the log beside it, and that is the designed state: a lag the reader
-    // reports rather than refuses, which is the rule this lane must not turn into a refusal.
+    // reports rather than refuses, which is the rule this change must not turn into a refusal.
     await resealed.put('rcpt_03', THIRD_DISCLOSURE, STAMP + 120);
     await storeGoesQuiet();
     const lagging = await readReceiptStoreCheckpoint(dir);
