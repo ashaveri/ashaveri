@@ -5,15 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toHex } from '../src/digest.js';
 import {
+  inspectFileReceiptStore,
   openFileReceiptStore,
   readReceiptStoreCheckpoint,
+  HOST_CLOCK_SOURCE,
   RECEIPT_OWNER_FILE,
   RECEIPT_SIDECAR_FILE,
   RECEIPT_STORE_FILE,
   type ReceiptRetention,
 } from '../src/store.js';
 import { readRetentionEvidence } from '../src/retention-evidence.js';
-import { fixedClock } from './helpers.js';
+import { fixedClock, receiptStampedBy } from './helpers.js';
 
 /**
  * Reading retention assessment evidence out of a store directory.
@@ -548,5 +550,76 @@ describe('what the evidence states about the window the store reported', () => {
     const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
     expect(evidence.retained).toEqual({ from: 0, to: 0, count: 0 });
     expect(evidence.coverage.span, 'nothing survives, so no span is stated either').toBeNull();
+  });
+});
+
+/**
+ * The one figure a checkpoint arm can be wrong about, stated where the door leaves it.
+ *
+ * A saving falls behind its log as soon as a record arrives that no sealing has reached, and the probe reports
+ * the run the index sealed rather than the run the file holds. `store-sidecar.test.ts` holds the byte-level
+ * witness for that, including the case where the next opening widens it again. This case holds the consequence
+ * for the evidence, because it is the evidence a document is composed from: two members of one answer disagree
+ * about how many receipts the volume holds, the arm says one and the window says two, and nothing in either
+ * says which of them came from saved state. It is recorded here rather than repaired because no term this door
+ * can weigh separates a lagging saving from a carried one, and the lag is the ordinary state of a live store.
+ */
+describe('what a checkpoint arm states when its index has fallen behind its log', () => {
+  it('carries the sealed run and the held count side by side, without reconciling them', async () => {
+    const dir = await emptyDir();
+    await fileWith(dir, ['rcpt_01'], false);
+    const grew = await openFileReceiptStore({ dir, sidecarIndex: false });
+    await grew.put('rcpt_02', RECEIPT, STAMP + 60);
+
+    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
+    expect(evidence.coverage.runs, 'the arm did not state the run the index sealed').toEqual([{ from: 0, to: 0 }]);
+    expect(evidence.coverage.observedHead?.sequence).toBe(0);
+    expect(evidence.retained, 'the window no longer reports what the bytes hold').toEqual({ from: STAMP, to: STAMP + 60, count: 2 });
+  });
+});
+
+/**
+ * The held count and the readable count are two answers, and one witness keeps them two.
+ *
+ * `retained` is the volume's figure: the store reports what its file holds, payloads this build cannot decode
+ * among them, because the fault that stops a record being handed over is in a decoder rather than in a
+ * directory. What a store can produce is the other question, and a served read answers it: `range()` hands
+ * over the records it proved and names the ones it declined, under the decoder's own code, in its `refusal`
+ * member. The door itself reads neither half of that gap, because counting it there meant walking the whole
+ * window on every evidence reading to buy a figure no caller of this door takes, and a caller who wants it
+ * is by then holding a read that states it for free.
+ *
+ * The case below files one payload this build opens beside one it does not, and asserts both halves over the
+ * same bytes: `retained` counts the unreadable record, and a served walk over the same window hands over the
+ * readable one and declines the other under a named code. Fold the served set into `retained` and the first
+ * assertion reddens; make the walk silent about what it met and the second reddens. That is what keeps a
+ * later hand from quietly making `retained` mean readable, in either direction.
+ */
+describe('what the window counts and what the store hands over', () => {
+  it('counts an unreadable record as held, and declines it under a named code when served', async () => {
+    const dir = await emptyDir();
+    const store = await openFileReceiptStore({ dir });
+    await store.put('rcpt_01', receiptStampedBy(HOST_CLOCK_SOURCE, STAMP), STAMP);
+    await store.put('rcpt_02', RECEIPT, STAMP + 60);
+    await openFileReceiptStore({ dir });
+
+    // Half one: the volume's unit. The undecodable payload is inside the count, because the bytes are held.
+    const evidence = await readRetentionEvidence({ dir, ...DECLARATION });
+    expect(evidence.retained, 'the held set stopped being the held set').toEqual({ from: STAMP, to: STAMP + 60, count: 2 });
+
+    // Half two: the served read's answer over the same window, stating code, count and ids for the record it
+    // met. The reader is the door's own non-writing one, so the walk is a reading rather than an opening.
+    const reader = await inspectFileReceiptStore({ dir });
+    const walk = reader.range(evidence.retained.from, evidence.retained.to + 1);
+    const handed: string[] = [];
+    for await (const each of walk) {
+      handed.push(each.id);
+    }
+    expect(handed, 'the served walk did not hand over the record this build decodes').toEqual(['rcpt_01']);
+    expect(handed.length + (await walk.refusal).reduce((total, each) => total + each.count, 0), 'the walk accounted for fewer records than the window holds')
+      .toBe(evidence.retained.count);
+    expect(await walk.refusal, 'the served walk said nothing about the payload it declined').toEqual([
+      { code: 'MALFORMED_CBOR', count: 1, ids: ['rcpt_02'], reader: 'inspection' },
+    ]);
   });
 });

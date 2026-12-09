@@ -1400,3 +1400,180 @@ describe('a checkpoint read costs the volume nothing', () => {
     ]);
   });
 });
+
+/**
+ * A checkpoint states the run its index sealed, which is not always the run its log holds.
+ *
+ * An index is a saving, and a saving falls behind the file beneath it as soon as a record is appended that no
+ * sealing has reached. Two ordinary routes leave one: a deployment mixing an opening that keeps an index with
+ * one that declined it, and a copy carried off between the two. Neither moves a byte of the chain, and every
+ * term of belief holds throughout, so the loader returns the shorter run the index speaks for and the probe
+ * reports it.
+ *
+ * These cases record that as the measured reach of a checkpoint arm. A refusal on "the log runs past the
+ * index" was written here and withdrawn: it reddens the unfinished-block case above and the last leg of
+ * `checkpoint-evidence-drill.test.ts`, because a live store holding records its next sealing has not reached
+ * is byte for byte the same shape, and that lag is precisely what the drill reconciles against the customer's
+ * ledger. Nothing either door can weigh separates a saving the next sealing catches up with from a saving
+ * carried in from a volume that stopped earlier, and the two cases below are that division stated as bytes:
+ * one run that repairs itself, and one figure that only the opening would have corrected.
+ */
+describe('a checkpoint states the run its index sealed and not the run its log holds', () => {
+  /** A log of two receipts whose index sealed while it held one and was never rewritten. */
+  async function lagging(): Promise<string> {
+    const dir = await emptyDir();
+    await fileWith(dir, ['rcpt_01']);
+    expect(readSidecar(await sidecarBytes(dir)).entries.map((entry) => entry.seq)).toEqual([0]);
+    const grew = await openFileReceiptStore({ dir, sidecarIndex: false });
+    await grew.put('rcpt_02', OTHER_RECEIPT, STAMP + 60);
+    expect(frames(await readFile(storeFile(dir))).length, 'the log the fixture means to state').toBe(2);
+    return dir;
+  }
+
+  it('states the sealed run beside a log that holds a record past it', { timeout: CASE_TIMEOUT }, async () => {
+    const dir = await lagging();
+    const before = await readdir(dir);
+    const log = await readFile(storeFile(dir));
+    const index = await sidecarBytes(dir);
+
+    const checkpoint = await readReceiptStoreCheckpoint(dir);
+    expect(checkpoint.present, 'a saving behind its own log was refused outright').toBe(true);
+    expect(checkpoint.lastSequence, 'the arm stated an end its own log has moved past').toBe(0);
+
+    // The narrowing belongs to the arm and to nothing the store serves. Opened rather than probed, the same
+    // volume reports both receipts, which is why a reader of a checkpoint arm is reading saved state.
+    const truth = JSON.parse(await answer(dir, { ids: ['rcpt_01', 'rcpt_02'], declined: true }));
+    expect(truth.window.count, 'the log the probe read held only one record').toBe(2);
+
+    // And the look that stated the short run changed neither file to state it.
+    expect(await readdir(dir), 'weighing a lagging saving wrote into the directory').toEqual(before);
+    expect(await readFile(storeFile(dir)), 'the reading touched the log').toEqual(log);
+    expect(await sidecarBytes(dir), 'the reading rewrote the index it reported').toEqual(index);
+  });
+
+  it('is widened back to the file by the next sealing, which no reading can be asked to predict', { timeout: CASE_TIMEOUT }, async () => {
+    // The other half of the division: a live volume repairs this figure by itself, the moment anything opens
+    // it with the index kept. A probe that refused a lagging saving would refuse the ordinary state of every
+    // store between two sealings, which is what the case above pins and what the drill's last leg depends on.
+    const dir = await lagging();
+    expect((await readReceiptStoreCheckpoint(dir)).lastSequence).toBe(0);
+
+    await openFileReceiptStore({ dir });
+    const widened = await readReceiptStoreCheckpoint(dir);
+    expect(widened.present, 'the sealing this volume runs did not leave an index behind').toBe(true);
+    expect(widened.lastSequence, 'the re-derived index still speaks for less than the log beside it').toBe(1);
+  });
+});
+
+/**
+ * What a keeping store leaves in its index when the tail it just read discloses a source that header names none for.
+ *
+ * A header may state one disclosure pair: the pair every record beneath it carries. An append disclosing another
+ * takes the index out of maintenance, because the sealing that wrote that header checked neither of the two, and
+ * the records past the checkpoint have to be read out of the store file before any index can speak for them. What
+ * an opening does with the reading it has already made is the whole difference these cases pin. Left returning the
+ * resumed state, the index on disk keeps stating the run its header sealed while the log beside it holds one more
+ * record, and every later opening reads that record out of the file, declines it for the header, and returns the
+ * same short run: the checkpoint shortens once and never widens again, whatever the store serves. Re-sealed, the
+ * index states the run the file holds and names no pair at all, because a mixed run states none.
+ *
+ * None of these is the unfinished tail. Nothing here refuses a saving because its log outgrew it, which is the
+ * shape the block above pins and the drill's last leg depends on: the third case below files a record no sealing
+ * has reached, watches the arm stay short beside a longer log, and shows the next sealing widening it by itself.
+ */
+describe('an opening that cannot extend its index re-seals it from the file', () => {
+  /** A source this store never read, which is what a deployment that rotated its clock leaves behind. */
+  const ROTATED = { name: 'a source this store does not read', uncertaintySeconds: null };
+  const FIRST_DISCLOSURE = receiptStampedBy(HOST_CLOCK_SOURCE, STAMP, 'under the sealed header');
+  const SECOND_DISCLOSURE = receiptStampedBy(ROTATED, STAMP + 60, 'past the sealed header');
+  const THIRD_DISCLOSURE = receiptStampedBy(ROTATED, STAMP + 120, 'filed after the re-seal');
+
+  /**
+   * One receipt under the source this store reads, sealed by a second opening, then one under a source it does
+   * not, filed by that same second opening. Every opening here asked for its index and every header on the volume
+   * was written by this store, so the shortening these cases read has no foreign byte and no declined index in it.
+   */
+  async function rotatedPastTheSeal(): Promise<string> {
+    const dir = await emptyDir();
+    const first = await openFileReceiptStore({ dir });
+    await first.put('rcpt_01', FIRST_DISCLOSURE, STAMP);
+    await storeGoesQuiet();
+    // The reopening is what seals the index: an append's entry waits for a block of them, so a store that has
+    // been restarted since it wrote is the state a checkpoint is built for.
+    const sealed = await openFileReceiptStore({ dir });
+    await storeGoesQuiet();
+    expect(readSidecar(await sidecarBytes(dir)).entries.map((entry) => entry.id), 'the fixture sealed two records').toEqual(['rcpt_01']);
+
+    await sealed.put('rcpt_02', SECOND_DISCLOSURE, STAMP + 60);
+    await storeGoesQuiet();
+    expect(frames(await readFile(storeFile(dir))).length, 'the log these cases state').toBe(2);
+    return dir;
+  }
+
+  it('does not leave a checkpoint stating a run its own opening read past', { timeout: CASE_TIMEOUT }, async () => {
+    const dir = await rotatedPastTheSeal();
+    expect((await readReceiptStoreCheckpoint(dir)).lastSequence, 'the fixture did not start narrowed').toBe(0);
+
+    // The opening that reads the tail out of the file and cannot answer for it beneath that header.
+    await openFileReceiptStore({ dir });
+    await storeGoesQuiet();
+
+    const checkpoint = await readReceiptStoreCheckpoint(dir);
+    expect(checkpoint.present, 'the opening that re-sealed left no index a reading can believe').toBe(true);
+    expect(checkpoint.lastSequence, `the index still states the run before a record this store read: ${JSON.stringify(checkpoint)}`).toBe(1);
+    expect(
+      readSidecar(await sidecarBytes(dir)).entries.map((entry) => entry.id),
+      'the re-sealed index does not name every record the log holds',
+    ).toEqual(['rcpt_01', 'rcpt_02']);
+    // The repair is a figure the index reached and not a byte the store moved: the log holds what it held, and
+    // the set the store serves is the set the arm now speaks for.
+    expect(frames(await readFile(storeFile(dir))).length, 'the re-sealing changed the log').toBe(2);
+    const truth = JSON.parse(await answer(dir, { ids: ['rcpt_01', 'rcpt_02'], declined: true }));
+    expect(truth.window.count, 'the arm states more records than the store serves').toBe(2);
+    expect(truth.walked.map((one: { id: string }) => one.id)).toEqual(['rcpt_01', 'rcpt_02']);
+  });
+
+  it('seals no disclosure pair over a run whose records disclose two', { timeout: CASE_TIMEOUT }, async () => {
+    const dir = await rotatedPastTheSeal();
+    await openFileReceiptStore({ dir });
+    await storeGoesQuiet();
+
+    const written = readSidecar(await sidecarBytes(dir));
+    expect(written.entries.map((entry) => entry.id)).toEqual(['rcpt_01', 'rcpt_02']);
+    // A header stating the older record's source over a run holding both would be a claim about bytes no
+    // sealing checked, and a walk reading claims off that header would name a clock the newer record never
+    // stated. Stating none is what keeps every claim below an index re-sealed this way the record's own.
+    expect(written.sealed, 'the index re-sealed over a mixed run still states one pair').toBeNull();
+
+    const store = await openFileReceiptStore({ dir });
+    const named: string[] = [];
+    for await (const each of store.range(STAMP - 10, STAMP + 200)) named.push(`${each.id}:${each.claim.stamped.name}`);
+    expect(named, 'a walk over the re-sealed run borrowed one record clock for the other').toEqual([
+      `rcpt_01:${HOST_CLOCK_SOURCE.name}`,
+      `rcpt_02:${ROTATED.name}`,
+    ]);
+  });
+
+  it('still leaves a saving the next sealing reaches, and refuses nothing for the lag', { timeout: CASE_TIMEOUT }, async () => {
+    const dir = await rotatedPastTheSeal();
+    const resealed = await openFileReceiptStore({ dir });
+    await storeGoesQuiet();
+    expect((await readReceiptStoreCheckpoint(dir)).lastSequence, 'the repair these cases state did not happen').toBe(1);
+
+    // One more record, filed by the store that just re-sealed. Its entry waits for a block of them, so the index
+    // on disk is once again shorter than the log beside it, and that is the designed state: a lag the reader
+    // reports rather than refuses, which is the rule this change must not turn into a refusal.
+    await resealed.put('rcpt_03', THIRD_DISCLOSURE, STAMP + 120);
+    await storeGoesQuiet();
+    const lagging = await readReceiptStoreCheckpoint(dir);
+    expect(lagging.present, 'a saving one record short of its log was refused outright').toBe(true);
+    expect(lagging.lastSequence, 'a lagging saving stopped being reported as the index own run').toBe(1);
+    expect(frames(await readFile(storeFile(dir))).length, 'the log the lag is measured against').toBe(3);
+
+    await openFileReceiptStore({ dir });
+    await storeGoesQuiet();
+    const widened = await readReceiptStoreCheckpoint(dir);
+    expect(widened.lastSequence, 'the sealing after the lag did not reach it by itself').toBe(2);
+    expect(readSidecar(await sidecarBytes(dir)).entries.map((entry) => entry.id)).toEqual(['rcpt_01', 'rcpt_02', 'rcpt_03']);
+  });
+});

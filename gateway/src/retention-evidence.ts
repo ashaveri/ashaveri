@@ -163,7 +163,14 @@ export interface RetentionEvidence {
    * directory holding no log both answer that zero, and only one of them has bytes, so this member states
    * neither which of the two the volume was. A listing of the directory the caller holds says so, and so does
    * the `log` member of `StoreInspection`. It is not the set a deployment serves, and no bound the caller
-   * named shortened it, which is the difference `readerBound` is stated for.
+   * named shortened it, which is the difference `readerBound` is stated for. It is likewise not a statement
+   * of what can be read, and the unit says so: the figure is the volume's, a record whose payload this build
+   * cannot decode is inside it because the bytes are held, and it is outside the set the store hands over
+   * because the fault is in a decoder. This door buys no figure for that gap, because pricing it at the door
+   * costs a walk over the whole window on every reading, and nothing outside the store needs that walk to
+   * answer. A caller that means "what can be read" takes it from a served read's own `refusal` answer, which
+   * states code, count and ids for the records that read met, where that caller is already paying for the
+   * read.
    */
   readonly retained: { readonly from: number; readonly to: number; readonly count: number };
   /** Which bound, if any, the caller gave the reader that read this store. */
