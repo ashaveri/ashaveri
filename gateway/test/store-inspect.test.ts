@@ -43,7 +43,7 @@ import {
   type TrimEvent,
 } from '../src/store.js';
 import { noteSpawn, spawnCeilingForCalls } from './support/spawn-budget.js';
-import { receiptStampedBy } from './helpers.js';
+import { fixedClock, receiptStampedBy } from './helpers.js';
 
 /**
  * An inspection of a receipt store directory, by a reader that has no way to write one.
@@ -520,6 +520,35 @@ async function sealedLogOf(
   for (const [id, receipt, iat] of entries) {
     await store.put(id, receipt, iat);
   }
+  const log = await readFile(join(source, RECEIPT_STORE_FILE));
+  return { log, length: log.length };
+}
+
+/**
+ * A log carrying one name twice, reached by the routes this build leaves open rather than by the takeover it
+ * now refuses. The name is filed, ages out of the index behind a durability bound, and is filed again with
+ * other bytes: `put` refuses the second filing while the index still answers for the id, and a name the bound
+ * released is a name the store does not hold. The record the bound gave up stays in the file until a
+ * compaction takes it, and none runs here, because one aged record behind two is a prefix smaller than the
+ * tail it would have to outweigh. An inspection is asked to keep its two figures apart over exactly these
+ * bytes, which is why they are sealed by openings and appends rather than framed by hand.
+ */
+async function refiledLog(newest: Uint8Array): Promise<{ log: Buffer; length: number }> {
+  const source = await emptyDir();
+  let now = STAMP;
+  const retention = { maxAgeSeconds: 100, time: fixedClock(() => now) };
+  const writer = await openFileReceiptStore({ dir: source, retention });
+  await writer.put('rcpt_same', RECEIPT, STAMP);
+  await writer.put('rcpt_other', OTHER_RECEIPT, STAMP + 60);
+  now = STAMP + 120;
+  // The opening is what runs the bound against the index before it answers anybody, which is the moment the
+  // aged name stops being one the store holds.
+  const aged = await openFileReceiptStore({ dir: source, retention });
+  // What this read states is the case's precondition, not its proof: a receipt past its period answers null from
+  // serving suppression while the index still holds it, so the witness that the bound released the name is the
+  // filing below appending rather than refusing.
+  expect(await aged.get('rcpt_same'), 'the aged name is served no more before it is filed again').toBeNull();
+  await aged.put('rcpt_same', newest, STAMP + 120);
   const log = await readFile(join(source, RECEIPT_STORE_FILE));
   return { log, length: log.length };
 }
@@ -2025,18 +2054,15 @@ describe('what an inspection says the bytes are', () => {
   });
 
   it('an id filed twice is counted twice because the chain carries it twice', { timeout: CASE_TIMEOUT }, async () => {
-    // `put` says nothing about an id it has met before: a caller that re-files one appends a second record,
-    // and the index keeps one entry under that name, which is the state the store's own walk accounts for
-    // where it orders a batch. A re-filed id is therefore not a corrupt copy, and an inspection says what the
-    // bytes are: three records were chained and three records' bytes are in the log, however many names the
-    // copy answers under. The two accounts are stated apart rather than folded together, because an operator
-    // weighing this against a volume needs the record count to agree with the length.
+    // `put` refuses a name it holds, so a copy carrying one id twice reaches a reader the way a carried copy
+    // does: bytes written by a build that filed the takeover, or a name a durability bound released and the
+    // store filed again. This fixture takes the second route, so the shape is one a live store can still
+    // leave behind. An inspection says what the bytes are whatever left them there: three records were
+    // chained and three records' bytes are in the log, however many names the copy answers under. The two
+    // accounts are stated apart rather than folded together, because an operator weighing this against a
+    // volume needs the record count to agree with the length.
     const newest = issuedReceipt(STAMP + 120);
-    const held = await sealedLogOf([
-      ['rcpt_same', RECEIPT, STAMP],
-      ['rcpt_other', OTHER_RECEIPT, STAMP + 60],
-      ['rcpt_same', newest, STAMP + 120],
-    ]);
+    const held = await refiledLog(newest);
     const copy = await emptyDir();
     await writeFile(join(copy, RECEIPT_STORE_FILE), held.log);
 

@@ -1005,14 +1005,26 @@ describe('the sidecar is maintained by an append, not rebuilt', () => {
   }, async () => {
     const dir = await emptyDir();
     await fileWith(dir, IDS);
-    const store = await openFileReceiptStore({ dir });
-    await store.put(IDS[1]!, FOREIGN, STAMP + 180);
+    // The name has to leave the index before a filing under it appends, because `put` refuses one the store
+    // still answers for. A durability bound read at an opening is the route this build leaves, and a bound
+    // gives up a prefix, so the name filed twice here is the first record in the file.
+    const since = STAMP + 180;
+    const store = await openFileReceiptStore({
+      dir,
+      retention: { maxAgeSeconds: 130, time: fixedClock(() => since) },
+    });
+    // The read is a precondition this case states for itself rather than the proof of it: serving suppression
+    // answers the same null for a name the index still holds, so what witnesses the release is the filing below
+    // appending rather than refusing.
+    expect(await store.get(IDS[0]!), 'the aged name is served no more before this filing takes it back')
+      .toBeNull();
+    await store.put(IDS[0]!, FOREIGN, since);
     await answer(dir, { ids: IDS });
 
     const file = await readFile(storeFile(dir));
     const sidecar = readSidecar(await sidecarBytes(dir));
     expect(sidecar.entries).toHaveLength(4);
-    expect(sidecar.entries.map((entry) => entry.id)).toEqual([...IDS, IDS[1]!]);
+    expect(sidecar.entries.map((entry) => entry.id)).toEqual([...IDS, IDS[0]!]);
     let at = 0;
     expect(sidecar.entries.map((entry) => entry.recordStart)).toEqual(
       frames(file).map((frame) => {
@@ -1023,7 +1035,7 @@ describe('the sidecar is maintained by an append, not rebuilt', () => {
     );
     // The served answer is the later record, and it is the same whichever way the opening got there.
     expect(await answer(dir, { ids: IDS })).toBe(await answer(dir, { declined: true, ids: IDS }));
-    expect(JSON.parse(await answer(dir, { ids: IDS })).asked.rcpt_02).toBe(hex(FOREIGN));
+    expect(JSON.parse(await answer(dir, { ids: IDS })).asked.rcpt_01).toBe(hex(FOREIGN));
   });
 
   it('reads receipts appended since the index was written out of the store file, then indexes them', {
