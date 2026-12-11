@@ -217,8 +217,14 @@ function endOfEntry(entry: CheckpointEntry): number {
  * the period, because they are what a read takes back to a caller, and the two together still land the
  * frame on the digest: a read of `offset - recordStart` plus `length` plus the digest is the whole frame
  * whether or not a period sits at its front.
+ *
+ * `prev` is the digest this record names as its predecessor, and it is the half of the record the write
+ * guard cannot recover from anything else the index keeps: see the member's own sentence. Every reader of
+ * this layout already has the value in hand for a reason of its own, so the index takes it from there
+ * rather than from the entry's frame: a walk has the predecessor it is about to check the record against,
+ * a resumed index has the entry in front of it, and a window of appends has the digest it just chained.
  */
-function locationOf(entry: CheckpointEntry, boundBytes: number): Location {
+function locationOf(entry: CheckpointEntry, boundBytes: number, prev: Buffer): Location {
   return {
     iat: entry.iat,
     seq: entry.seq,
@@ -226,6 +232,7 @@ function locationOf(entry: CheckpointEntry, boundBytes: number): Location {
     offset: entry.recordStart + FRAME_LEN_BYTES + HEADER_BYTES + entry.idLength + boundBytes,
     length: entry.length - boundBytes,
     digest: entry.digest,
+    prev,
   };
 }
 
@@ -272,6 +279,19 @@ interface Location {
    * statement in the index about the file's contents rather than about which file the volume named.
    */
   readonly digest: Buffer;
+
+  /**
+   * The digest this record names as its predecessor, which is the digest of the record in front of it, or
+   * the empty digest at the head of a chain nothing has retired and the seam at the head of one that has.
+   *
+   * The write guard reads a replay through this and nothing else reads it. A record is its stamp, its
+   * name, its payload and its place in the chain together, so saying that the name at an id already
+   * denotes the record being handed over means folding the handed bytes at the predecessor that record
+   * stated and weighing the answer against the digest the frame carried. Without the predecessor here the
+   * guard would have to compare payloads, which is the one comparison an index of digests exists to make
+   * unnecessary, or read the record back out of the file to find it.
+   */
+  readonly prev: Buffer;
 }
 
 interface StoreState {
@@ -786,6 +806,16 @@ function windowClaim(source: TimeSource, iat: number, from: number, to: number):
  * it already stated stand, because they were read off bytes it held, and what is refused is one record this
  * reading can no longer reach. An opening never answers with it, because an opening that cannot open the path
  * has no inspection to complete.
+ * `STORE_ID_TAKEN` is about the name a write is handed rather than about the bytes behind it, and it is the
+ * one refusal here raised before the store has read or written anything of the record in question. A store
+ * files one record per id: the name an append arrives under is what a later read asks for, so a second
+ * record filed under a name the index already holds would be a receipt nobody can ask for, chained and
+ * unreachable. Bytes identical to the record that name denotes answer the caller with nothing done, because
+ * the record they ask for is already on the volume; any other bytes are refused at the turn their caller
+ * asked, and the message names the byte the filed record sits at. It is not `RECORD_ID_OUT_OF_RANGE`, which
+ * refuses a name the layout cannot spell at all rather than one already spoken, and not
+ * `STORE_INDEX_DISAGREES`, which is the index failing to describe the file rather than a write arriving for
+ * a name the index states it holds.
  * `RECORD_ID_OUT_OF_RANGE` is about a value being written now, the sibling of
  * `RECORD_STAMP_OUT_OF_RANGE` for the other field a record states in a bounded width: an id longer than the
  * layout's 2-byte length field cannot be spelled in a record at all, and it is handed to the store rather
@@ -805,6 +835,7 @@ export type StoreErrorCode =
   | 'STORE_SIDECAR_SEAL_UNMATCHED'
   | 'STORE_INDEX_DISAGREES'
   | 'STORE_LOG_UNREACHED'
+  | 'STORE_ID_TAKEN'
   | 'STORE_COMPACTION_HELD_BY_READER';
 
 export class StoreError extends Error {
@@ -1018,11 +1049,14 @@ export interface StoreInspection {
    *
    * `records` counts the receipt records the walk chained, and `bytes` is the length of the log they were
    * read out of, which is more bytes than those records occupy: a leading run of trim records is bytes,
-   * and so is the unfinished tail `residueBytes` states. The count is of records rather than of names,
-   * because a caller that files an id it has already filed appends a second record and leaves one entry
-   * under that name in the index. That is a state this build writes rather than a corruption it refuses,
-   * and the chain carries both records, so a copy holding one record under a name it filed twice answers
-   * two held records and one served window entry. The two are read beside each other and never folded.
+   * and so is the unfinished tail `residueBytes` states. The count is of records rather than of names
+   * because the two are not one number wherever a name was filed twice, and a name can be filed twice in a
+   * log this seam is asked to weigh: `put` refuses a taken id outright now, but it answers a name only
+   * while its own index holds it, so re-filing one retirement gave up appends a second record behind the
+   * name the index already released, and a copy carried from a build that wrote the takeover holds two
+   * under a name it never released. Either way the chain carries both records and the index keeps one entry,
+   * so a copy holding two records under one name answers two held records and one served window entry. The
+   * two are read beside each other and never folded, because the fold would be a count no volume has.
    *
    * `from` and `to` are the inclusive bounds of the set the copy answers for, one entry per id, and a copy
    * holding no receipt answers null for both.
@@ -1176,6 +1210,21 @@ export interface ReceiptStore extends ReceiptStoreReader {
    * One sync answers for the run of appends whose bytes it reached, so several callers can be settled by
    * one sync and none is settled by a sync that stopped short of its record. A sync that refuses settles
    * the callers it was covering and leaves the callers behind it to a sync of their own.
+   *
+   * An id this store already files answers three ways, and both engines answer them alike once the index
+   * states the name. A name the index does not hold appends, as any first record does. A name it holds,
+   * handed bytes that fold to the digest the index holds for it, is answered as a no-op: the record asked
+   * for is on the volume already, so no record is written, no entry moves and the log does not grow. A name
+   * it holds, handed other bytes, is refused with `STORE_ID_TAKEN` at the turn its caller asked, and the
+   * volume is left exactly as it was: no frame, no entry moved, no head advanced. What a record is made of,
+   * and why the fold is the answer, is the `prev` member's own sentence. A name retirement gave up is a
+   * name this store does not hold, and filing it again appends, which is how one id comes to sit twice in a
+   * log the index counts once. The fold is weighed against that index and nothing else, and the two engines
+   * fill theirs at different instants: the in-memory one at the call, this one when the window carrying the
+   * bytes has been answered, because a record names a predecessor and a window that refuses takes its bytes
+   * back out of the file, so no fold fixed before the answer is one this store stands by. So two calls for
+   * one id arriving before an answer append twice here where the in-memory engine refuses the second, and a
+   * name is taken at the turn the append that first spoke it was settled.
    */
   put(id: string, receipt: Uint8Array, iat: number): Promise<void>;
 
@@ -1677,9 +1726,13 @@ function parseRecords(bytes: Buffer, base: number, scan: Scan, entries: Checkpoi
         // whole file alive for as long as the store is.
         digest: Buffer.from(digest),
       };
+      // The predecessor this record names, taken before the walk moves on and read off the run in front of
+      // it rather than off the frame: the two were just weighed against each other, and the frame's half is
+      // a view of bytes this reading read whole while the index outlives them.
+      const predecessor = scan.expectedPrev;
       scan.expectedPrev = entry.digest;
       scan.lastDigest = entry.digest;
-      scan.records.set(entry.id, locationOf(entry, boundBytes));
+      scan.records.set(entry.id, locationOf(entry, boundBytes, predecessor));
       // Read for an index only: a sealing that means to state one disclosure pair in its header has to
       // have read what every record beneath that header says, and a reading that files no entries is asked
       // for no such statement. The receipt bytes start where the period this kind states ends.
@@ -2125,6 +2178,11 @@ async function readCheckpoint(file: FileHandle, path: string, fileSize: number, 
   let first: CheckpointEntry | undefined;
   let last: CheckpointEntry | undefined;
   let previous: Buffer = Buffer.from(sha256(bytes.subarray(0, headerEnd)));
+  // The predecessor the next indexed entry names, seeded with the head this header binds its run to and
+  // then carried from entry to entry, and the predecessor the last entry indexed named. Copied because the
+  // header's half is a view of the index file this reading read whole and the entries outlive it.
+  let nextPrev: Buffer = Buffer.from(stated.sealHead);
+  let lastPrev: Buffer = nextPrev;
   let at = headerEnd;
   /** The byte the index file can be cut back to when the block that follows it never finished. */
   let whole = headerEnd;
@@ -2182,7 +2240,12 @@ async function readCheckpoint(file: FileHandle, path: string, fileSize: number, 
       return null;
     }
     for (const entry of block) {
-      scan.records.set(entry.id, locationOf(entry, boundBytes));
+      // The index lists its entries in the order the store appended them, so the predecessor a record
+      // names is the digest of the entry in front of it, and at the very front of the index it is the head
+      // the header binds this run to: the one the run above the receipts is weighed against below.
+      scan.records.set(entry.id, locationOf(entry, boundBytes, nextPrev));
+      lastPrev = nextPrev;
+      nextPrev = entry.digest;
     }
     first ??= block[0];
     last = end;
@@ -2218,7 +2281,7 @@ async function readCheckpoint(file: FileHandle, path: string, fileSize: number, 
     // The record the checkpoint ends on, hashed as though it were about to be served. This is the tie
     // between the index and the bytes, and without it a store file rewritten through its own name
     // would answer out of an index that was written for what used to be there.
-    await readReceipt(file, locationOf(last, boundBytes), last.id);
+    await readReceipt(file, locationOf(last, boundBytes, lastPrev), last.id);
     scan.trims.push(...run.trims);
     scan.anchor = run.anchor;
     scan.trimRunEnd = run.trimRunEnd;
@@ -2966,8 +3029,10 @@ export function* servedBatches<T extends { iat: number; seq: number }>(
   let batch: (readonly [string, T])[] = [];
   for (const entry of snapshot) {
     // Skipped rather than stopped at, because a batch is ordered before it is handed over: the index
-    // runs in chain order except where a caller re-filed an id it had already used, which keeps that
-    // record's old place in the index and gives it a new position in the chain.
+    // runs in chain order except where a log carries one id twice, which keeps that record's old place in
+    // the index and gives it a new position in the chain. `put` refuses the second filing while the name is
+    // held, so the shape reaches an index from a copy written by an earlier build or from a name that was
+    // retired and filed again, and not from a takeover this build performs.
     if (entry[1].seq >= through) continue;
     if (entry[1].iat < from || entry[1].iat >= to) continue;
     batch.push(entry);
@@ -3185,9 +3250,9 @@ interface BatchAnswer {
  * file: the proof a caller is owed for the bytes it is handed, and not a syscall.
  *
  * A run is the longest stretch of the batch the file holds end to end, so one read covers it and
- * nothing covers the dead space a retired prefix or a re-filed id leaves between two records that are
- * not neighbours in the file. The receipt each record hands back is copied out of the shared buffer,
- * because the next read writes over the bytes it was cut from.
+ * nothing covers the dead space a retired prefix or a name the log carries twice leaves between two records
+ * that are not neighbours in the file. The receipt each record hands back is copied out of the shared
+ * buffer, because the next read writes over the bytes it was cut from.
  */
 async function readBatch(
   walk: HeldHandle,
@@ -3441,6 +3506,8 @@ interface WindowRecord {
   readonly append: PendingAppend;
   readonly entry: CheckpointEntry;
   readonly frame: Buffer;
+  /** The digest this record names, which is the predecessor the index files alongside it. */
+  readonly prev: Buffer;
 }
 
 /** What a claim states about the process that wrote it. */
@@ -3883,7 +3950,7 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
         // number to compare the bytes it is about to hand over against.
         digest: record.digest,
       };
-      records.push({ append, entry, frame: record.frame });
+      records.push({ append, entry, frame: record.frame, prev: previous });
       previous = record.digest;
       through = endOfEntry(entry);
     }
@@ -3904,7 +3971,7 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
         state.anchor = state.head;
       }
       for (const each of records) {
-        state.records.set(each.append.id, locationOf(each.entry, boundBytes));
+        state.records.set(each.append.id, locationOf(each.entry, boundBytes, each.prev));
         state.head = each.entry.digest;
       }
       state.nextSeq += records.length;
@@ -4010,6 +4077,25 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
         // and the record's digest covers both: the bound is part of what the chain attests, so a reader
         // recomputing a record's digest is recomputing the retention statement with it.
         const payload = receiptPayload(receipt, receiptKind);
+        // What one name already denotes, asked before this append joins a window. The chain's own digest
+        // answers it: the record this call hands over is folded at the predecessor the filed record stated,
+        // and where the fold lands on the digest the index holds for that name the bytes the caller asks to
+        // file are the bytes the volume already holds, so the call is answered without a window, without a
+        // record and without the index moving. Any other fold is a second record for one name, which this
+        // build refuses rather than writes.
+        const held = state.records.get(id);
+        if (held !== undefined) {
+          if (encode(recordKind, held.prev, iat, id, payload).digest.equals(held.digest)) {
+            resolve();
+            return;
+          }
+          throw new StoreError(
+            'STORE_ID_TAKEN',
+            `receipt id ${id} is already filed at byte ${String(held.recordStart)} of ${RECEIPT_STORE_FILE}, ` +
+              `and this call hands other bytes under that name: a store files one record per id, so the ` +
+              `earlier record keeps its bytes, its place in the chain and its answer to a read`,
+          );
+        }
         pendingAppends.push({
           id,
           iat,
@@ -4878,7 +4964,7 @@ export function openMemoryReceiptStore(options: {
   assertBoundsStatable(retention);
   assertReceiptKind(receiptKind, retention);
   const recordKind = receiptKindByte(receiptKind);
-  const entries = new Map<string, { iat: number; seq: number; prev: Uint8Array; receipt: Uint8Array }>();
+  const entries = new Map<string, { iat: number; seq: number; prev: Uint8Array; receipt: Uint8Array; digest: Buffer }>();
   let chainHead: Uint8Array = new Uint8Array(PREV_BYTES);
   let chainSeq = 0;
   let retiredByAge = 0;
@@ -4886,9 +4972,28 @@ export function openMemoryReceiptStore(options: {
 
   return {
     async put(id, receipt, iat) {
+      const payload = receiptPayload(receipt, receiptKind);
+      // The same three answers the durable engine gives, read off the same thing: what this name already
+      // denotes. The record filed under a held name is folded again at the predecessor that record stated,
+      // because a record is its stamp, its name, its bytes and its place in the chain together, and a fold
+      // landing on the digest the index holds says the caller is asking for bytes this store already has.
+      // Any other fold would leave two records behind one name, and is refused rather than written.
+      const held = entries.get(id);
+      if (held !== undefined) {
+        if (encode(recordKind, held.prev, iat, id, payload).digest.equals(held.digest)) {
+          return;
+        }
+        throw new StoreError(
+          'STORE_ID_TAKEN',
+          `receipt id ${id} is already filed at chain position ${String(held.seq)} of this store, and this ` +
+            `call hands other bytes under that name: a store files one record per id, so the earlier record ` +
+            `keeps its bytes, its place in the chain and its answer to a read`,
+        );
+      }
       const prev = chainHead;
-      chainHead = encode(recordKind, chainHead, iat, id, receiptPayload(receipt, receiptKind)).digest;
-      entries.set(id, { iat, seq: chainSeq++, prev, receipt });
+      const record = encode(recordKind, prev, iat, id, payload);
+      chainHead = record.digest;
+      entries.set(id, { iat, seq: chainSeq++, prev, receipt, digest: record.digest });
       const retired = retire(entries, retention, now(), hold);
       for (const doomed of [...retired.byAge, ...retired.byCount]) {
         entries.delete(doomed);
