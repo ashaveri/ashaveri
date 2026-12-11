@@ -1564,7 +1564,7 @@ that many callers in flight inside that one process, and their medians and maxim
 |---|---|---|
 | `append`, retention configured, 20,000 retained | 3.823 ms, 262 a second | 1.326 ms, 754 a second |
 | `append`, retention configured, 100,200 retained | 18.67 ms, 54 a second | 1.947 ms, 514 a second |
-| `store.range()` over 20,000 records, per record reached | 80.14 us | 5.11 us |
+| `store.range()` over 20,000 records, per record reached, and both these trees served every record they reached, so each cell prices the two together | 80.14 us | 5.11 us |
 | `get()` with reads arriving in a run | 575.5 us | 104.7 us |
 | `get()` isolated after an idle interval | 1,150.3 us | 1,179.6 us |
 | `append`, one caller in flight | 488 a second, median 2.00 ms | 790 a second, median 1.26 ms |
@@ -1582,9 +1582,13 @@ a quiet interval pays the opening it has always paid.
 
 **What one served record costs.** The walk row above is counted on the filler frames its own baseline states, and
 this build declines a record written that way: the walk reaches its payload, finds no document it can open, and
-hands the caller a refusal naming the record instead of a claim beside it. So that row is the cost of reaching
-20,000 records, and no claim is priced in it. On the compiled store of `629a74c` that same walk over the same
-frames reads 12.01 to 18.14 us per record reached, and of the 20,000 records it reaches it serves none: every
+hands the caller a refusal naming the record instead of a claim beside it. That refusal arrived with `3e1042d`,
+and neither tree the row above names carries it: the walk on `932cc83` and on `83416d7` handed back the filler
+bytes it was given, so each of those two cells is the price of reaching a record and serving it together, and
+neither is the price of reaching alone. Section 1 of [configured-values.md](configured-values.md) states that pairing
+beside the same figure, and the range below is the reaching-only cost, counted on the tree that declines. On the compiled
+store of `629a74c` that same walk over the same frames reads 12.01 to 18.14
+us per record reached, and of the 20,000 records it reaches it serves none: every
 one is answered `MALFORMED_CBOR`, the refusal this build files for a payload it cannot open. What one served
 claim costs per record turns on which route the walk reads the record's disclosure pair from: 3.18 to 6.22 us
 per record served where the sidecar header states the pair the sealing read off every record beneath it, and
