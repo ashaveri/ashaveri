@@ -1013,7 +1013,11 @@ describe('the sidecar is maintained by an append, not rebuilt', () => {
       dir,
       retention: { maxAgeSeconds: 130, time: fixedClock(() => since) },
     });
-    expect(await store.get(IDS[0]!), 'the bound released the name this filing takes back').toBeNull();
+    // The read is a precondition this case states for itself rather than the proof of it: serving suppression
+    // answers the same null for a name the index still holds, so what witnesses the release is the filing below
+    // appending rather than refusing.
+    expect(await store.get(IDS[0]!), 'the aged name is served no more before this filing takes it back')
+      .toBeNull();
     await store.put(IDS[0]!, FOREIGN, since);
     await answer(dir, { ids: IDS });
 

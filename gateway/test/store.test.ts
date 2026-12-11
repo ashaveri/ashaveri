@@ -10,6 +10,7 @@ import {
   inspectFileReceiptStore,
   openFileReceiptStore,
   openMemoryReceiptStore,
+  readReceiptStoreCheckpoint,
   receiptsNeededForWindow,
   retentionBoundsFault,
   durabilityForTesting,
@@ -2800,7 +2801,7 @@ describe('an id the store already files', () => {
     const logBytes = (await readFile(join(dir, RECEIPT_STORE_FILE))).length;
 
     await expect(store.put(name, RECEIPT, STAMP)).resolves.toBeUndefined();
-    await expect(store.put(name, OTHER_RECEIPT, STAMP)).rejects.toBeInstanceOf(StoreError);
+    await expect(store.put(name, OTHER_RECEIPT, STAMP)).rejects.toMatchObject({ code: 'STORE_ID_TAKEN' });
 
     // Neither answer moved a byte of anything in the directory: not the log, not the index sealed beside it,
     // not the claim. A window was never opened, which is the shape `put` states for a refusal.
@@ -2871,7 +2872,7 @@ describe('an id the store already files', () => {
 
     // The re-filed name is held by its new record, and the guard answers through that record: other bytes
     // refuse, and the bytes the name now denotes cost nothing.
-    await expect(reopened.put(name, RECEIPT, now() + 1)).rejects.toBeInstanceOf(StoreError);
+    await expect(reopened.put(name, RECEIPT, now() + 1)).rejects.toMatchObject({ code: 'STORE_ID_TAKEN' });
     const filed = await volumeState(dir);
     await expect(reopened.put(name, OTHER_RECEIPT, now() + 1)).resolves.toBeUndefined();
     expect(await volumeState(dir), 'the replay of a re-filed name cost no byte').toEqual(filed);
@@ -2891,13 +2892,22 @@ describe('an id the store already files', () => {
     const head = Buffer.from(await refiled.head()).toString('hex');
 
     for (const sidecarIndex of [true, false]) {
+      // The arm below is only `resumed` if an index was there for the opening to believe, and the checkpoint is
+      // the store's own view of that. A seal the opening cannot weigh, or a block that never finished, sends it
+      // to the log walk, where every ask still answers the same way and the case goes green over one route.
+      if (sidecarIndex) {
+        expect((await readReceiptStoreCheckpoint(dir)).present, 'the resumed arm found an index to believe').toBe(true);
+      }
       const rebuilt = await openFileReceiptStore({
         dir,
         sidecarIndex,
         retention: { maxAgeSeconds: 1_000, time: fixedClock(now) },
       });
       const filed = await volumeState(dir);
-      await expect(rebuilt.put(name, RECEIPT, now() + 1), 'other bytes under the name').rejects.toBeInstanceOf(StoreError);
+      await expect(
+        rebuilt.put(name, RECEIPT, now() + 1),
+        'other bytes under the name',
+      ).rejects.toMatchObject({ code: 'STORE_ID_TAKEN' });
       await expect(rebuilt.put(name, OTHER_RECEIPT, now() + 1), 'the bytes the name denotes').resolves.toBeUndefined();
       expect(await volumeState(dir), `the ${sidecarIndex ? 'resumed' : 'walked'} replay moved nothing`).toEqual(filed);
       expect(Buffer.from(await rebuilt.head()).toString('hex'), 'and left the head where it was').toBe(head);
@@ -2913,12 +2923,17 @@ describe('an id the store already files', () => {
     await storeGoesQuiet();
     const kept = { maxAgeSeconds: 1_000, time: fixedClock(() => 1_780_002_020) };
     for (const sidecarIndex of [true, false]) {
+      // As in the rebuilt-index case above: the seam this file leaves is only read out of the index when an
+      // index is there to be believed, and a declined one quietly makes both arms a walk.
+      if (sidecarIndex) {
+        expect((await readReceiptStoreCheckpoint(dir)).present, 'the resumed arm found an index to believe').toBe(true);
+      }
       const store = await openFileReceiptStore({ dir, sidecarIndex, retention: kept });
       const filed = await volumeState(dir);
       expect((await store.window()).count, `the ${sidecarIndex ? 'resumed' : 'walked'} store kept one receipt`)
         .toBe(1);
       await expect(store.put('only', RECEIPT, 1_780_002_020), 'other bytes under the survivor').rejects
-        .toBeInstanceOf(StoreError);
+        .toMatchObject({ code: 'STORE_ID_TAKEN' });
       await expect(store.put('only', OTHER_RECEIPT, 1_780_002_020), 'the bytes the survivor holds').resolves
         .toBeUndefined();
       expect(await volumeState(dir), `the ${sidecarIndex ? 'resumed' : 'walked'} answers moved no byte`).toEqual(filed);

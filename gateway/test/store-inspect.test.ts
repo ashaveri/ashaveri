@@ -544,7 +544,10 @@ async function refiledLog(newest: Uint8Array): Promise<{ log: Buffer; length: nu
   // The opening is what runs the bound against the index before it answers anybody, which is the moment the
   // aged name stops being one the store holds.
   const aged = await openFileReceiptStore({ dir: source, retention });
-  expect(await aged.get('rcpt_same'), 'the bound released the name before it was filed again').toBeNull();
+  // What this read states is the case's precondition, not its proof: a receipt past its period answers null from
+  // serving suppression while the index still holds it, so the witness that the bound released the name is the
+  // filing below appending rather than refusing.
+  expect(await aged.get('rcpt_same'), 'the aged name is served no more before it is filed again').toBeNull();
   await aged.put('rcpt_same', newest, STAMP + 120);
   const log = await readFile(join(source, RECEIPT_STORE_FILE));
   return { log, length: log.length };
