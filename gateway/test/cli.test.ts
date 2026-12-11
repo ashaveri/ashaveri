@@ -1176,6 +1176,30 @@ describe('the bound a declared flag is weighed against the roster for', () => {
     expect(result.status, result.stderr).toBe(2);
     expect(result.stderr).toContain('perMinute=600 is above the 60 a minute');
   });
+
+  it(
+    'starts a declared peer-rate above what the roster could spend, because the bucket is charged on arrivals',
+    async () => {
+      // The pair to every case above, and the reason the roster weighing reads one flag and not the other:
+      // `admit` spends the connection bucket before it looks at a credential, so requests the credentials
+      // would never earn still drain it and a narrow roster leaves the bound reachable. Refusing this start
+      // would switch the flood control off for the deployment least able to spare it.
+      const pop = newPopCredential({ id: 'peer-wide', scopes: ['read', 'complete'] });
+      const path = credentialFile(serializeCredentialFile({ version: 1, credentials: [pop.record] }));
+      const banner = await readBanner(
+        '--mock',
+        '--port',
+        '0',
+        '--credentials-path',
+        path,
+        '--peer-rate',
+        'perMinute=60000,burst=20000',
+      );
+      expect(banner.join('\n')).toContain('60000 requests a minute and 20000 at once per connection address');
+      expect(banner.join('\n')).toContain('from --peer-rate');
+    },
+    20_000,
+  );
 });
 
 /**
