@@ -190,12 +190,16 @@ addresses running at their own sustained allowance are what one process can serv
 bound is refused rather than only documented. The harness is part of the number: an upstream that answers
 at once, so the figure is the cost this software adds to a completion rather than the cost a model of
 inference takes, 2,000 completions at each caller count, one host's CPU and volume, and the signature
-check answering from the runtime's own Ed25519 primitive: the same harness measured 432 a second at 32
-callers while that check ran in JavaScript, at 2.62 ms of process CPU per completion against 1.45. The
-completion's awaited write has since moved to the access journal section 7 describes, and the
-same harness on the same host and day measures 837 a second where the build that awaited the dated part's
-own append measured 883 and the build that awaited nothing measured 1,023: a bound is worth re-measuring
-when the largest cost inside it moves.
+check answering from the runtime's own Ed25519 primitive. Three older builds sit behind that sentence, and the
+figures they measured belong to a build rather than to this product: the same harness measured 432 a second at
+32 callers on the build whose check ran in JavaScript, at 2.62 ms of process CPU per completion against the
+1.45 the primitive build answered. The completion's awaited write has since moved to the access journal section
+7 describes, and the same harness on the same host and day measured 837 a second there, where the build that
+awaited the dated part's own append measured 883 and the build that awaited nothing measured 1,023. None of
+those three shapes is a state this gateway can be configured into, so 432, 883 and 1,023 are the history of the
+builds that measured them: they say what moving the largest cost inside the bound changed, and no reader
+reproduces them by configuring this build. A bound is worth re-measuring when the largest cost inside
+it moves.
 The flag below is the operator's answer to a deployment bigger than one number.
 
 It sits behind the five checks for the same reason the guard does, and behind the guard for a reason of
