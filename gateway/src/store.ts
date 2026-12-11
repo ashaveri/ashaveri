@@ -807,15 +807,19 @@ function windowClaim(source: TimeSource, iat: number, from: number, to: number):
  * reading can no longer reach. An opening never answers with it, because an opening that cannot open the path
  * has no inspection to complete.
  * `STORE_ID_TAKEN` is about the name a write is handed rather than about the bytes behind it, and it is the
- * one refusal here raised before the store has read or written anything of the record in question. A store
- * files one record per id: the name an append arrives under is what a later read asks for, so a second
- * record filed under a name the index already holds would be a receipt nobody can ask for, chained and
- * unreachable. Bytes identical to the record that name denotes answer the caller with nothing done, because
+ * one refusal here that weighs that name against what the store's own index states. It answers at the
+ * caller's turn, before a byte of the record in question is read or written, which is the turn the two
+ * refusals of a field no record can state answer at too; what is this one's own is that the answer comes off
+ * what the store files rather than off a width a record holds. The refusal follows a name the index states,
+ * because that name is what a later read asks for, so a second record behind it would be a receipt nobody can
+ * ask for, chained and unreachable. A name is taken at the turn the append that first spoke it was settled, so
+ * a filing arriving before that answer is not yet a name the durable index states, and `put` states that
+ * boundary in full. Bytes identical to the record the name denotes answer the caller with nothing done, because
  * the record they ask for is already on the volume; any other bytes are refused at the turn their caller
- * asked, and the message names the byte the filed record sits at. It is not `RECORD_ID_OUT_OF_RANGE`, which
- * refuses a name the layout cannot spell at all rather than one already spoken, and not
- * `STORE_INDEX_DISAGREES`, which is the index failing to describe the file rather than a write arriving for
- * a name the index states it holds.
+ * asked, and the message names where the filed record sits: a byte offset into the log on the durable engine,
+ * a chain position on the in-memory one. It is not `RECORD_ID_OUT_OF_RANGE`, which refuses a name the layout
+ * cannot spell at all rather than one already spoken, and not `STORE_INDEX_DISAGREES`, which is the index
+ * failing to describe the file rather than a write arriving for a name the index states it holds.
  * `RECORD_ID_OUT_OF_RANGE` is about a value being written now, the sibling of
  * `RECORD_STAMP_OUT_OF_RANGE` for the other field a record states in a bounded width: an id longer than the
  * layout's 2-byte length field cannot be spelled in a record at all, and it is handed to the store rather
@@ -4092,8 +4096,9 @@ export async function openFileReceiptStore(options: FileReceiptStoreOptions): Pr
           throw new StoreError(
             'STORE_ID_TAKEN',
             `receipt id ${id} is already filed at byte ${String(held.recordStart)} of ${RECEIPT_STORE_FILE}, ` +
-              `and this call hands other bytes under that name: a store files one record per id, so the ` +
-              `earlier record keeps its bytes, its place in the chain and its answer to a read`,
+              `and this call hands other bytes under that name: the store's index states this name, so the ` +
+              `earlier record keeps its bytes, its place in the chain and its answer to a read. A name is ` +
+              `taken at the turn the append that first spoke it was settled`,
           );
         }
         pendingAppends.push({
@@ -4986,8 +4991,8 @@ export function openMemoryReceiptStore(options: {
         throw new StoreError(
           'STORE_ID_TAKEN',
           `receipt id ${id} is already filed at chain position ${String(held.seq)} of this store, and this ` +
-            `call hands other bytes under that name: a store files one record per id, so the earlier record ` +
-            `keeps its bytes, its place in the chain and its answer to a read`,
+            `call hands other bytes under that name: this store's index states the name, so the earlier ` +
+            `record keeps its bytes, its place in the chain and its answer to a read`,
         );
       }
       const prev = chainHead;
