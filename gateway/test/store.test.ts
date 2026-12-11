@@ -2709,6 +2709,224 @@ describe('an id the record layout has no spelling for', () => {
 });
 
 /**
+ * The name a write arrives under, weighed against the name the store already files.
+ *
+ * `RECORD_ID_OUT_OF_RANGE` above refuses a name the record layout cannot spell. This is the refusal of a
+ * name the layout spells well and the index already answers for, beside the two answers that stand in front
+ * of it: a name nobody has filed appends, and a name handed back the bytes that name already denotes
+ * settles as nothing, because the record it asks for is already durable. The guard asks the index and
+ * nothing else, so what an index states is what these cases measure: a name retirement released is a name
+ * free to be filed again, and a name an index met again after a restart is held again, whichever of the two
+ * readers filed it.
+ */
+describe('an id the store already files', () => {
+  const STAMP = 1_780_000_000;
+
+  /**
+   * Every file in the directory, hashed. A refusal that moved no byte and a replay that cost no byte are
+   * both stated here as nothing moving, across the log, the index beside it and the claim, rather than
+   * across the one of them a passing read would notice.
+   */
+  async function volumeState(dir: string): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    for (const name of (await readdir(dir)).sort()) {
+      out[name] = Buffer.from(sha256(await readFile(join(dir, name)))).toString('hex');
+    }
+    return out;
+  }
+
+  /**
+   * What one engine answers five asks against one name, in the order they are made.
+   *
+   * An answer is read off what the call did to the store rather than off the promise, because a no-op and
+   * an append are both a settled call: the head the chain reached and the size of the retained set are what
+   * tell them apart. `REFUSED` is the code the row names, and anything else the ask raised is the ask
+   * failing for a reason this block never asked for.
+   */
+  async function answersOf(store: ReceiptStore): Promise<string[]> {
+    const name = mintedId(0);
+    const other = mintedId(1);
+    const out: string[] = [];
+    const ask = async (label: string, id: string, receipt: Uint8Array, iat: number): Promise<void> => {
+      const head = Buffer.from(await store.head()).toString('hex');
+      const kept = (await store.window()).count;
+      const caught = await store.put(id, receipt, iat).then(() => null, (error: unknown) => error);
+      if (caught !== null) {
+        expect(caught, `${label}: the ask raised something rather than answering`).toBeInstanceOf(StoreError);
+        expect((caught as StoreError).code, `${label}: the refusal carries the row's code`).toBe('STORE_ID_TAKEN');
+        out.push(`${label} refused`);
+        return;
+      }
+      const moved =
+        Buffer.from(await store.head()).toString('hex') !== head || (await store.window()).count !== kept;
+      out.push(`${label} ${moved ? 'appended' : 'cost nothing'}`);
+    };
+    await ask('a name never filed', name, RECEIPT, STAMP);
+    // A second record behind the first, so the name under test is not where the chain has reached when its
+    // replay arrives. The fold has to land on the record the index files under that name, which is a record
+    // chained from the empty digest, and not on a record chained from the head.
+    await ask('a second name', other, OTHER_RECEIPT, STAMP + 1);
+    await ask('the same bytes', name, RECEIPT, STAMP);
+    // Other bytes under a name the store files, and the same bytes under a later stamp: a record is its
+    // stamp, its name, its payload and its place in the chain together, so both are second records.
+    await ask('other bytes', name, OTHER_RECEIPT, STAMP);
+    await ask('another stamp', name, RECEIPT, STAMP + 2);
+    return out;
+  }
+
+  it('appends a free name, settles a replay for nothing and refuses other bytes, alike on both engines', async () => {
+    const dir = await emptyDir();
+    const fileAnswers = await answersOf(await openFileReceiptStore({ dir }));
+    const memoryAnswers = await answersOf(openMemoryReceiptStore({}));
+
+    expect(fileAnswers, 'what the durable engine answered').toEqual([
+      'a name never filed appended',
+      'a second name appended',
+      'the same bytes cost nothing',
+      'other bytes refused',
+      'another stamp refused',
+    ]);
+    expect(memoryAnswers, 'the two engines answer the same five asks the same way').toEqual(fileAnswers);
+  });
+
+  it('leaves the volume byte-identical on both answers that file nothing', async () => {
+    const dir = await emptyDir();
+    const store = await openFileReceiptStore({ dir });
+    const name = mintedId(0);
+    await store.put(name, RECEIPT, STAMP);
+    await store.put(mintedId(1), OTHER_RECEIPT, STAMP + 1);
+    const filed = await volumeState(dir);
+    const head = Buffer.from(await store.head()).toString('hex');
+    const logBytes = (await readFile(join(dir, RECEIPT_STORE_FILE))).length;
+
+    await expect(store.put(name, RECEIPT, STAMP)).resolves.toBeUndefined();
+    await expect(store.put(name, OTHER_RECEIPT, STAMP)).rejects.toBeInstanceOf(StoreError);
+
+    // Neither answer moved a byte of anything in the directory: not the log, not the index sealed beside it,
+    // not the claim. A window was never opened, which is the shape `put` states for a refusal.
+    expect(await volumeState(dir), 'the volume after a replay and a refusal').toEqual(filed);
+    expect(
+      (await readFile(join(dir, RECEIPT_STORE_FILE))).length,
+      'the log grew no byte for a replay that filed nothing and a refusal that filed nothing',
+    ).toBe(logBytes);
+    expect(Buffer.from(await store.head()).toString('hex'), 'the chain head the two answers left').toBe(head);
+    expect((await store.window()).count, 'the retained set the two answers left').toBe(2);
+    expect(Array.from((await store.get(name))!), 'the earlier receipt is what the name still answers')
+      .toEqual(Array.from(RECEIPT));
+
+    // And the store keeps filing after both, which is what the row's "nothing was written" has to mean: the
+    // refused append is gone from the file, so the next record chains from the head the last filed one left.
+    await store.put(mintedId(2), RECEIPT, STAMP + 2);
+    const framesOf = frames(await readFile(join(dir, RECEIPT_STORE_FILE)));
+    expect(framesOf.map((frame) => readFrame(frame).id), 'the log the store wrote').toEqual([
+      name,
+      mintedId(1),
+      mintedId(2),
+    ]);
+    for (const [at, frame] of framesOf.entries()) {
+      const before = at === 0 ? Buffer.alloc(32) : framesOf[at - 1]!.subarray(-32);
+      expect(readFrame(frame).prev, `record ${String(at)} names the record in front of it`).toEqual(before);
+    }
+  });
+
+  /**
+   * A store whose first name aged out of the index while its bytes stayed in the file, plus a tail long
+   * enough that the dead prefix is not worth a rewrite: the shape the guard's own question sits on, since
+   * retirement is the one route that leaves a name unheld in front of bytes the log still carries.
+   */
+  async function retiredOnce(): Promise<{ dir: string; name: string; now: () => number }> {
+    const dir = await emptyDir();
+    let now = STAMP;
+    const retention = { maxAgeSeconds: 1_000, time: fixedClock(() => now) };
+    const store = await openFileReceiptStore({ dir, retention });
+    const name = mintedId(0);
+    await store.put(name, RECEIPT, now);
+    for (let i = 1; i <= 6; i++) {
+      await store.put(mintedId(i), RECEIPT, STAMP + 1_500);
+    }
+    // The window that runs the retirement: the first record's stamp is a period behind the clock, and the
+    // six behind it are inside it, so one prefix record leaves the index and the rewrite stays cheap.
+    now = STAMP + 2_000;
+    await store.put(mintedId(7), OTHER_RECEIPT, now);
+    return { dir, name, now: () => now };
+  }
+
+  it('files a name retirement gave up again, and then holds it', async () => {
+    const { dir, name, now } = await retiredOnce();
+    const reopened = await openFileReceiptStore({
+      dir,
+      retention: { maxAgeSeconds: 1_000, time: fixedClock(now) },
+    });
+    expect(await reopened.get(name), 'the aged record is served no more').toBeNull();
+
+    // The index holds no entry for the name, so the guard does not meet it: filing other bytes under an id
+    // the store released appends, and the log carries the name twice while the index answers it once.
+    await expect(reopened.put(name, OTHER_RECEIPT, now() + 1)).resolves.toBeUndefined();
+    const framesOf = frames(await readFile(join(dir, RECEIPT_STORE_FILE)));
+    expect(
+      framesOf.filter((frame) => readFrame(frame).id === name).length,
+      'a retired name re-filed left one record in the log',
+    ).toBe(2);
+    expect((await reopened.window()).count, 'the retained set counts the name once').toBe(8);
+
+    // The re-filed name is held by its new record, and the guard answers through that record: other bytes
+    // refuse, and the bytes the name now denotes cost nothing.
+    await expect(reopened.put(name, RECEIPT, now() + 1)).rejects.toBeInstanceOf(StoreError);
+    const filed = await volumeState(dir);
+    await expect(reopened.put(name, OTHER_RECEIPT, now() + 1)).resolves.toBeUndefined();
+    expect(await volumeState(dir), 'the replay of a re-filed name cost no byte').toEqual(filed);
+  });
+
+  it('answers a replay the same from either reader of a rebuilt index', async () => {
+    const { dir, name, now } = await retiredOnce();
+    // One name, two records, nothing released since: the log disagrees with nothing about the name, and the
+    // index both readers build names the newer record. The replay is answered off that entry, so it has to
+    // fold the same whether the resume read it out of the sealed index or the walk re-derived it.
+    const refiled = await openFileReceiptStore({
+      dir,
+      retention: { maxAgeSeconds: 1_000, time: fixedClock(now) },
+    });
+    await storeGoesQuiet();
+    await refiled.put(name, OTHER_RECEIPT, now() + 1);
+    const head = Buffer.from(await refiled.head()).toString('hex');
+
+    for (const sidecarIndex of [true, false]) {
+      const rebuilt = await openFileReceiptStore({
+        dir,
+        sidecarIndex,
+        retention: { maxAgeSeconds: 1_000, time: fixedClock(now) },
+      });
+      const filed = await volumeState(dir);
+      await expect(rebuilt.put(name, RECEIPT, now() + 1), 'other bytes under the name').rejects.toBeInstanceOf(StoreError);
+      await expect(rebuilt.put(name, OTHER_RECEIPT, now() + 1), 'the bytes the name denotes').resolves.toBeUndefined();
+      expect(await volumeState(dir), `the ${sidecarIndex ? 'resumed' : 'walked'} replay moved nothing`).toEqual(filed);
+      expect(Buffer.from(await rebuilt.head()).toString('hex'), 'and left the head where it was').toBe(head);
+    }
+  });
+
+  it('folds a replay at the seam a trim run left, from either reader', async () => {
+    // A file whose only receipt is chained from a trim record rather than from the empty digest. The index
+    // both readers build has to carry that predecessor for the entry, because the record a replay asks for
+    // is that one: a resume seeding it with the empty digest, or a walk seeding it with anything the run in
+    // front of the receipts does not state, turns the no-op into a refusal.
+    const dir = await twiceCompacted();
+    await storeGoesQuiet();
+    const kept = { maxAgeSeconds: 1_000, time: fixedClock(() => 1_780_002_020) };
+    for (const sidecarIndex of [true, false]) {
+      const store = await openFileReceiptStore({ dir, sidecarIndex, retention: kept });
+      const filed = await volumeState(dir);
+      expect((await store.window()).count, `the ${sidecarIndex ? 'resumed' : 'walked'} store kept one receipt`)
+        .toBe(1);
+      await expect(store.put('only', RECEIPT, 1_780_002_020), 'other bytes under the survivor').rejects
+        .toBeInstanceOf(StoreError);
+      await expect(store.put('only', OTHER_RECEIPT, 1_780_002_020), 'the bytes the survivor holds').resolves
+        .toBeUndefined();
+      expect(await volumeState(dir), `the ${sidecarIndex ? 'resumed' : 'walked'} answers moved no byte`).toEqual(filed);
+    }
+  });
+});
+
+/**
  * Why the three disclosure refusals carry no published code.
  *
  * Each sits in the `nowSeconds` of a `TimeSource` that a reading builds out of a record's own disclosure,
