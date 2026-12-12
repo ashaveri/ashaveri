@@ -65,9 +65,9 @@ const DATA = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
  * names and a header beside material no reference states a digest for are each offered to `signPack` before they
  * are published, and the writer refuses every one of them with the code the row states. One accepted row here
  * attaches a byte, and it is the reason the arm exists: `custody-served-weighed` seals a served body beside the
- * issuer-chain header that arrived with it, both made by the estate's own fixture vendor, so a published reference
+ * issuer-chain header that arrived with it, both made by the project's own fixture vendor, so a published reference
  * resolves to material a reader can weigh against a root it pinned. Every other accepted row states its references
- * and attaches nothing beside them, which is what every pack a deployment of this estate assembles is: the layout
+ * and attaches nothing beside them, which is what every pack a deployment assembles is: the layout
  * permits the arm and no path a deployment runs fills it.
  *
  * Two verdicts are published per row because the pack reader has two entry points and they answer different
@@ -602,7 +602,7 @@ const PAIRED_SHORT: PackManifest = {
 };
 
 /**
- * A served answer, both halves of it, made by the estate's own fixture vendor.
+ * A served answer, both halves of it, made by the project's own fixture vendor.
  *
  * The body is the wrapper that address actually returns, the document member's own text and a hex `signature`
  * member beside it, and the chain is the issuer header that arrived with it: two PEM blocks, leaf first, joined

@@ -21,7 +21,7 @@ import { readSourceFile, sectionBody, tableRows } from './doc-contract.js';
  * else, which is what a version bump that changes only one member states, and the section that carries it states
  * which half of a reader's question each of the two artifacts answers.
  *
- * The default age bound this estate publishes is checked against the constant that sets it, in
+ * The default age bound this repository publishes is checked against the constant that sets it, in
  * `gateway/src/store.ts`, because section 5.3 names the number in seconds and the store is where it lives. A
  * prose figure agreeing with its own source code by accident is the failure this catches. The schema is asserted
  * to hold no such number, so this check cannot quietly become a second way of enforcing a legal floor the layout

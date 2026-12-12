@@ -93,7 +93,7 @@ export function requireHardwareEvidence(tee: TeeKind): void {
 }
 
 /**
- * The report data a gateway must attest to for one request, and the one place this estate spells the fold.
+ * The report data a gateway must attest to for one request, and the one place this repository spells the fold.
  *
  * It lives in `@ashaveri/attest-core` beside `reportDataBinds`, because the two ends of a completion read it
  * from opposite sides of the wire: the gateway's mint calls it on the members it is about to sign and this

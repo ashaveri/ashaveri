@@ -20,7 +20,7 @@ import { subjectCredential } from '../erasure-pass/part-fixture.ts';
  *
  * Every name here is drawn from a seeded generator, so no row of any leg can be mistaken for a person:
  * a credential id is six hex digits of a `mulberry32` draw, and the bearer secret behind it is drawn
- * randomly and never written to the record. A drill that read a real estate would state nothing about
+ * randomly and never written to the record. A drill that read a real store on disk would state nothing about
  * the mechanism that a drill of this one states about the same code path, and it could not be run twice.
  *
  * The readings go through the shipped writer and the shipped parser of an access-log line rather than

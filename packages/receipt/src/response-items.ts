@@ -7,7 +7,7 @@ import { ReceiptError } from './errors.js';
  * Which bytes of a gateway response are an item, and what each item's digest covers.
  *
  * The unit is a protocol item and not a transport accident. `gateway/src/marking.ts` states the reason
- * in the estate's own words: "a write boundary falls wherever the transport likes, including inside the
+ * in the project's own words: "a write boundary falls wherever the transport likes, including inside the
  * six characters of `[DONE]`". A rule that read items off write boundaries would therefore attest a
  * different set of items for one response depending on how the socket chose to deliver it, and a
  * verifier holding the bytes it was handed could not reproduce the set. So the rule below is a function
@@ -27,7 +27,7 @@ import { ReceiptError } from './errors.js';
  * list: a run of nothing states nothing, and zero digests give a reader nothing to hold the response
  * against.
  *
- * How this reader agrees with the estate's other readers of the same bytes, and where it answers another
+ * How this reader agrees with this repository's other readers of the same bytes, and where it answers another
  * question. The three endings above are one rule and everything that walks a response reads it: the
  * `dataLines` split and the event walk in `gateway/src/upstream.ts`, which meter the usage a completion
  * carried, and `frameLineSpans` in this package, which names the span `mk.d` digests, each break a line
@@ -155,7 +155,7 @@ export function frameResponse(contentType: string, body: Uint8Array): ResponseIt
  * the walk's business: `take` is called with the item's bytes and the walk counts the item, which is the
  * whole difference between the readers built on it. That is deliberate. A reader that answered the same
  * response differently from the published one would put two stories about one byte string inside one
- * document, and the difference the estate cannot afford is between bytes, not between two widths of the
+ * document, and the difference this project cannot afford is between bytes, not between two widths of the
  * same walk.
  *
  * It is exported because a live reader needs the boundary and not the answer. `ResponseItemFramer` and

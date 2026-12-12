@@ -180,7 +180,7 @@ export const FRAME_CASES: readonly FrameCase[] = [
  *
  * `''` is the empty input, whose digest this repository already publishes for another purpose in
  * `EMPTY_BODY_SHA256_HEX`; it is written here as a literal too, so that an item of no bytes is checked
- * against the same value the rest of the estate holds rather than against a recomputation.
+ * against the same value the rest of the repository holds rather than against a recomputation.
  */
 export const ITEM_SHA256_HEX: Readonly<Record<string, string>> = {
   '{"a":1}': '015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862',

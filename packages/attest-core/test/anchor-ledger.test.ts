@@ -34,7 +34,7 @@ import { expectErrorCode, fixture, pemToDer } from './helpers.js';
  * nothing about it, so each one moves one member, or one byte, or one decision of the caller's, and nothing
  * else changes.
  *
- * The key that seals these documents is a test seed. No ledger in this repository carries the estate's own
+ * The key that seals these documents is a test seed. No ledger in this repository carries the project's own
  * signature, and that is not caution about a secret: the provenance key may never sit beside the document it
  * signs, in a tree or in a build secret, because the value of a ledger is that the authority shipping these
  * anchors says where they came from, and a signing key inside the checkout would let anybody who can edit the
@@ -44,8 +44,8 @@ import { expectErrorCode, fixture, pemToDer } from './helpers.js';
  *
  * The provenance statements these rows carry are this file's own data. The sources, instants and licence
  * classes a shipped ledger states come from the documents that record them, and copying those statements
- * beside digests of real bytes would let a reader of this file mistake a test value for a claim about the
- * estate. What is real here is the bytes, the digests over them, the framing, and the refusals.
+ * beside digests of real bytes would let a reader of this file mistake a test value for a claim about this
+ * repository. What is real here is the bytes, the digests over them, the framing, and the refusals.
  */
 
 const SEED = Uint8Array.from(new Array(32).fill(7));
@@ -808,7 +808,7 @@ function cddlRule(rule: string): string {
 
 /**
  * The members one CDDL block names, comments stripped, sorted so the pairing is about names and not order.
- * A member this reader takes is a text label in either of the two spellings the estate's formats use, the
+ * A member this reader takes is a text label in either of the two spellings the shipped formats use, the
  * receipt family's all-lowercase names and the camelCase ones an epoch inventory writes, because which
  * positions a layout names is the format's answer and a reader that silently dropped a name would tie two
  * lists that both lost it.

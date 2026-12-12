@@ -18,7 +18,7 @@ import { buildRun, FOLD_HONEST, HELD as foldHeld, sealFoldDocument, sealOf, FOLD
  * refuses it at the five text positions it prints, the run label and the two deployment ids and the two duty
  * labels it copies (`src/epoch-inventory.ts`), and `src/errors.ts` escapes every one of them out of a message.
  * This file drives one set of characters through all of them and holds them to one membership, because two prose
- * comments saying that two classes are deliberately different is drift waiting to happen, and this estate has
+ * comments saying that two classes are deliberately different is drift waiting to happen, and this repository has
  * already had one guard notice a character that a second guard let through (`packages/cli/src/usage.ts` states that
  * history beside its own copy of the ranges).
  *
@@ -301,7 +301,7 @@ describe('the printed-line character class has one owner', () => {
   });
 
   it('refuses the same characters at the copied positions before it seals one', () => {
-    // The symmetry the estate asks of a stricter reader: the writer parses what it signs, so a document whose
+    // The symmetry this project asks of a stricter reader: the writer parses what it signs, so a document whose
     // reader refuses a copied value cannot be made through this package's own seal. Each refusal names the
     // position and the code point, which is the half that shows the guard is the one answering rather than some
     // earlier shape complaint about the same document.

@@ -237,7 +237,7 @@ function definitionsByRule(cddl: string): RuleDefinition[] {
   return out;
 }
 
-/** A number of bytes, as this estate's projections write a byte string: lowercase hex. */
+/** A number of bytes, as this repository's projections write a byte string: lowercase hex. */
 function hexOf(bytes: number): string {
   return 'ab'.repeat(bytes);
 }

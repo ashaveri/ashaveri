@@ -1178,12 +1178,12 @@ export function decodeReceipt(bytes: Uint8Array, options?: VerifyOptions): Verif
  * The lower end is the first ten-digit Unix second, and the upper is the last a four-byte Unix counter
  * states before it rolls over. Between them lies every instant this format can be asked to stamp, on
  * either side of any window it is asked to run, and the same instant spelled in milliseconds lies outside
- * them by a factor of a thousand: `1772000000` read as seconds is a receipt of this estate and read as
+ * them by a factor of a thousand: `1772000000` read as seconds is a receipt this repository issues and read as
  * milliseconds is a day in 1970, while `1772000000000` read as milliseconds is that same receipt's own
  * instant and read as seconds is a date past the counter these stamps are counted on.
  *
- * A band rather than a comparison, because the mistake this refuses has already been made in this
- * estate: a reader that fell back to a seconds figure while its parameter was named for milliseconds
+ * A band rather than a comparison, because the mistake this refuses has already been made in this repository: a
+ * reader that fell back to a seconds figure while its parameter was named for milliseconds
  * answered with a verdict about the receipt when the only thing wrong was the unit of the argument.
  * Refusing the reading is what makes that visible at the entry rather than downstream, and it is why
  * the ends are stated in the message rather than left for the caller to guess.

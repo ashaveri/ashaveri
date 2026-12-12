@@ -59,11 +59,11 @@ export const INCIDENT_BUNDLE_FLOOR_MEMBERS = ['days', 'preserveUntil', 'pointer'
 
 /**
  * The pointers the layout enumerates, each naming one provision a preservation floor may be weighed
- * against. The citation beside it is the instrument as the estate's own sources name it; it is a
+ * against. The citation beside it is the instrument as the project's own sources name it; it is a
  * pointer for counsel to weigh, not a conclusion about applicability, and the record's limits sentence
  * says so. The registry is closed at this one provision. The floor number is the deployment's own
- * statement and the pointer is counsel's to weigh; no corpus cut of this instrument exists in the
- * estate, so the citation is prose only and carries no digest and no corpus path.
+ * statement and the pointer is counsel's to weigh; no corpus cut of this instrument exists in this
+ * repository, so the citation is prose only and carries no digest and no corpus path.
  */
 export const INCIDENT_BUNDLE_POINTERS = ['gsa-552-239-7001-f-5'] as const;
 
@@ -169,7 +169,7 @@ function requireAuthoredText(value: unknown, position: string): string {
   return label;
 }
 
-/** A digest, stated the way this estate states every one of them: sixty-four lowercase hex characters. */
+/** A digest, stated the way this repository states every one of them: sixty-four lowercase hex characters. */
 function requireDigest(value: unknown, position: string): string {
   if (typeof value !== 'string' || !/^[0-9a-f]{64}$/u.test(value)) {
     throw bad(`${position} must be sixty-four lowercase hex characters`);

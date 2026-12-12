@@ -72,7 +72,7 @@ const IMPLEMENTED_POLICY_VERSIONS: readonly number[] = [1];
  * number this list does not hold is refused at that boundary, and the refusal states a rule rather than a
  * census: the reader answers the version the record carries and never re-reads those bytes at the nearest
  * version inside the list, so a collector that hands over a number past its end is describing a document no
- * reader in this estate can open.
+ * reader in this repository can open.
  */
 const IMPLEMENTED_RECEIPT_FORMAT_VERSIONS = [1, 2] as const;
 
@@ -227,7 +227,7 @@ export interface CaptureRecord {
     readonly sourceStatedAt: number | null;
   };
   readonly manifests: {
-    /** The deployment manifest the source served at that instant. One role, because this estate serves one manifest. */
+    /** The deployment manifest the source served at that instant. One role, because the gateway serves one manifest. */
     readonly deployment: CaptureSlot;
   };
   readonly check: {

@@ -76,7 +76,7 @@ export const MODEL_INVENTORY_ASSERTED_MODEL_FIELDS = ['version', 'purpose', 'ris
 
 /**
  * The pointers the layout enumerates, each naming one provision an inventory extract may answer. The
- * citations beside them are the instruments as the estate's own sources name them; they are pointers
+ * citations beside them are the instruments as the project's own sources name them; they are pointers
  * for counsel to weigh, not conclusions about applicability, and the record's limits sentence says so.
  * The registry is closed at these four provisions. The APP citation names the enacted instrument: the
  * subclauses as inserted by the Privacy and Other Legislation Amendment Act 2024, which the corpus cut
@@ -230,7 +230,7 @@ function requireAuthoredText(value: unknown, position: string): string {
   return label;
 }
 
-/** A digest, stated the way this estate states every one of them: sixty-four lowercase hex characters. */
+/** A digest, stated the way this repository states every one of them: sixty-four lowercase hex characters. */
 function requireDigest(value: unknown, position: string): string {
   if (typeof value !== 'string' || !/^[0-9a-f]{64}$/u.test(value)) {
     throw bad(`${position} must be sixty-four lowercase hex characters`);

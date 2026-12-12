@@ -139,7 +139,7 @@ export interface EvidenceCoverage {
  * bounded from reading as the deployment's own duty.
  *
  * It sits on the evidence a producer is handed, and not inside `scope`: the scope's layout is the published
- * `retention-assessment-v1` shape, whose members and version are the estate's to move and not this reader's.
+ * `retention-assessment-v1` shape, whose members and version are the project's to move and not this reader's.
  * A serving bound is no part of this statement, because it retires nothing and shortens no window - it sizes
  * one walk - so it cannot widen the span an assessment reads.
  */

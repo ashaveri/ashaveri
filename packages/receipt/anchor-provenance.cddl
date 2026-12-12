@@ -32,7 +32,7 @@
 
 Ashaveri-Anchor-Provenance = #6.18(COSE_Sign1-Anchor-Provenance-COSE)
 
-; The envelope every signed document in this estate uses, unchanged but for the content type:
+; The envelope every signed document in this repository uses, unchanged but for the content type:
 ; COSE_Sign1 per RFC 9052 section 4.4, encoded per RFC 8949 with Core Deterministic Encoding, so a
 ; reader rebuilds the bytes that were signed rather than guessing which of several equivalent spellings
 ; was used. The payload is CBOR, so the whole of the layout below is what the signature covers.
@@ -59,7 +59,7 @@ Ashaveri-Anchor-Provenance-Protected-Header = {
 ;
 ; Every map this layout declares names its members and carries no `...`, which is the format saying out
 ; loud that it closes: a member the block does not name is refused at the level it arrives at rather
-; than read and dropped on the way to a row. The rule is the estate's, not one map's, and it reaches the
+; than read and dropped on the way to a row. The rule is the project's, not one map's, and it reaches the
 ; protected header above it too, whose labels are inside the signature and so cannot be added to by
 ; anybody who holds the bytes. The unprotected map is the one map a writer is free to fill, and what the
 ; format declares of it is only that it carries no claim: it sits outside the Sig_structure, so nothing
@@ -81,7 +81,7 @@ Ashaveri-Anchor-Provenance-Document = {
 }
 
 ; A key identifier: `sha256` of the Ed25519 public key, which is the rule `packages/receipt/src/cose.ts`
-; states as `keyId` and every signed document in this estate is looked up by. Non-empty, because a ledger
+; states as `keyId` and every signed document in this repository is looked up by. Non-empty, because a ledger
 ; that names no key cannot be pinned by a caller.
 Ashaveri-Key-Id = bstr .size 32
 

@@ -151,7 +151,7 @@ interface Served {
  * One request to a served deployment, over `node:http` rather than `fetch`.
  *
  * `fetch` on this host refuses some loopback ports a raw socket reaches, and a leg that lost its verdict
- * to that refusal would be reporting the transport rather than the estate.
+ * to that refusal would be reporting the transport rather than this project.
  */
 function served(port: number, method: string, path: string, token: string | null): Promise<Served> {
   return new Promise<Served>((resolve, reject) => {
@@ -215,12 +215,12 @@ async function shutdown(booted: { app: GatewayInstance; access: AccessLog }): Pr
 }
 
 /**
- * Leg one: read out everything the estate holds for one data subject, as that subject would ask for it.
+ * Leg one: read out everything this deployment holds for one data subject, as that subject would ask for it.
  *
  * Not built. The door that erases a subject's access-log records files a count and the bytes on both
  * sides of the removal, and it ships one sub-command; the served read path is one receipt by id, scoped
  * to the tag the presenting credential derives; the access log's own reader counts every subject's lines
- * and names none. A drill that printed a record list here would be printing a query this estate does not
+ * and names none. A drill that printed a record list here would be printing a query this repository does not
  * have, and the first two rows of this leg go red the day one ships.
  */
 export async function legSubjectAccess(run: Run): Promise<LegOutcome> {

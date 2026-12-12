@@ -1148,7 +1148,7 @@ describe('the pack reader and the format it reads', () => {
     expect(() => packRecordDigest({ id: '', iat: 1, prev: new Uint8Array(32), receipt: new Uint8Array(0) })).toThrow(/an id of 0 bytes/u);
   });
 
-  it('reproduces the digest of every record image the estate published', () => {
+  it('reproduces the digest of every record image this repository published', () => {
     // Where a sentence of the CDDL and these images disagree about a frame, the images are the authority, and
     // this is the case that settles it for the reader's own digest function: the published predecessor, stamp,
     // id and payload bytes go in, and the `digestHex` the store wrote comes out.
@@ -1243,7 +1243,7 @@ describe('the pack reader and the format it reads', () => {
 
     // A run whose slots all state an absence owes the pack nothing, and an empty reference list is that statement
     // rather than a shortage: this is the acceptance that keeps the resolution rule from reading an absent slot as a
-    // missing entry, and it is the shape every published pack of this estate is sealed in.
+    // missing entry, and it is the shape every published pack in this repository is sealed in.
     const nowhere = chained(ENTRIES, new Uint8Array(DIGEST_BYTES), KEY, (iat, nonce) => anchored(iat, nonce, {}));
     const emptySealed = signPack(manifestValue({ chain: { anchor: nowhere.anchor, head: nowhere.head }, items: nowhere.items }));
     expect(answered(() => decodePack(emptySealed)), 'a pack referring to nothing for slots that state nothing was refused').toBe('accepted');
@@ -1638,13 +1638,13 @@ describe('the pack reader and the format it reads', () => {
       spec,
       'the specification still claims nothing in this repository writes a pack, which the writer refutes',
     ).not.toMatch(/nothing in this repository assembles a pack/iu);
-    // Two more sentences the published vectors refute rather than this file's own code: one accepted pack of this
-    // estate attaches a served body beside the header that arrived with it, so the arm is filled by something this
+    // Two more sentences the published vectors refute rather than this file's own code: one accepted pack this
+    // repository publishes attaches a served body beside the header that arrived with it, so the arm is filled by something this
     // repository generates even though no path a deployment runs ever fills it. The posture stays narrower than
     // "nothing attaches a byte" and has to stay that way, or the document would be refuting its own suite.
     expect(
       spec,
-      'the specification still claims no pack this estate publishes attaches material, which the published served pair refutes',
+      'the specification still claims no pack this repository publishes attaches material, which the published served pair refutes',
     ).not.toMatch(/no pack (?:published by this repository|of this repository|assembled here|here)[^.]*attaches/iu);
     expect(
       spec,

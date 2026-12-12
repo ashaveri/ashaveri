@@ -113,7 +113,7 @@ export const MAX_BUFFERED_BODY = 32 * 1024 * 1024;
  * gateway rather than by the inference server they chose: the bound is a ceiling on what this process takes
  * in, so a body past it never reaches that server, and the answer it gets is a 413 about a number nobody
  * serving them picked. The standing condition for this area is that a gateway must not be the tightest
- * constraint on a request it serves, and 128 MiB is what the estate reads as clearing the asks its customers
+ * constraint on a request it serves, and 128 MiB is what the project reads as clearing the asks its customers
  * send today with room to spare.
  *
  * What makes the raised figure affordable is a different number, and it is not this one: this bound says how
@@ -524,7 +524,7 @@ export type GatewayInstance = FastifyInstance & {
  * character it removes leaves a space behind, so a value carrying a line separator and a value carrying a
  * space leave this gateway as one visible string.
  *
- * The question that copy answers is whether a gateway input owes the estate's printed-line rule, and the answer
+ * The question that copy answers is whether a gateway input owes this repository's printed-line rule, and the answer
  * is that this one does not. A reply body naming a model the caller typed is not evidence: it is not signed, not
  * inventoried, and not printed beside an attestation, and the request-chosen spelling is answered by a rule of
  * its own before this line is reached, because admission compares it whole against the ids the deployment

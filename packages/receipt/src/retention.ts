@@ -7,8 +7,8 @@ import { readJsonBytes, type JsonObject } from './json-text.js';
  *
  * A retention manifest is a deployment's statement about its own store: what it holds, what it retired and on
  * which bound, how long it has actually held what remains, and, from version two, which material of the
- * appraisal context it held at the instant it stamped. It is the one signed-document family of this estate that
- * carries no signature. That is not an oversight to repair and it is not a weakness to route around: a receipt
+ * appraisal context it held at the instant it stamped. It is the one signed-document family in this repository
+ * that carries no signature. That is not an oversight to repair and it is not a weakness to route around: a receipt
  * attests one response, a pack attests that the receipts inside a window are all of them, and a manifest
  * attests the state of a volume, which the thing that reads the volume is the only party able to report. Its
  * trust therefore arrives from outside it. The epoch inventory names this file's location and carries sha256
@@ -30,9 +30,9 @@ import { readJsonBytes, type JsonObject } from './json-text.js';
  * be true: `duty.met` beside the two integers it is the comparison of, `duty.heldSeconds` beside the instant and
  * the window it is measured from, a trim event stamped after the manifest carrying it, and a presence family
  * whose count is not the length of its own list or which names one digest twice. What it does not refuse is any
- * figure a deployment states that this estate would disagree with: no period is bounded, no duty label outside
+ * figure a deployment states that this repository would disagree with: no period is bounded, no duty label outside
  * the three is guessed at, and no observation is weighed as to whether the material behind it was worth holding.
- * The distinction is the one the whole estate is built on. A document that contradicts itself is a formatting
+ * The distinction is the one every shipped format is built on. A document that contradicts itself is a formatting
  * failure and a reader says so; a document whose numbers describe a deployment this reader would not have chosen
  * is whole, and the verdict about it belongs to whoever holds the mapping and the law.
  *

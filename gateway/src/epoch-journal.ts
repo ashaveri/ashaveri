@@ -16,7 +16,7 @@ import {
  * The record a gateway keeps of the epochs it has signed under, and of the keys they were signed with.
  *
  * The manifest format has carried a rotation history since section 4.4 of `docs/receipt-spec.md` named the
- * two optional members of a `keys[]` entry, and nothing in the estate wrote them: the served document held
+ * two optional members of a `keys[]` entry, and nothing in this repository wrote them: the served document held
  * the one key the process stood on, so a rotation published by the shipped binary dropped the predecessor
  * and its window, and a receipt from before the rotation stopped verifying. The history is not something an
  * operator types, either. A process knows three things no one else can assert about them, the key it signs
@@ -54,7 +54,7 @@ import {
  * cannot be allowed to move an instant that is already published.
  *
  * **The stamp is second-granular and never goes backwards.** `validFrom` is whole Unix seconds, like every
- * instant in the estate, and an instant already recorded is a floor: a clock that has stepped back can delay
+ * instant this project stamps, and an instant already recorded is a floor: a clock that has stepped back can delay
  * the opening of a new window, it cannot buy one that overlaps the last epoch's. That is the same high-water
  * discipline `gateway/src/time-source-state.ts` applies to the answers a wired source gives.
  *

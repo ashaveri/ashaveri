@@ -73,7 +73,7 @@ const ASSEMBLED_AT = utcDayStart(2026, 10, 3);
 
 /**
  * The one id the emitted body names in `keys`: thirty-two zero bytes, which is the layout saying that no key has
- * sealed these rows. The estate's provenance key sits outside this repository, so a committed body naming its id
+ * sealed these rows. The project's provenance key sits outside this repository, so a committed body naming its id
  * would claim a signature nothing here carries, and a body naming no id at all is refused by the reader.
  */
 const UNSEALED_KEY_ID = new Uint8Array(32);

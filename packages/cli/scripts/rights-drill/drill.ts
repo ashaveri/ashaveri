@@ -20,7 +20,7 @@ import {
 } from './legs.ts';
 
 /**
- * Which legs of a rights exercise this estate can run today, against bytes nobody is.
+ * Which legs of a rights exercise this repository can run today, against bytes nobody is.
  *
  * The plan's managed-custody offer is gated on privacy and operations approving the service and its
  * exceptions. That approval reads evidence, and the evidence is this: a leg that ships is run and its

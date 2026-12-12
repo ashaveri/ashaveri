@@ -45,7 +45,7 @@ import {
  * not the length of its own list, one digest named twice inside one family, `met` beside the two integers it
  * compares, `heldSeconds` beside the instant and the window it is measured from, a trim event stamped after its
  * own manifest, and the whole presence block beside a version one document. What it never refuses is a number
- * this estate would disagree with, which is the same line the version one layout draws and for the same reason.
+ * this repository would disagree with, which is the same line the version one layout draws and for the same reason.
  */
 
 interface JsonSchema {
@@ -479,7 +479,7 @@ describe('the two layouts, the reader and the writer are one answer', () => {
       parseRetentionDocument(
         encodeRetentionDocument(asOne(manifestOne({ duty: { article: '26(6)', requiredSeconds: 1, heldSeconds: 10_000_000, met: true } }))),
       ),
-      'a period this estate would not have chosen is a whole document',
+      'a period this repository would not have chosen is a whole document',
     ).toBeDefined();
   });
 

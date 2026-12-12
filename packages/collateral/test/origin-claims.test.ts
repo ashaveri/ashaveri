@@ -21,7 +21,7 @@ import * as barrel from '../src/index.js';
  * origin is one the package declares, an enumeration of the read origins is exactly the ones it reads, an
  * enumeration of the refused ones exactly the remainder, and a count stated beside those sentences is the
  * length of the list it counts. The `description` field of `package.json` carries the same kind of claim in the
- * shortest form there is, and nothing else in the estate reads it, so each verb it states is held to the
+ * shortest form there is, and nothing else in this repository reads it, so each verb it states is held to the
  * declaration fact that says how many origins answer with that verb. Entry points the prose names are checked against the package's exports, so a
  * rename lands here rather than in a document a caller trusts, and the two entry points the revocation list and
  * the certificate chain are cited through are required to be named while no list of the further names is
@@ -174,7 +174,7 @@ const NUMBER_WORDS: Readonly<Record<string, number>> = {
 };
 
 /**
- * The count a spelling states, digits or a number word, or nothing for a spelling this estate does not read.
+ * The count a spelling states, digits or a number word, or nothing for a spelling this repository does not read.
  * Nothing is raised here: a run that stopped at an odd spelling would cancel the report of every other count,
  * which is the behaviour the collection below exists to avoid.
  */

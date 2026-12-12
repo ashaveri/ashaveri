@@ -58,7 +58,7 @@ export function escapeInvisible(text: string): string {
  * One outside token inside a row this program composes: quoted when it carries anything that would end
  * the row, reorder it, or let it be mistaken for two rows, and escaped inside that quote.
  *
- * Three rules in this estate answer for a token that did not come from here, and they differ by what
+ * Three rules in this repository answer for a token that did not come from here, and they differ by what
  * the reader is owed. A refusal quotes a short clean token and prints a digest for anything else,
  * because the point of a refusal is the code and a copy of an unbounded vendor string would be a
  * second line to read (`@ashaveri/collateral` keeps that in `quoteOrDigest`). An inventory refuses the

@@ -18,7 +18,7 @@ import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js';
  * document compiles as a schema, so the published layout is a statement a verifier can run rather than prose with
  * braces in it. And the line the layout draws between a shape and a legal reading is enforced in the permissive
  * direction: a stated period has to be a period, while no article's value is bounded, because Article 19(1)
- * yields to other Union or national law and a refusal here would overrule a reading this estate does not own. The
+ * yields to other Union or national law and a refusal here would overrule a reading this repository does not own. The
  * conditional floor that once sat on the duty block is therefore asserted absent, which is a claim a test can
  * hold rather than a sentence a reader has to trust.
  */

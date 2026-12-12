@@ -8,7 +8,7 @@
 ; a controller has to answer is the second one, and it has an answer only per copy: the deployment's own
 ; store, the sealed packs and exports it keeps, the media it backs up onto, and the copies that left its
 ; hands. The first four are inside a deployment's reach and the fifth is not, and a document that blurred
-; that line would be the one artifact of this estate that overstates itself.
+; that line would be the one artifact of this repository that overstates itself.
 ;
 ; So this container states a reach per copy class, and the format closes the list: every class it enumerates
 ; carries exactly one statement, and the class it declares out of reach may only ever be stated
@@ -24,7 +24,7 @@
 
 Ashaveri-Destruction-Receipt = #6.18(COSE_Sign1-Destruction-Receipt-COSE)
 
-; The envelope every signed document in this estate uses, unchanged but for the content type: COSE_Sign1 per
+; The envelope every signed document in this repository uses, unchanged but for the content type: COSE_Sign1 per
 ; RFC 9052 section 4.2, encoded per RFC 8949 with Core Deterministic Encoding, so a reader rebuilds the bytes
 ; the issuer signed rather than guessing which of several equivalent spellings was used.
 COSE_Sign1-Destruction-Receipt-COSE = [
@@ -62,7 +62,7 @@ Ashaveri-Destruction-Receipt-Manifest = {
 ; `object` and `kind`, the designation. `object` is sha256 over the exact bytes the destruction took, and
 ; `kind` names which document those bytes are. Both are required and neither is decorative.
 ;
-; A digest alone names no document. The estate's own ruling on a digest is that it names the document it
+; A digest alone names no document. The project's own ruling on a digest is that it names the document it
 ; digests, and a reader handed `object` with no `kind` could not tell a destroyed receipt from a destroyed
 ; pack, which are two different findings about two different amounts of material. A `kind` alone is a label
 ; nothing checks. Together they are one claim a reviewer can test twice: hash what you hold, compare the
@@ -72,7 +72,7 @@ Ashaveri-Destruction-Receipt-Manifest = {
 ; and may come from a retained handout while a store copy was destroyed. The digest covers those exact
 ; bytes, not a canonical re-encoding.
 ;
-; The registry is the set of documents this estate signs and can therefore name without inventing a
+; The registry is the set of documents this repository signs and can therefore name without inventing a
 ; vocabulary for them. A class outside it is refused rather than read as an unnamed thing: widening the
 ; registry is a decision about the format and not a value a writer picks.
 ;   "ashaveri/receipt", "ashaveri/pack", "ashaveri/export",

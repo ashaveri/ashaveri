@@ -25,7 +25,7 @@
 
 Ashaveri-Redaction = #6.18(COSE_Sign1-Redaction-COSE)
 
-; The envelope every signed document in this estate uses, unchanged but for the content type: COSE_Sign1
+; The envelope every signed document in this repository uses, unchanged but for the content type: COSE_Sign1
 ; per RFC 9052 section 4.2, encoded per RFC 8949 with Core Deterministic Encoding, so a reader rebuilds the
 ; bytes the issuer signed rather than guessing which of several equivalent spellings was used.
 COSE_Sign1-Redaction-COSE = [
@@ -170,7 +170,7 @@ removed-id = tstr .size (1..65535)
 ; what makes it honest: a reader can say that the holder of this key asserted this, at this instant, in
 ; these words, and can check nothing about the words themselves. No vocabulary of grounds, categories or
 ; articles is defined here, for the reason `export.cddl` gives: whether a receipt is material a named
-; obligation requires to be erased turns on the system, the actor and the law behind it, which this estate
+; obligation requires to be erased turns on the system, the actor and the law behind it, which this project
 ; does not interpret, and a format that enumerated answers would itself be an answer. A writer states its
 ; reason in its own words and the signature is what attributes it.
 ; ---------------------------------------------------------------------------

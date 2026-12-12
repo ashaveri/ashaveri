@@ -13,7 +13,7 @@ import { sha256Hex, type FileAnchorMember } from '@ashaveri/receipt';
  * wrote the request, and that the digest it stated is fixed by the signature over the body. It is
  * not proof of what those bytes are, and a verifier holding the file is still the one that compares.
  *
- * The digest is the SHA-256 this estate already computes, taken from the package that will recompute
+ * The digest is the SHA-256 this repository already computes, taken from the package that will recompute
  * it for a verifier. Two implementations of one hash agree until one of them is reached by another
  * runtime, and a claim that stops agreeing with its own verification is a claim that stops meaning
  * anything.

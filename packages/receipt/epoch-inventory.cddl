@@ -5,7 +5,7 @@
 ; A deployment retires receipts out of its live store on the bounds it configures, and an evidence epoch is
 ; what survives that: a directory holding one sealed pack and one retention artifact per closed window, and
 ; one document at its root stating what the run covers, what each pack in it says, and what the run adds up
-; to. This file states that document, and it states it in the public repository because the estate's claim is
+; to. This file states that document, and it states it in the public repository because the project's claim is
 ; that a reviewer holding an epoch inventory can check it with published code and no service of ours in the
 ; loop. The generator that fills the layout runs on the paid side; the layout, its reader and the arithmetic
 ; a reader owes itself are here.
@@ -20,7 +20,7 @@
 
 Ashaveri-Epoch-Inventory = #6.18(COSE_Sign1-Epoch-Inventory-COSE)
 
-; The envelope every signed document in this estate uses, unchanged but for the content type: COSE_Sign1 per
+; The envelope every signed document in this repository uses, unchanged but for the content type: COSE_Sign1 per
 ; RFC 9052 section 4.2, encoded per RFC 8949 with Core Deterministic Encoding, so a reader rebuilds the bytes
 ; that were signed rather than guessing which of several equivalent spellings was used.
 ;
@@ -70,7 +70,7 @@ Ashaveri-Epoch-Inventory-Protected-Header = {
 ; `01` and `-0` are refused as spellings rather than read as the numbers they equal: the parser hands the
 ; integer and its float imitation over as one value, and by the time a check could ask which the writer
 ; signed the question has no answer left in the data. That is the rule every other signed container in this
-; estate states as "no floating-point number may appear", arrived at through the encoding this one uses.
+; repository states as "no floating-point number may appear", arrived at through the encoding this one uses.
 ;
 ; A document nests no deeper than eight levels. The layout's own deepest position is five: the document, one
 ; member of `packs`, one entry, one block inside that entry, and the figure inside that block, so the three
@@ -177,7 +177,7 @@ Ashaveri-Epoch-Inventory-Pack-Chain = {
 
 ; The four integers a pack signs, as signed. `art` is a label from the retention-duty registry, which this
 ; format declares a `tstr` rather than an enum for the reason `pack.cddl` gives: the registry is not this
-; estate's to interpret. It is declared at the width `pack.cddl` declares it, which is no width, and read as
+; project's to interpret. It is declared at the width `pack.cddl` declares it, which is no width, and read as
 ; that file's reader reads it, as a string that is not empty: an inventory copies the label a pack signed, and a
 ; ceiling written here would refuse a pack the pack format seals. What is refused beside the emptiness is the
 ; printed-line class, and it is refused here because a reader prints this label beside the pack it names, which
@@ -268,7 +268,7 @@ Ashaveri-Epoch-Inventory-Shortfall = {
 
 ; ---------------------------------------------------------------------------
 ; What the run states about itself, which is where this container differs from every other signed document in
-; this estate. A pack's items are ordered by their links and their endpoints are inside the signature, so a
+; this repository. A pack's items are ordered by their links and their endpoints are inside the signature, so a
 ; reader walks them. An inventory's entries are ordered by their windows, and the order is derived by a reader
 ; rather than claimed by an array position: position in `packs` bears nothing, exactly as position bears
 ; nothing in a pack's items. Three statements follow from the entries and are restated inside the signature,

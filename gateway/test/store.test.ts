@@ -1406,7 +1406,7 @@ describe('the window a store is configured to hold', () => {
   /** Five years of whole 365-day years, the multi-year period a count bound is asked to cover. */
   const FIVE_YEARS_SECONDS = 5 * 365 * 24 * 60 * 60;
   /**
-   * The volume this estate states for one gateway address: 6,000 requests a minute, which
+   * The volume this repository states for one gateway address: 6,000 requests a minute, which
    * `DEFAULT_PEER_RATE` in `gateway/src/access.ts` and section 1 of `docs/access-control.md` both read
    * as a hundred requests a second sustained. A receipt is issued per admitted request, so a single busy
    * address fills a store at this rate and a deployment behind one reverse proxy, which is the shape that

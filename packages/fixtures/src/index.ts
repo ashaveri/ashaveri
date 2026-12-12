@@ -1303,7 +1303,7 @@ export function loadChallengeVectors(): ChallengeVectorFile {
 }
 
 /**
- * The estate's synthetic vendor: the certificates, the signed documents and the served answer its suites build
+ * This repository's synthetic vendor: the certificates, the signed documents and the served answer its suites build
  * rather than capture. It is exported from this entry rather than left inside one package's test directory,
  * because the collateral cases, this package's own pack generator and the CLI's offline proof each reach it from
  * a different package, and the bytes it signs for the published rows are published here.

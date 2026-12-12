@@ -301,7 +301,7 @@ describe('a state file that cannot be read stops the run', () => {
     const dir = await emptyDir();
     const path = join(dir, 'clock-state.json');
     await writeFile(path, stateDocument({ measuredAtSeconds: BASE * 1000 }), 'utf8');
-    // A whole number in a wider unit parses as a number and is refused as an instant: this estate stamps,
+    // A whole number in a wider unit parses as a number and is refused as an instant: this repository stamps,
     // compares and retires in whole Unix seconds, and a reading a thousand times past the second it names
     // would be signed into every receipt as the deployment's own clock.
     const refusal = await refusalOfOpen(path);
@@ -446,7 +446,7 @@ describe('what the cached source answers between reads', () => {
     for (let at = 0; at < 10_000; at += 1) {
       const stamp = handle.source.nowSeconds();
       // Whole seconds, and never one below the last: the unit every stamp, comparison and retirement in this
-      // estate is written in, and the ordering a receipt chain rests on.
+      // repository is written in, and the ordering a receipt chain rests on.
       expect(Number.isInteger(stamp)).toBe(true);
       expect(stamp).toBeGreaterThanOrEqual(last);
       last = stamp;
@@ -516,7 +516,7 @@ describe('what the cached source answers between reads', () => {
     expect(handle.source.name).toBe(SOURCE);
   });
 
-  it('derives its cadence from the bound the document states and holds it inside the estate resolution', () => {
+  it('derives its cadence from the bound the document states and holds it inside this repository\'s resolution', () => {
     // Half the bound, floored at one second and capped at the widest interval: a source bounded at an hour is
     // not read every second, and a source bounded at a second is not read once a minute.
     expect(refreshSecondsFor(null)).toBe(MAX_TIME_SOURCE_STATE_REFRESH_SECONDS);

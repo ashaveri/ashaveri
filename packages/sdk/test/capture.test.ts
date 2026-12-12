@@ -30,10 +30,10 @@ import { SdkError } from '../src/errors.js';
 import { parseManifest } from '../src/manifest.js';
 
 /**
- * The capture record read as a document, against bytes the estate's own encoders produced.
+ * The capture record read as a document, against bytes the project's own encoders produced.
  *
  * Nothing here invents a signed blob: the originals are `issueReceipt` output and a manifest the
- * estate's own `parseManifest` accepts, and the re-encodings are made out of the parts the estate's own
+ * project's own `parseManifest` accepts, and the re-encodings are made out of the parts the project's own
  * decoder hands back. A test of a capture format against a fixture nobody else wrote proves only that
  * two files agree with each other.
  */
@@ -102,7 +102,7 @@ const held = (bytes: Uint8Array): Record<string, unknown> => ({
 /**
  * The whole statement a held collateral slot makes about the answer it took in, beside the bytes.
  *
- * The address and the key are the spellings this estate's own declaration for that source produces, so a
+ * The address and the key are the spellings this project's own declaration for that source produces, so a
  * fixture cannot state a route or a member name the repository has never named; the values inside them are
  * this test's, and no vendor byte is here.
  */
@@ -205,7 +205,7 @@ describe('a capture record holds the bytes a source produced', () => {
   it('refuses a purported equivalent, the same receipt re-serialized by a different encoder', () => {
     const equivalent = reframe(receiptV1);
     expect(equalBytes(equivalent, receiptV1)).toBe(false);
-    // The estate's own reader takes only preferred serializations, so an equivalence between the two can
+    // The project's own reader takes only preferred serializations, so an equivalence between the two can
     // never be shown to it. That is the format's rule, and it is why the byte check has to be the
     // capture's own and has to run before anything decodes.
     expect(codeOf(() => verifyReceipt(equivalent, { publicKey: KEY.publicKey, nowSeconds: NOW }))).toBe('MALFORMED_CBOR');

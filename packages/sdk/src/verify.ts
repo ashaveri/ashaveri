@@ -45,7 +45,7 @@ export interface VerifyCompletionParams {
    * it has been turned into the seconds the stamps are counted in.
    *
    * A reading is refused by `CLIENT_CLOCK_OUT_OF_RANGE` when it is not a whole number of milliseconds
-   * in the span this estate's instants are counted in. That is the argument's fault and not the
+   * in the span this repository's instants are counted in. That is the argument's fault and not the
    * receipt's: a seconds figure in this parameter answers `STALE_RECEIPT` about an honest document,
    * which is a verdict nobody earned.
    */
@@ -79,9 +79,9 @@ export interface VerifyCompletionParams {
  * counter states before it rolls over, times a thousand.
  *
  * The lower end is what catches the mistake this refuses. A seconds figure handed into a milliseconds
- * parameter reads here as a day in 1970, and the divide below turns it into a stamp no receipt of this
- * estate is near, so every honest document would come back stale. A reading above the upper end is the
- * same class of misspelling at the other scale.
+ * parameter reads here as a day in 1970, and the divide below turns it into a stamp no receipt this
+ * repository issues is near, so every honest document would come back stale. A reading above the upper end is
+ * the same class of misspelling at the other scale.
  */
 const EARLIEST_CLOCK_MILLIS = 1_000_000_000_000;
 const LATEST_CLOCK_MILLIS = 4_294_967_295_000;
@@ -126,9 +126,9 @@ export function assertClockMillis(handed: number): void {
  */
 export function verifyCompletionReceipt(params: VerifyCompletionParams): VerifiedReceipt {
   // The client's clock is asked its question before a byte of the document is read, because a reading
-  // that is not a count of milliseconds in this estate's span is the caller's argument to fix. Refusing
-  // it here is what keeps the two windows below measuring the receipt rather than measuring the caller's
-  // scale against the format's, which is the wrong verdict this entry met once already.
+  // that is not a count of milliseconds in the span this repository's instants are counted in is the caller's
+  // argument to fix. Refusing it here is what keeps the two windows below measuring the receipt rather than
+  // measuring the caller's scale against the format's, which is the wrong verdict this entry met once already.
   const handed = params.nowMillis;
   if (handed !== undefined) assertClockMillis(handed);
   const nowSeconds = Math.floor((handed ?? Date.now()) / 1000);
