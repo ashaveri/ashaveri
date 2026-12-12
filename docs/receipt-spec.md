@@ -649,7 +649,7 @@ An epoch the journal never recorded stays unrecorded, because there is no route 
 served under: a receipt from before the journal arrives at a document that names its epoch nowhere and is
 refused by the rule above, which is the honest answer and not a forgery of one.
 
-Before this writer existed, nothing in the estate filled the two members, and that is still the shape of every
+Before this writer existed, nothing in this project filled the two members, and that is still the shape of every
 manifest published before it: the shipped binary answered that route with the one key a process stood on, and
 a reader saw no declared windows rather than a claim that today's key has always been the key. A deployment
 that wants its document attributed publishes it sealed, and that path is shipped in published code rather than
@@ -657,7 +657,7 @@ left to a service of ours: `sealDeploymentManifest` renders and signs the sealed
 serve, `isSealedDeploymentManifest`, `decodeSealedDeploymentManifest` and `verifySealedDeploymentManifest`
 read it back, `adjudicateReceiptEpoch` in `packages/sdk/src/epoch.ts` applies the rules above and is what a
 client reaches through `gateway.ts`, and `packages/fixtures/data/manifest-v1.json` publishes both the accepted
-windows and the shapes this section refuses. No other artifact of the estate carries the mapping from a key to
+windows and the shapes this section refuses. No other artifact of this project carries the mapping from a key to
 an epoch and a start: the epoch inventory names the run it describes and states no copy of a manifest's key
 list, as its own layout says, because which keys are trusted is a reviewer's designation and not a fact one
 document hands another.
@@ -967,7 +967,7 @@ The parsed record groups each model entry into `bound: { id, wts }` and
 fields are which without weighing the layout's prose. The split is the layout's, not a label a writer
 picks: the wire carries the six members flat, and the reader groups them by the rule above.
 
-The pointers, each naming one provision an inventory extract may answer, cited as the estate's own
+The pointers, each naming one provision an inventory extract may answer, cited as this repository's own
 sources name them:
 
 | `pointers` entry | The instrument it names |
@@ -1051,7 +1051,7 @@ leave off:
 | `limits` | The limits sentence below, verbatim. A record wording its own limits is refused |
 
 The authored text members (`by`, `reason`, and each credential name) are held to the printed-line class
-the estate's text guards state: no character that ends, hides or reorders the row it is printed on, no
+this repository's text guards state: no character that ends, hides or reorders the row it is printed on, no
 pad on either side, and no wider than the 400 units the layout holds. Every stamp is a whole number of
 unix seconds no smaller than zero, read through the same strict JSON scanner the retention manifest and
 the model inventory use, so a member named twice and a float wearing an integer are refused while the
@@ -1127,21 +1127,21 @@ and nothing in the hold compares against them. The split is the layout's, not a 
 mutation of a bound field is refused; a mutation of an asserted field is read. That difference is the
 split's witness.
 
-The authored text members (`incident.id` and `incident.states`) are held to the printed-line class the
-estate's text guards state: no character that ends, hides or reorders the row it is printed on, no pad on
-either side, and no wider than the 400 units the layout holds. The copied hold author carries no ceiling
-on this side, for the reason the model inventory gives beside its own copied positions: a narrowing here
-would refuse a bundle over a hold the deployment issued. Every stamp is a whole number of unix seconds no
-smaller than zero, read through the same strict JSON scanner the hold record and the model inventory use,
-so a member named twice and a float wearing an integer are refused while the characters are still
-distinguishable. The version is asked before any member is read.
+The authored text members (`incident.id` and `incident.states`) are held to the printed-line class this
+repository's own text guards state: no character that ends, hides or reorders the row it is printed on,
+no pad on either side, and no wider than the 400 units the layout holds. The copied hold author carries
+no ceiling on this side, for the reason the model inventory gives beside its own copied positions: a
+narrowing here would refuse a bundle over a hold the deployment issued. Every stamp is a whole number of
+unix seconds no smaller than zero, read through the same strict JSON scanner the hold record and the
+model inventory use, so a member named twice and a float wearing an integer are refused while the
+characters are still distinguishable. The version is asked before any member is read.
 
 The preservation floor is a pointer for counsel, not a compliance claim. The layout door checks that
 `days` is a positive whole number, that there are few enough of them for its floor to be a stamp the
 reader states exactly, that the incident stamp plus those days land inside the range a stamp holds, and
 that `preserveUntil` is that arithmetic, both figures being inside one record and the check reading no
 external byte; it judges the number against no provision's period, ninety days or any other. The one
-provision the layout enumerates, cited as the estate's own sources name it:
+provision the layout enumerates, cited as this repository's own sources name it:
 
 | `pointers` entry | The instrument it names |
 |---|---|
@@ -1150,7 +1150,7 @@ provision the layout enumerates, cited as the estate's own sources name it:
 Whether the provision applies to a deployment, or was met by what it preserved, is a judgment this layout
 does not make, and the record's own language says so. The registry is closed at this one provision. The
 floor number is the deployment's own statement and the pointer is counsel's to weigh; no corpus cut of
-the instrument exists in the estate, so the citation is prose only and carries no digest and no corpus
+the instrument exists in this project, so the citation is prose only and carries no digest and no corpus
 path.
 
 The seventy-two-hour notification is a process obligation of the deployment, not a product claim. Nothing
@@ -1235,7 +1235,7 @@ reports what the destruction reached, and a route is not a reach. An unknown cla
 a member outside a closed registry, and answers `DESTRUCTION_RECEIPT_BAD_MANIFEST` with everything else the
 shape refuses.
 
-The document kinds are the content types this estate signs, so a kind is a name a reader can settle against
+The document kinds are the content types this repository signs, so a kind is a name a reader can settle against
 bytes rather than a caption a writer picked: `ashaveri/receipt`, `ashaveri/pack`, `ashaveri/export`,
 `ashaveri/redaction` and `ashaveri/epoch-inventory`. A deployment manifest and an anchor provenance ledger are
 absent because this container states the destruction of evidence about a run, and neither is that. Widening
@@ -1963,7 +1963,7 @@ pack that names the file it authenticates; until one does, this artifact states 
 **The duty, and the three labels.** `duty.article` names which obligation the manifest answers: `19(1)`
 requires a provider to keep the logs a high-risk system generates, `19(2)` and `26(6)` maintain those logs
 as part of the documentation a financial institution keeps under applicable Union financial-services law
-instead, where the period is longer and is not this estate's to name. The three labels are the closed set
+instead, where the period is longer and is not this repository's to name. The three labels are the closed set
 the shipped writer admits, which is why they are enumerated in the schema;
 `packages/receipt/schemas/pack-v1.schema.json` deliberately leaves its own duty label a plain string
 because the registry is a reader's question rather than that format's, so the two artifacts take opposite
@@ -1974,7 +1974,7 @@ integer. Article 19(1) asks for a period appropriate to the
 intended purpose of the system, of at least six months, and it yields to applicable Union or national law,
 in particular in Union law on the protection of personal data, which can move what a deployment owes in
 either direction. A layout that refused a manifest whose period sat below six months would overrule a
-lawful reading with a number this estate owns, which is the same error as printing a duty the customer is
+lawful reading with a number this repository owns, which is the same error as printing a duty the customer is
 not under, pointed the other way. For a routed article the number is the deployment's own to supply and
 nothing here can check it. What this repository does hold itself out as publishing is a default of its own:
 `MINIMUM_RETENTION_SECONDS` in `gateway/src/store.ts` is 15897600 seconds, 184 days, six months rounded up

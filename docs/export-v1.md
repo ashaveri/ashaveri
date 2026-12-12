@@ -18,13 +18,13 @@ whether any legal assessment was made of it and a claim about where it came from
 hands to a customer who is going to pass evidence to somebody else, or to an auditor who is carrying
 originals out of a deployment, and it is deliberately not an answer for a period of time.
 
-The estate has seven signed documents. One key signs the five that speak about evidence: a request, a window of
-them, a removal from a window already sealed, a handover of originals, and the statement a closed run of those
-windows leaves beside them. The sixth is a deployment's statement about itself, and a client designates a key
-for that duty separately, because a key trusted to attest responses is not a key trusted to name the
-deployment's own parameters. The seventh is the provenance ledger, sealed by a key its caller pins outside the
-documents it describes, because a ledger that took its verifying key from the bytes it speaks about would prove
-nothing about where those bytes came from:
+This repository signs seven kinds of document. One key signs the five that speak about evidence: a
+request, a window of them, a removal from a window already sealed, a handover of originals, and the
+statement a closed run of those windows leaves beside them. The sixth is a deployment's statement about
+itself, and a client designates a key for that duty separately, because a key trusted to attest
+responses is not a key trusted to name the deployment's own parameters. The seventh is the provenance
+ledger, sealed by a key its caller pins outside the documents it describes, because a ledger that took
+its verifying key from the bytes it speaks about would prove nothing about where those bytes came from:
 
 | Document | Content type at COSE label 3 | What it establishes |
 |---|---|---|
@@ -164,7 +164,7 @@ label is the statement, and its sentence is the writer's own words.
 
 No legal-category vocabulary is defined in this format. There is no mapping, no duty label, no article, no
 category, no qualification and no period anywhere in the container. Two reasons, both load-bearing. Whether
-a per-request receipt is a log a named article requires turns on the system and the actor, and this estate
+a per-request receipt is a log a named article requires turns on the system and the actor, and this repository
 does not interpret those questions; a format that enumerated answers would itself be an answer. And the
 statement has to survive being made by a writer who is wrong: "no legal assessment was made" is checkable
 by a reader against a document that carries none, while "this material is not subject to a duty" is not, and

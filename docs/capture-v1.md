@@ -21,7 +21,7 @@ and a reader for it exists.
   repository stands behind and see which answer is owed. `docs/vectors.md` says what the suite pins and how to
   consume it.
 - Its tests read real bytes: the originals are `issueReceipt` output from `@ashaveri/receipt` and a
-  manifest the estate's own `parseManifest` accepts.
+  manifest this repository's own `parseManifest` accepts.
 
 ## Where it sits in the format family
 
@@ -59,7 +59,7 @@ Each row says what the member states, what a reader may conclude from it, and wh
 | member | states | a reader may conclude | a reader may not conclude |
 | --- | --- | --- | --- |
 | `v` | which rules the record is read under | that a reader implementing no other version refused or read it | anything about the bytes |
-| `original.sourceKind` | which of this estate's sources produced them | which reading applies, and whether a signature leg can be repeated here | that the source is trustworthy |
+| `original.sourceKind` | which of the sources this project recognizes produced them | which reading applies, and whether a signature leg can be repeated here | that the source is trustworthy |
 | `original.sourceId` | the name the source gave itself | who the collector says it spoke to | that anybody answered |
 | `original.bytes` | the exact bytes as they arrived | they are the bytes the record describes, iff `sha256` agrees | that they are the bytes the source produced, which is the collector's claim |
 | `original.sha256`, `byteCount` | the digest and length of those bytes | the record is self-consistent, or it is refused | that the digest matches anything outside the record |
@@ -91,7 +91,7 @@ about an observation.
 | `request` | the address the answer was asked at, as it was spelled on the way out, and at most 2,048 bytes of it | that the answer can be gone and re-asked | that the address still answers, which is a question about a route and an instant |
 | `identity` | the identity the signed answer names for itself, or null where it names none | what the bytes claim to be about, in the answer's own words | that the claim is true, which is a reading of the signature |
 | `observedAt` | unix seconds, whole, the instant the last byte landed | that the observation has an instant of its own, on the clock of the process that watched it | that this is `acquired.at`, which is this collector's clock and a different event |
-| `sourceUncertaintySeconds` | how far that clock admits it may stand from the instant it names, or null where nobody measured | that the record states a bound rather than an accuracy, and says which of the two it has | a bound of zero from a null, which is the reading this estate refuses everywhere |
+| `sourceUncertaintySeconds` | how far that clock admits it may stand from the instant it names, or null where nobody measured | that the record states a bound rather than an accuracy, and says which of the two it has | a bound of zero from a null, which is the reading this repository refuses everywhere |
 | `chainBytes`, `chainSha256` | the header the chain arrived in, as it arrived, and the digest of it | that the chain's bytes are kept and named, and a reader can recompute the digest | that the chain reaches a root, which is a walk with the reader's own pins |
 | `weighedBy` | `served` or `embedded`: which reading weighed the answer | whether the signature travelled inside the bytes or apart from them, which decides what a reader has to hold to re-run the weighing | a verdict about either |
 | `window` | the span the answer's own signed statement reaches, `from` included and `to` excluded | what moment the bytes stand for and where they stop standing for anything | that the span is still open today |

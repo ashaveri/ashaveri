@@ -1645,7 +1645,7 @@ describe('the pack reader and the format it reads', () => {
     expect(
       spec,
       'the specification still claims no pack this estate publishes attaches material, which the published served pair refutes',
-    ).not.toMatch(/no pack (?:published by this estate|of this estate|here)[^.]*attaches/iu);
+    ).not.toMatch(/no pack (?:published by this repository|of this repository|assembled here|here)[^.]*attaches/iu);
     expect(
       spec,
       'the specification still claims nothing of this repository fills the byte arm, which its own generator refutes',
