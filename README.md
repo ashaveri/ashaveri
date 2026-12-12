@@ -9,9 +9,9 @@
 <a href="tsconfig.base.json"><img src="https://img.shields.io/badge/TypeScript-strict-3178C6?labelColor=0A1517" alt="TypeScript strict mode" /></a>
 <a href="#packages"><img src="https://img.shields.io/badge/version-0.1.0--dev-0B7A77?labelColor=0A1517" alt="Version 0.1.0 in development" /></a>
 
-<!-- Publish day: replace the static version badge with these six, add a seventh for
-@ashaveri/signerd in the same change that drops its "private" flag, and rewrite the Status
-sentence so its count and this list agree.
+<!-- Badge markup for the six packages this workspace publishes, held here for the release that
+replaces the static version badge above. @ashaveri/signerd joins this list, the Status sentence
+and the package table in the same change that drops its "private" flag.
 <a href="https://www.npmjs.com/package/@ashaveri/sdk"><img src="https://img.shields.io/npm/v/@ashaveri/sdk?label=@ashaveri/sdk&labelColor=0A1517&color=0FA5A0" alt="@ashaveri/sdk on npm" /></a>
 <a href="https://www.npmjs.com/package/@ashaveri/receipt"><img src="https://img.shields.io/npm/v/@ashaveri/receipt?label=@ashaveri/receipt&labelColor=0A1517&color=0FA5A0" alt="@ashaveri/receipt on npm" /></a>
 <a href="https://www.npmjs.com/package/@ashaveri/attest-core"><img src="https://img.shields.io/npm/v/@ashaveri/attest-core?label=@ashaveri/attest-core&labelColor=0A1517&color=0FA5A0" alt="@ashaveri/attest-core on npm" /></a>
@@ -43,9 +43,8 @@ from this repository: `pnpm install && pnpm build`, then import them by path or 
 Those six are `@ashaveri/receipt`, `@ashaveri/attest-core`, `@ashaveri/sdk`, `@ashaveri/collateral`,
 `@ashaveri/cli` and `@ashaveri/fixtures`: every one of them declares the floor its code is checked on,
 in `engines.node`, and builds itself before a pack takes its bytes. The seventh row of the table,
-`@ashaveri/signerd`, is ruled to publish with the first release and carries `"private": true` until the
-commit that publishes it, which is the change that moves this sentence, the badge list below and the
-package table together.
+`@ashaveri/signerd`, joins the release in the change that drops its `"private": true` flag, and that
+commit moves this sentence, the badge list and the package table together.
 Publishing is scheduled against a result rather than a date. `@ashaveri/*` goes to npm with trusted
 publishing from CI once a receipt issued by confidential hardware, not by the mock gateway, verifies
 end to end through the SDK in strict mode.
@@ -257,9 +256,10 @@ version `.nvmrc` names and `engines.node` bounds to `>=26.13.0 <27`. It is plain
 build step at the far end and no native module: nothing is fetched, compiled or installed while it
 runs. The acceptance recorded for this artifact ran at `26.13.0` inside a `node:26-slim` container,
 image `node@sha256:e4db4c914bf8ad241bd24804fc25d272d89bad97e68cdc8a1414862790a02c39`, with the file
-and the documents on a read-only mount, no network and nothing installed, and at `26.13.0` on the
-development host, where `packages/cli/scripts/offline-proof.ts` starts the artifact twenty-five times
-from a directory holding no `node_modules`; every command behaved as documented at both. Treat the
+and the documents on a read-only mount, no network and nothing installed, and at `26.13.0` on a host
+running that version directly, where `packages/cli/scripts/offline-proof.ts` starts the artifact
+twenty-five times from a directory holding no `node_modules`; every command behaved as documented in
+both. Treat the
 declared range as what is supported and a different `26.x` as something to try before relying on.
 
 **No network, and no route that would take one.** `verify-receipt` reads its deployment manifest from

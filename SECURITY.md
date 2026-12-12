@@ -6,7 +6,7 @@ How to reach this project about a vulnerability, what to expect back, and which 
 
 Two channels reach this project. Write to `info@ashaveri.com`, or use the private vulnerability
 reporting form shown on this repository's Security page. Both are private to the reporter and neither
-is a public issue: what you send is seen by the one person who reads this project's intake, and stays
+is a public issue: what you send is seen only by the maintainers of this repository, and stays
 unseen by anyone else unless an advisory is published from it. No second address and no public
 tracker is published here.
 
