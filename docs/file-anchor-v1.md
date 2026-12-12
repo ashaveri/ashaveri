@@ -117,7 +117,7 @@ The top-level name is the one a marked response also writes into. The two are no
 neither reader borrows the other: the marking rule reads a `marking` object of a scheme it names and
 refuses to see anything else under the name, and this reader does the mirror of that.
 
-## Whether an upstream tolerates the member is not measured here
+## Upstream tolerance of the member is unmeasured
 
 Every provider a deployment talks to is somebody else's grammar, and whether each of them accepts an
 unknown top-level member of a chat completion request is unmeasured by this repository. Nothing here

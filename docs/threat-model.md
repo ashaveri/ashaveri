@@ -519,7 +519,7 @@ What is still true, in both modes:
   `packages/sdk/test/unknown-response-members.test.ts`: a buffered completion carrying one top-level
   member no chat completion schema declares reaches the official OpenAI client and this SDK with that
   member intact on the object each hands its caller, and it survives the test stringifying the
-  official client's object, which is the only re-serialization measured here. A streamed response
+  official client's object, which is the only re-serialization the suite measures. A streamed response
   carrying the same member on a final chunk whose `choices` is empty reaches both the raw iterator
   and the official accumulator the same way. A `data:` frame that is neither a chunk nor the
   `[DONE]` sentinel is the shape neither reader gets through unharmed: the official client hands the

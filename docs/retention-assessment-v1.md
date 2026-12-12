@@ -13,12 +13,12 @@ member and enumeration lines below and compares them, in both directions, agains
 `packages/sdk/src/retention-assessment.ts`, so a page that falls behind the layout fails a suite rather than sitting
 beside it.
 
-## Synthetic checkpoint drill support
+## Synthetic checkpoint test support
 
 `gateway/test/support/checkpoint-pin.ts` is a synthetic test helper, not a product format or public API.
 Its refusal identifiers are test diagnostics, not stable product codes:
 
-| Diagnostic | Meaning in the drill |
+| Diagnostic | Meaning in a synthetic run |
 |---|---|
 | `PIN_FORM` | Malformed pin, key identity or algorithm |
 | `PIN_HOLDER_MISMATCH` | The signer is not the holder designated by the verifier |
@@ -34,10 +34,10 @@ boot's manifest. Candidate captures must cover that ledger exactly. This proves 
 relative to that retained ledger, not that no outside boot existed. Assessment scope mutations do not
 change the original ledger.
 
-The live mock drill uses unsigned manifests with explicit SDK unauthenticated/TOFU results. Authenticated
+The live mock test uses unsigned manifests with explicit SDK unauthenticated/TOFU results. Authenticated
 fixtures test designated-key and rotation refusals separately. Its distinct local holder key is a
 stand-in, not evidence of another operator's custody. The product declaration's `customer` value models
-that role only. This drill does not establish independent signing or custody. The named descriptors drive
+that role only. A synthetic run does not establish independent signing or custody. The named descriptors drive
 nine assessment and three recovery scenarios over five modeled hours, not five hours of wall time.
 
 ## The three blocks
