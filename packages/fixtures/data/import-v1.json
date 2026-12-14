@@ -16,7 +16,7 @@
       "UNSUPPORTED_VERSION"
     ],
     "keyMaterial": "none: nothing in this suite is signed, so no key and no seed is published. The envelope states `signedByProvider` as false on every row, because the synthetic provider signs nothing and a record that claimed a signature nothing could later check would be the claim this layout exists to keep separated from evidence.",
-    "notChecked": "an envelope states which bytes were taken in and what the estate derived from them. Nothing here shows that the provider produced them, that the provider signed anything, or that the provider's names belong to anybody: the provider's signature travels in the provider's own framing and is walked by an adapter with the provider's roots, and no adapter is part of this repository."
+    "notChecked": "an envelope states which bytes were taken in and what this project derived from them. Nothing here shows that the provider produced them, that the provider signed anything, or that the provider's names belong to anybody: the provider's signature travels in the provider's own framing and is walked by an adapter with the provider's roots, and no adapter is part of this repository."
   },
   "vectors": [
     {
@@ -318,7 +318,7 @@
     },
     {
       "name": "member-import-version-one-does-not-define",
-      "note": "An envelope carrying `retainedAt`, a member no version of this layout defines. Closure holds here as it holds at every record of this estate: a writer that stated a field no reader knows was answering a question this record cannot ask, and dropping it quietly turns that answer into a silence.",
+      "note": "An envelope carrying `retainedAt`, a member no version of this layout defines. Closure holds here as it holds at every record of this repository: a writer that stated a field no reader knows was answering a question this record cannot ask, and dropping it quietly turns that answer into a silence.",
       "envelope": {
         "v": 1,
         "provider": {

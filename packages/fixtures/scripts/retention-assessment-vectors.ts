@@ -548,7 +548,7 @@ interface RefusalRow {
 const REFUSALS: readonly RefusalRow[] = [
   {
     name: 'unknown-root-member',
-    note: 'A document carrying `retainedAt`, a member no version of this layout defines. Closure holds here as it holds at every record of this estate: a writer that stated a field no reader knows was answering a question this document cannot ask, and dropping it quietly turns that answer into a silence.',
+    note: 'A document carrying `retainedAt`, a member no version of this layout defines. Closure holds here as it holds at every record of this repository: a writer that stated a field no reader knows was answering a question this document cannot ask, and dropping it quietly turns that answer into a silence.',
     document: withEdit((document) => {
       document['retainedAt'] = PERIOD_TO;
     }),

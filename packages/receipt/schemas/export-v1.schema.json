@@ -43,7 +43,7 @@
         "states": { "type": "string", "minLength": 1, "description": "the writer's own sentence stating that no legal assessment was made. A reader checks that the position is filled and that the label is the one this version defines, and reads nothing out of the sentence's content." }
       },
       "additionalProperties": false,
-      "description": "The assessment, and the member that makes this container a second contract rather than a second version of the pack. Required, one label, and no legal vocabulary: no article, no duty, no category, no qualification and no period appear anywhere in this file, because this estate does not interpret the questions those words would answer and a format that enumerated answers would be an answer."
+      "description": "The assessment, and the member that makes this container a second contract rather than a second version of the pack. Required, one label, and no legal vocabulary: no article, no duty, no category, no qualification and no period appear anywhere in this file, because this repository does not interpret the questions those words would answer and a format that enumerated answers would be an answer."
     },
     "collection": {
       "type": "object",

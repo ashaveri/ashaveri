@@ -259,7 +259,7 @@ const REFUSALS: readonly Refusal[] = [
   },
   {
     name: 'member-import-version-one-does-not-define',
-    note: 'An envelope carrying `retainedAt`, a member no version of this layout defines. Closure holds here as it holds at every record of this estate: a writer that stated a field no reader knows was answering a question this record cannot ask, and dropping it quietly turns that answer into a silence.',
+    note: 'An envelope carrying `retainedAt`, a member no version of this layout defines. Closure holds here as it holds at every record of this repository: a writer that stated a field no reader knows was answering a question this record cannot ask, and dropping it quietly turns that answer into a silence.',
     envelope: { ...HONEST_ENVELOPE, retainedAt: IMPORTED_AT },
     stage: 'layout',
     code: 'NOT_IMPORT_ENVELOPE',
@@ -454,7 +454,7 @@ function main(): void {
           codes: [...new Set(refusals.map((row) => String(row['code'])))].sort(),
           keyMaterial: keyMaterialNote,
           notChecked:
-            'an envelope states which bytes were taken in and what the estate derived from them. Nothing here shows that the provider produced them, that the provider signed anything, or that the provider\'s names belong to anybody: the provider\'s signature travels in the provider\'s own framing and is walked by an adapter with the provider\'s roots, and no adapter is part of this repository.',
+            'an envelope states which bytes were taken in and what this project derived from them. Nothing here shows that the provider produced them, that the provider signed anything, or that the provider\'s names belong to anybody: the provider\'s signature travels in the provider\'s own framing and is walked by an adapter with the provider\'s roots, and no adapter is part of this repository.',
         },
         vectors,
         refusals,

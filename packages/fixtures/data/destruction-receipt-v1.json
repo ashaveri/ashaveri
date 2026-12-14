@@ -240,7 +240,7 @@
     },
     {
       "name": "kind-outside-the-registry",
-      "note": "A document kind this estate signs with but this container does not enumerate. Widening the registry is a decision about the format and not a value a writer picks.",
+      "note": "A document kind this repository signs with but this container does not enumerate. Widening the registry is a decision about the format and not a value a writer picks.",
       "arm": "refuse",
       "structural": "DESTRUCTION_RECEIPT_BAD_MANIFEST",
       "expected": "DESTRUCTION_RECEIPT_BAD_MANIFEST",
@@ -410,7 +410,7 @@
     },
     {
       "name": "sentence-that-forges-a-line",
-      "note": "The writer's sentence carrying a right-to-left override, which would make the printed row a reader sees stop being the bytes the receipt carries. This is the one position of the layout that is opaque text, and it is read under the printed-line class the rest of the estate holds its text to.",
+      "note": "The writer's sentence carrying a right-to-left override, which would make the printed row a reader sees stop being the bytes the receipt carries. This is the one position of the layout that is opaque text, and it is read under the printed-line class the rest of this project holds its text to.",
       "arm": "refuse",
       "structural": "DESTRUCTION_RECEIPT_BAD_MANIFEST",
       "expected": "DESTRUCTION_RECEIPT_BAD_MANIFEST",
