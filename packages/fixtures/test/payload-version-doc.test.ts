@@ -21,7 +21,7 @@ import { declaredVersions, readSourceFile, spelledNumber } from './doc-contract.
  * sentence that names no number at all.
  *
  * Which family a paragraph belongs to is resolved from the section carrying it, because several families of this
- * estate really do carry more than one version, or carry one number that is not the payload's: the retention
+ * repository really do carry more than one version, or carry one number that is not the payload's: the retention
  * manifest keeps two layouts, the deployment manifest is a document whose `v` moves for reasons of its own, and
  * every container spec says "payload" about its own signed body. Those sentences are read as theirs. The case
  * below that asks what every `v: 2` in these files belongs to is the guard that keeps that reading from being done

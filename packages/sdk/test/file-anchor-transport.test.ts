@@ -17,10 +17,10 @@ import { createFakeGateway, FAKE_BASE_URL, FAKE_RECEIPT_ID, type FakeGateway, TE
  * this suite already ships, whose `requests` list records the body each call arrived with.
  *
  * Nothing on the expected side of an assertion here is read back from that recording, and nothing on it
- * is this estate's own hashing: the double digests the very string it records, so a `req` compared
+ * is this repository's own hashing: the double digests the very string it records, so a `req` compared
  * against `hashRequest` over the recorded text is one computation checked against itself and reddens
  * for no transport at all. The expected sides below are texts written out in this file and digests
- * reached two ways over them, by `node:crypto` (which no shipped code of this estate calls for a
+ * reached two ways over them, by `node:crypto` (which no shipped code of this repository calls for a
  * request digest) and by a literal written down away from this repository.
  */
 

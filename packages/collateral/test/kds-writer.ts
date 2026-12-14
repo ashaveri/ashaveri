@@ -244,7 +244,7 @@ function extension(oid: string, critical: boolean, value: Uint8Array): Uint8Arra
  * The algorithm identifier, with the rsa-pss parameters spelled the RFC 4055 way.
  *
  * The digest, the mask and the salt are the three the published certificates state, and the verifier this
- * estate uses refuses the suite without them, so a writer that left one out would be testing a refusal rather
+ * repository uses refuses the suite without them, so a writer that left one out would be testing a refusal rather
  * than a chain.
  */
 function algorithmNode(suite: AmdKeyPair['suite']): Uint8Array {

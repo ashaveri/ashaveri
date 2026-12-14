@@ -18,7 +18,7 @@ import { afterAll, describe, expect, it } from 'vitest';
  *
  * The roster of candidates is data at the scanned root, `scan-allowlist.json`, so the witnesses below edit a
  * copy of that file inside a temporary root rather than the committed one: a refusal witnessed against the
- * tree the estate ships would leave the shipped permission mutated for as long as the run takes, and the suite
+ * tree this repository ships would leave the shipped permission mutated for as long as the run takes, and the suite
  * would then be a hazard to itself. What each witness shows is the same in either case: the run exits 1, names
  * the file and the entry, and writes no config.
  *

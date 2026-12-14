@@ -109,7 +109,7 @@ export interface RetentionAssessmentSubject {
   readonly id: string;
 }
 
-/** The obligation the deployment declares, as its own statement rather than as this estate's reading. */
+/** The obligation the deployment declares, as its own statement rather than as this project's reading. */
 export interface RetentionAssessmentDuty {
   readonly article: RetentionAssessmentArticle;
   readonly requiredSeconds: number;

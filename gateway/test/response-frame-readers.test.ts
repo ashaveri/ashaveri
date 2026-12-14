@@ -5,7 +5,7 @@ import { upstreamBackend } from '../src/upstream.js';
 import { MarkedStreamTail, SSE_FRAME_END, markingFrame } from '../src/marking.js';
 
 /**
- * One response body, read by every module in this estate that reads it, on the same bytes.
+ * One response body, read by every module in this repository that reads it, on the same bytes.
  *
  * Four modules walk the bytes of a streamed completion and each reaches a conclusion. The item framing in
  * `packages/receipt/src/response-items.ts` decides which spans are items and which frame is the sentinel,

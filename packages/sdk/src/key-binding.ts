@@ -48,8 +48,8 @@ export interface KeyBindingClaim {
  * remains is refused `KEY_BINDING_TOO_OLD`.
  *
  * The clock is asked the same question `verifyCompletionReceipt` asks, through the same guard, before
- * either bound weighs anything: a reading that is not a whole number of milliseconds in this estate's
- * span is the caller's argument to fix, not a verdict about the binding.
+ * either bound weighs anything: a reading that is not a whole number of milliseconds in the span this
+ * repository's instants are counted in is the caller's argument to fix, not a verdict about the binding.
  */
 export function assertKeyBindingFreshUnderPolicy(
   policy: AshaveriPolicy | undefined,

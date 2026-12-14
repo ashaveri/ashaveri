@@ -562,7 +562,7 @@ describe('the redaction manifest vectors', () => {
       expect(one.command.exit === 0, `${one.name}: an accepted run beside a refusal, or the reverse`).toBe(one.verdict === 'verify-ok');
       expect(one.command.exit === 2, `${one.name}: only a refused call exits 2`).toBe(one.command.code === 'usage');
     }
-    // Every word an object names is one this estate already declares, so a port learns no code out here that it
+    // Every word an object names is one this repository already declares, so a port learns no code out here that it
     // did not have to learn anyway. The one exception is stated in the published prose, in `commandMeaning` and in
     // the Redaction bullet of `docs/vectors.md`: `usage` is the name this tool gives the exit a refused call
     // leaves, and not a member of any `*ErrorCode` union that `docs/error-codes.md` lists. Read as a set rather

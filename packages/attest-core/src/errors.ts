@@ -100,7 +100,7 @@ const ERROR_MESSAGE: Record<AttestationErrorCode, string> = {
   // Refused before a byte is read, because the fault is in the call and not in the document: the reader was
   // handed no key to verify against. This is never a pass, and it is not `ANCHOR_LEDGER_PIN_MISMATCH`, which
   // says a pin was named and disagrees. A ledger that verified under nobody's decision would be evidence
-  // about the estate's own bytes vouched for by those same bytes, which is the circular thing this document
+  // about the project's own bytes vouched for by those same bytes, which is the circular thing this document
   // exists not to be.
   ANCHOR_LEDGER_PIN_MISSING: 'no verifying key was pinned for this anchor provenance ledger',
   // The caller named a key and the document names another. Either may be whole; what is refused is reading

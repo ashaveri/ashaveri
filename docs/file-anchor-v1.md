@@ -26,7 +26,7 @@ One top-level member, namespaced so that no provider's grammar owns it:
 | --- | --- |
 | `sha256` | sha256 of the file's bytes, written as sixty-four lowercase hex characters. |
 | `bytes` | The decoded length of those bytes, as a whole number a JSON reader reproduces exactly. |
-| `media_type` | What the client says the bytes are. Declared, never weighed: nothing in this estate opens a media type. |
+| `media_type` | What the client says the bytes are. Declared, never weighed: nothing in this repository opens a media type. |
 | `name` | Absent unless the client chooses to disclose a filename. A name is personal data about whoever saved the file, so the field is written only by a caller that decided to write it. |
 
 The shape is stated by this page, by the writer that produces it and by the reader that weighs it. There

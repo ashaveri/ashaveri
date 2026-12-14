@@ -178,7 +178,7 @@ TokenMetering = {
 }
 
 ; Where the issuance instant came from, in the source's own words. This block, and nothing else in
-; the estate, is where the two wire labels are tied to the shape in `src/disclosure.ts`: `name` is
+; the repository, is where the two wire labels are tied to the shape in `src/disclosure.ts`: `name` is
 ; `StampDisclosure.name`, the name the source's owner gives what this process reads, and `unc` is
 ; `StampDisclosure.uncertaintySeconds`, the seconds that source declares it can be away from the
 ; instant it names. The instant is not here: it stays where it already is, and a second copy of one

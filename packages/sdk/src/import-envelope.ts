@@ -13,11 +13,11 @@ import {
  * The import envelope, and the reader that refuses the ways it can be faked.
  *
  * A provider hands over an export: one document, signed by the provider, about what it served. The
- * envelope is this estate's record of that export as imported, and it exists for one reason. Somebody
+ * envelope is this repository's record of that export as imported, and it exists for one reason. Somebody
  * will read the export into a normalized view sooner or later, and the moment that view is written
  * beside the export without a label, a reader of the pair cannot tell which of the two a provider's
  * signature covered. So the record holds both and says which is which: the export's exact bytes, held
- * as they arrived and handed back as they arrived, and the derived representations the estate's named
+ * as they arrived and handed back as they arrived, and the derived representations the project's named
  * rules produced from them, each labeled, each naming the rule that produced it, and each naming the
  * digest of the original it was derived from.
  *
@@ -25,7 +25,7 @@ import {
  *
  * An original is never re-encoded. The bytes the provider served are stored as they arrived and handed
  * back as they arrived: nothing between those two points decodes them, reformats them, or takes their
- * framing apart and writes it out again. A derived representation that passed through the estate's
+ * framing apart and writes it out again. A derived representation that passed through the project's
  * rules is a derived representation, and it says so; the original keeps standing for itself.
  *
  * Importing the same export twice produces one record. `importEnvelopeKey` is a digest of the record's
@@ -74,7 +74,7 @@ export const IMPORT_TRANSFORMATIONS = [IMPORT_TRANSFORMATION] as const;
 /** The transformations above as a type. */
 export type ImportTransformation = (typeof IMPORT_TRANSFORMATIONS)[number];
 
-/** A derived representation: bytes the estate's rules produced, labeled with the rule and the original they rest on. */
+/** A derived representation: bytes the project's rules produced, labeled with the rule and the original they rest on. */
 export interface ImportDerivedRepresentation {
   /** Which representation this is, of the kinds this version defines. */
   readonly k: ImportDerivedKind;

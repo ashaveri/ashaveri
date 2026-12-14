@@ -60,7 +60,7 @@ export const MAX_TIME_SOURCE_STATE_REFRESH_SECONDS = 60;
  *
  * A bound of zero is a source claiming its reading is the instant, and this route cannot carry that claim
  * exactly: it can only hold the gap between two reads to one second, which is the resolution every stamp
- * in this estate is written in. A narrower interval would be a timer firing inside one stamped second,
+ * in this repository is written in. A narrower interval would be a timer firing inside one stamped second,
  * which buys nothing a whole second can tell apart.
  */
 export const MIN_TIME_SOURCE_STATE_REFRESH_SECONDS = 1;
@@ -194,7 +194,7 @@ function performanceSeconds(): number {
   return performance.now() / 1000;
 }
 
-/** The host's own claim, in the whole seconds every instant in this estate is written in. */
+/** The host's own claim, in the whole seconds every instant in this repository is written in. */
 function hostWallSeconds(): number {
   return Math.floor(Date.now() / 1000);
 }
@@ -254,7 +254,7 @@ export function refreshSecondsFor(uncertaintySeconds: number | null): number {
  *
  * With a declared bound of at least two seconds the two arms together stay inside twice that bound, which
  * is the distance `readingsApart` in `gateway/src/store.ts` already refuses to call a difference between two
- * readings of one source, so the ceiling this route enforces is the estate's own resolution and not a number
+ * readings of one source, so the ceiling this route enforces is this repository's own resolution and not a number
  * beside it. A bound of zero or one second is the exception the reader's own floor makes, because a timer
  * that wakes inside one stamped second sees nothing a whole second can tell apart: there the interval added
  * is the one second of that floor rather than half the bound, and it is the ceiling printed in the refusal
@@ -332,7 +332,7 @@ export function parseTimeSourceState(bytes: Uint8Array, path: string): TimeSourc
   if (typeof measuredAtSeconds !== 'number' || !Number.isInteger(measuredAtSeconds) || measuredAtSeconds < 0) {
     throw new TimeSourceStateError(
       `${path} states measuredAtSeconds as ${JSON.stringify(measuredAtSeconds)}, which is not a whole number of Unix seconds of at least zero: ` +
-        'every comparison, retirement and stamp in this estate is taken in whole seconds, and a fractional or negative reading is neither',
+        'every comparison, retirement and stamp in this repository is taken in whole seconds, and a fractional or negative reading is neither',
     );
   }
   return { source, uncertaintySeconds: declaredBound(value['uncertaintySeconds'], path), measuredAtSeconds };

@@ -729,7 +729,7 @@ export const INTEL_PCK_CRL: CrlOriginDeclaration = {
  * intermediate are rsa-pss with SHA-384, MGF1-SHA384 and a 48-byte salt over rsa keys; the VCEK carries a P-384
  * key under that same suite and no `BasicConstraints` extension. `readVcekChain` believes the chain with
  * `verifyAmdCertificateChain` and selects the root with `findMatchingArk`, both of `@ashaveri/attest-core`, so
- * the parameter and curve rules sit where the rest of the estate's certificate rules sit and this package
+ * the parameter and curve rules sit where the rest of this repository's certificate rules sit and this package
  * writes none of them. Before this origin had a reader the refusal said the existing primitives could not weigh
  * the chain: they weigh it, and what they read is the walk, not the shape of a served JSON document.
  *

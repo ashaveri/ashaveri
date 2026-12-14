@@ -19,7 +19,7 @@ handed alone, so everything in it is a figure the reviewer can re-derive from th
 everything the reader refuses is a place where the document's own statements do not agree with each other.
 
 The layout is published here and the generator that fills it runs on the paid side of this repository's
-boundary, and that split is the estate's claim about itself. A customer's auditor checks what a verdict means
+boundary, and that split is the project's claim about itself. A customer's auditor checks what a verdict means
 using only public code and no service of ours in the loop, so the document an auditor can be handed has to have
 its format, its reader and its arithmetic in the same repository as the receipt format. An inventory a reviewer
 could not check without us would be a receipt of the deployment's own word.
@@ -71,12 +71,13 @@ No member name appears twice. A parser keeps the last of two values and says not
 closure rule below already refuses a member this version does not define; this one refuses a member defined
 twice, which is the same loss of the writer's intent arrived at from the other side.
 
-Every number is written as an integer, and a reader of this document holds it exactly: `1.0`, `1e2`, `+1`, `01`
-and `-0` are refused as spellings rather than read as the numbers they equal. That is the rule every other
-signed container in this estate states as "no floating-point number may appear", arrived at through the encoding
-this one uses, and it is the same trap: the integer and its float imitation arrive at a check as one value, and
-by then nothing can say which the issuer wrote. The same reading holds the figure inside the range a reader of
-this document states exactly, so a number past 2^53-1 is refused as a spelling too, and never as a field.
+Every number is written as an integer, and a reader of this document holds it exactly: `1.0`, `1e2`,
+`+1`, `01` and `-0` are refused as spellings rather than read as the numbers they equal. That is the
+rule every other signed container in this repository states as "no floating-point number may appear",
+arrived at through the encoding this one uses, and it is the same trap: the integer and its float
+imitation arrive at a check as one value, and by then nothing can say which the issuer wrote. The same
+reading holds the figure inside the range a reader of this document states exactly, so a number past
+2^53-1 is refused as a spelling too, and never as a field.
 
 Nesting stops at eight levels. The layout's own deepest position is five: the document, one member of `packs`,
 one entry, one block inside that entry, and the figure inside that block, so the three levels above it are
@@ -155,7 +156,7 @@ name.
 | `span.to` | `integer` | yes | Unix seconds, excluded: a receipt stamped exactly here belongs to the next window, which is what lets the windows of a run meet without overlapping. |
 | `packChain.anchor` | `string` | yes | The digest that pack's first record was chained from, or thirty-two zero bytes before any retirement. |
 | `packChain.head` | `string` | yes | The digest of that pack's last record. |
-| `packDuty.art` | `string` | yes | A label from the retention-duty registry, declared text rather than an enumeration for the reason [export-v1.md](export-v1.md) gives for the pack's: this estate does not interpret the questions an article answers, and a format that enumerated answers would itself be an answer. It is stated at the width `pack.cddl` states it, which is none, because an inventory copies the label a pack signed, and it carries none of the characters that would make the row it is printed on unreadable. The pack's own format weighs that label against the duty-label registry rather than scanning its characters: an unprintable label is no entry of the registry, so the pack reader refuses it as unknown while this container refuses it by the class, which is the cost of the rule stated above the field table. |
+| `packDuty.art` | `string` | yes | A label from the retention-duty registry, declared text rather than an enumeration for the reason [export-v1.md](export-v1.md) gives for the pack's: this repository does not interpret the questions an article answers, and a format that enumerated answers would itself be an answer. It is stated at the width `pack.cddl` states it, which is none, because an inventory copies the label a pack signed, and it carries none of the characters that would make the row it is printed on unreadable. The pack's own format weighs that label against the duty-label registry rather than scanning its characters: an unprintable label is no entry of the registry, so the pack reader refuses it as unknown while this container refuses it by the class, which is the cost of the rule stated above the field table. |
 | `packDuty.rev` | `integer` | yes | Unix seconds, the revision of the mapping `required` was read from. |
 | `packDuty.required` | `integer` | yes | Seconds that revision required. |
 | `packDuty.held` | `integer` | yes | Seconds that store had held its oldest retained receipt, measured at `pack.at`. |

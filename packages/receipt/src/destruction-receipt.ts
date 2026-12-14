@@ -94,12 +94,12 @@ export type DestructionCopyClass = (typeof DESTRUCTION_COPY_CLASSES)[number];
  * The classes no act of this deployment reaches. Stated as its own list rather than folded into a sentence
  * because the reader refuses against it, and a refusal has to name what it weighed. A copy that has left the
  * deployment's hands is somebody else's bytes, and a receipt claiming to have destroyed them would be the one
- * artifact of this estate that overstates itself.
+ * artifact of this repository that overstates itself.
  */
 export const DESTRUCTION_UNREACHABLE_COPY_CLASSES: readonly DestructionCopyClass[] = ['handout'];
 
 /**
- * The document kinds a destruction may designate: the content types this estate signs with, so a kind is a
+ * The document kinds a destruction may designate: the content types this repository signs with, so a kind is a
  * name a reader can settle against the bytes rather than a label a writer picked. A deployment manifest and an
  * anchor provenance ledger are absent because this container states the destruction of evidence about a run,
  * and neither is that; widening the registry is a decision about the format.

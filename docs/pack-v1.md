@@ -23,10 +23,11 @@ where that material was read from. It is a statement about a run of records and 
 was taken in, and it is not an answer about any single response: each receipt inside it is verified as the
 receipt it is, under its own header's key, and a pack adds nothing to what one attests.
 
-A pack cannot do an export's job, and [export-v1.md](export-v1.md) states why that is a second contract rather
-than a pack version. The two differ in the direction an auditor travels: an export carries originals out of a
-deployment, and a pack carries the records a window served, in the order the store chained them. What a service
-produced for the store is not an original of this estate, so it travels here as a reference and not as a copy.
+A pack cannot do an export's job, and [export-v1.md](export-v1.md) states why that is a second contract
+rather than a pack version. The two differ in the direction an auditor travels: an export carries
+originals out of a deployment, and a pack carries the records a window served, in the order the store
+chained them. What a service produced for the store is not an original this repository issues, so it
+travels here as a reference and not as a copy.
 
 The container has two entry points and they answer different questions. `decodePack` reads the document's
 structure and needs no key, because a manifest that contradicts itself does so whoever signed it;
@@ -80,7 +81,7 @@ position is optional, none carries a default, and a reader never has to work out
 Two members stand where one stood. `custody` is the list of references the sealed receipts' `held` slots answer
 for and `attached` is the byte arm those references can resolve to, and together they replaced the single list
 that held the material itself. The replacement happened under the number rather than as a new version, because
-nothing a deployment ever ran sealed the shape it replaced: the writers of this estate seal this one, and the
+nothing a deployment ever ran sealed the shape it replaced: the writers here seal this one, and the
 bytes that carry the retired member are this repository's own generated vectors, which its generator rewrites on
 command. That is also why the retired member is refused by name and not dropped: a `v: 1` manifest whose payload
 names `carried` answers `PACK_BAD_MANIFEST` with the position quoted, so a reader that met an old document is
@@ -108,12 +109,12 @@ measure, so the twin states the floor and not the limit.
 | `duty` | `object` | yes | The retention duty this window was answered under, and the revision of the mapping the required period was read from. |
 | `items` | `array` | yes | At least one receipt, each naming its predecessor. Order in the array bears nothing: the reader follows the links. |
 | `custody` | `array` | yes | What the sealed receipts' `held` slots were reached against: one reference per named slot, and no content and no verdict in any of it. It carries no floor, because an empty list is the pack saying it refers to nothing and every sealed slot of such a pack states an absence; the count it is capped at, and the length of the request it states, are in `pack.cddl`. |
-| `attached` | `array` | yes | The byte arm: material a deployment attaches beside the references, whole. It carries no floor, because an empty list is the pack attaching nothing, and that is what every pack a deployment of this estate assembles is. The layout permits the arm and no path a deployment runs fills it, because whether a given deployment may hand a service's bytes on is a question of its own agreement with that service and not one this container answers or grants. The vector suite and the offline proof do fill it, with documents their own fixture vendor generated, because an arm nothing ever attached would leave a reader's handling of a pair, and of a body that arrived alone, untested. |
+| `attached` | `array` | yes | The byte arm: material a deployment attaches beside the references, whole. It carries no floor, because an empty list is the pack attaching nothing, and that is what every pack a deployment of this repository assembles is. The layout permits the arm and no path a deployment runs fills it, because whether a given deployment may hand a service's bytes on is a question of its own agreement with that service and not one this container answers or grants. The vector suite and the offline proof do fill it, with documents their own fixture vendor generated, because an arm nothing ever attached would leave a reader's handling of a pair, and of a body that arrived alone, untested. |
 | `span.from` | `integer` | yes | Unix seconds, included. |
 | `span.to` | `integer` | yes | Unix seconds, excluded: a receipt issued at exactly this stamp belongs to the next pack, not this one. |
 | `chain.anchor` | `string` | yes | The digest the first item was chained from: thirty-two zero bytes before any retirement, otherwise the seam a trim record carried. Both arrive as the same member, and a reader does not have to know which happened to start walking. |
 | `chain.head` | `string` | yes | The digest of the last item in the chain. Publishing it inside the signature is what makes deletion detectable and makes it the deployment's own statement rather than the reader's guess. |
-| `duty.art` | `string` | yes | A label from the retention-duty registry, declared text rather than an enumeration for the reason [export-v1.md](export-v1.md) gives: this estate does not interpret the questions an article answers, and a format that enumerated answers would itself be an answer. The reader weighs the label against the registry this package publishes, and a label no entry carries is refused with `PACK_DUTY_UNKNOWN_LABEL`. A registry label makes a pack readable under a duty and never sufficient for it. |
+| `duty.art` | `string` | yes | A label from the retention-duty registry, declared text rather than an enumeration for the reason [export-v1.md](export-v1.md) gives: this repository does not interpret the questions an article answers, and a format that enumerated answers would itself be an answer. The reader weighs the label against the registry this package publishes, and a label no entry carries is refused with `PACK_DUTY_UNKNOWN_LABEL`. A registry label makes a pack readable under a duty and never sufficient for it. |
 | `duty.rev` | `integer` | yes | Unix seconds, the revision of the mapping `required` was read from, and never after `at`. For a label the registry carries it has to name the revision that entry demands, or the pack is refused with `PACK_DUTY_REVISION_UNMAPPED`. The member that makes the other three readable later: a claim opened years after it was signed is read against the revision it was made from. |
 | `duty.required` | `integer` | yes | Seconds that revision required. The deployment's to state, and this format supplies no default for it. |
 | `duty.held` | `integer` | yes | Seconds the store has held the oldest receipt it retains, measured at `at`. At least the age of the oldest receipt in this pack, because a receipt handed over here is one the store still holds. |
@@ -263,14 +264,14 @@ written beside the rule they bound.
 
 The byte arm is the other half of this member and the layout permits it: `attached` holds material whole, beside
 the digest of those bytes and, where one arrived, the header and its digest, so an entry can be weighed by a
-reader that has the bytes in hand. No path a deployment runs fills it, and no pack a deployment of this estate
-assembles carries a byte; one pack this estate *publishes* does, because a reader's handling of a body beside the
+reader that has the bytes in hand. No path a deployment runs fills it, and no pack assembled here carries a
+byte; one pack this repository *publishes* does, because a reader's handling of a body beside the
 header that arrived with it cannot be handed over any other way: `custody-served-weighed` in
 `packages/fixtures/data/pack-v1.json` attaches a served answer and its issuer-chain header, both signed by the
 fixture vendor whose keys that generator reads off labels, and a port that writes that vendor's root to a file can
 weigh the pair it is handed. Whether a given deployment may hand a particular service's bytes on is a question of
 its own agreement with that service; this container neither grants such a right nor judges one, and a reference is
-what this estate distributes.
+what this repository distributes.
 
 What a reader enforces before it trusts a statement of the arm, each refusal naming the position it found:
 
@@ -300,12 +301,13 @@ arrived with it, which is the pair that tells a reader holding the bytes whether
 material that was seen. A container that states a digest answers for a header it does not carry, and a reader
 that has the header checks it; a reader that has neither has the statement, the instant, and the signature.
 
-An attached object is reached by the lookup and by no other door: `resolveAttached` takes a digest, re-verifies
-it, and hands back the material, the header beside it, and the reference that states both. A pack that attaches
-nothing is whole and answers that question with `PACK_ATTACHED_UNRESOLVED`, which is the caller reaching past what
-the document undertook rather than a defect of the document, and which is why no pack document of this estate
-is refused with it: the two container readers never resolve a slot for a caller. The same digest offered to a pack
-that attaches it is refused if it disagrees with what the entry states, and the refusal names the position.
+An attached object is reached by the lookup and by no other door: `resolveAttached` takes a digest,
+re-verifies it, and hands back the material, the header beside it, and the reference that states both. A
+pack that attaches nothing is whole and answers that question with `PACK_ATTACHED_UNRESOLVED`, which is
+the caller reaching past what the document undertook rather than a defect of the document, and which is
+why no pack document of this repository is refused with it: the two container readers never resolve a
+slot for a caller. The same digest offered to a pack that attaches it is refused if it disagrees with
+what the entry states, and the refusal names the position.
 
 A reference is a statement about a vendor's document, not a copy of one, and this container states no way of
 taking a copy out on its own: there is nothing to remove from a pack that holds none, and an attached entry
@@ -368,10 +370,11 @@ are made rather than after a signature has made them unalterable. It also refuse
 a signing key's kid is not sha256 of its public half, which no document can carry and no reader can be pointed
 at: a header naming an id that resolves to nothing is unreachable because no deployment can seal one.
 
-One refusal joins none of the rows above for the same reason, and it is the lookup's: `PACK_ATTACHED_UNRESOLVED`
-is what `resolveAttached` answers a caller that reaches for material a whole pack attaches nothing for. It is not
-a fault of a document, because the pack that attaches nothing is the ordinary case, so no pack of this estate is
-refused with it and no row above names it; it is stated here, in prose, beside the function that raises it.
+One refusal joins none of the rows above for the same reason, and it is the lookup's:
+`PACK_ATTACHED_UNRESOLVED` is what `resolveAttached` answers a caller that reaches for material a whole
+pack attaches nothing for. It is not a fault of a document, because the pack that attaches nothing is
+the ordinary case, so no pack of this repository is refused with it and no row above names it; it is
+stated here, in prose, beside the function that raises it.
 
 ## Reading and writing these bytes
 

@@ -244,7 +244,7 @@ export interface AshaveriPolicy {
    * proof asks this of it and not only the count.
    *
    * Three facts make a slot weighed here, and they are the three a reader can establish without trusting anything
-   * this estate said. The digest the slot states resolves to bytes inside the scope the reader already holds,
+   * this project said. The digest the slot states resolves to bytes inside the scope the reader already holds,
    * addressed by that digest rather than by a naming convention someone has to keep honouring. Those bytes carry a
    * signature that stands under the roots this reader names, so the statement is the vendor's own and not a body of
    * data shaped like one. And the window that signature states covers the receipt's own `iat`, which is the instant

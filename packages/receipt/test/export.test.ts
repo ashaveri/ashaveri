@@ -308,7 +308,7 @@ function elementRule(cddl: string, collectionRule: string): string {
   throw new Error(`${collectionRule} declares no items member`);
 }
 
-/** A number of bytes, as this estate's projections write a byte string: lowercase hex. */
+/** A number of bytes, as this repository's projections write a byte string: lowercase hex. */
 function hexOf(bytes: number): string {
   return 'ab'.repeat(bytes);
 }

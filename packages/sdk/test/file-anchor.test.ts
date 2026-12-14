@@ -17,7 +17,7 @@ import { createFakeGateway, FAKE_BASE_URL, TEST_STREAM_LIMITS,
  *
  * No expected value here comes out of the code under test. The digests are literals produced over the
  * fixture bytes away from this repository, and each is cross-checked against `node:crypto`, which no
- * shipped code of this estate uses for a file or request digest. A helper that hashed something other
+ * shipped code of this repository uses for a file or request digest. A helper that hashed something other
  * than the bytes it names therefore disagrees with the number written down for it, which is the only
  * thing a witness over a digest can measure.
  */

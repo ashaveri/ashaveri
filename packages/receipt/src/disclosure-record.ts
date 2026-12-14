@@ -39,7 +39,7 @@ export const DISCLOSURE_RECORD_V1_MEMBERS = ['v', 'obligor', 'duty', 'scheme', '
 
 /**
  * The duty pointers the layout enumerates, each naming one provision a notice may answer. The citations
- * beside them are the instrument and provision as the estate's own sources name them; they are pointers
+ * beside them are the instrument and provision as the project's own sources name them; they are pointers
  * for counsel to weigh, not conclusions about applicability, and the record's limits sentence says so.
  */
 export const DISCLOSURE_DUTY_POINTERS = [
@@ -165,7 +165,7 @@ function requireText(value: unknown, position: string): string {
   return value;
 }
 
-/** A digest, stated the way this estate states every one of them: sixty-four lowercase hex characters. */
+/** A digest, stated the way this repository states every one of them: sixty-four lowercase hex characters. */
 function requireDigest(value: unknown, position: string): string {
   if (typeof value !== 'string' || !/^[0-9a-f]{64}$/u.test(value)) {
     throw bad(`${position} must be sixty-four lowercase hex characters`);

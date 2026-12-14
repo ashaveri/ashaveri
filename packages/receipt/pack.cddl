@@ -65,7 +65,7 @@ Ashaveri-Pack-Protected-Header = {
 ; body alone, and no vendor's bytes pass through this repository in either direction. The arm stands where the
 ; retired member stood, and its absence would be the same silence the retired member's
 ; dropping would be. An earlier shape of this container named six and not the seventh; it was never delivered outside
-; this estate and no bytes carrying it exist to be read, so it is not a version this file has to refuse and the number
+; this repository and no bytes carrying it exist to be read, so it is not a version this file has to refuse and the number
 ; starts at one. Nothing about the duty mapping, the framing or the envelope is expected to change without one.
 ;
 ; `prov` is the pack's own statement of where its material came from, and it is a reduction rather than a
@@ -146,7 +146,7 @@ PackChain = {
 ; applicable Union financial-services law, where the period is longer and is not ours to name. An
 ; artifact written against a routed article carries the period that law states, and a reader who cannot
 ; see where the number came from has `rev` to ask it of. `art` is a label from the retention-duty
-; registry, which this estate reads as "19(1)", "19(2)" and "26(6)". It is a tstr and not an enum for
+; registry, which this repository reads as "19(1)", "19(2)" and "26(6)". It is a tstr and not an enum for
 ; the reason `mk.sch` is in `receipt.cddl`: the reader that knows the registry refuses a label outside
 ; it, and this file does not decide a question it cannot check.
 ;
@@ -181,7 +181,7 @@ PackDuty = {
 ; reader chooses, and a signed record that printed the conclusion would turn custody of bytes into verification of
 ; them; and it states no content, because the bytes a vendor's service produced are that service's Output, and the
 ; terms of the endpoints in `packages/collateral/src/intel-origin.ts` license an attestation service to hold them
-; and not this estate to hand them on.
+; and not this repository to hand them on.
 ;
 ; Resolution is by the slot a sealed receipt names and by nothing else. The entry's `k` is that slot: the id the pack
 ; gives the record and which half of its anchor the reference answers for. A reference keyed by anything the issuer

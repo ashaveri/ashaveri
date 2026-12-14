@@ -38,7 +38,7 @@ import { derNameOf, issuerKeyHashOf, issuerNameHashOf, ocspDevice, writeOcspResp
  * reason another state looked right.
  *
  * What each state may say is asserted beside the state itself, because the row's acceptance is about reach
- * rather than about a figure: `current` is the one state that carries no refusal and the estate's only current
+ * rather than about a figure: `current` is the one state that carries no refusal and the project's only current
  * knowledge about a revocation, `stale` carries the answer's bytes with the refusal that says why they speak for
  * a moment other than now, `revoked` carries the standing and the instant it states, and the two absences carry
  * nothing at all. None of them says a platform is trusted: a responder answer names one certificate.

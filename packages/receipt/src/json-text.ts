@@ -1,5 +1,5 @@
 /**
- * The strict reading of a JSON document, for the containers of this estate whose payload *is* a JSON file.
+ * The strict reading of a JSON document, for the containers of this repository whose payload *is* a JSON file.
  *
  * Two documents are written that way and signed as the bytes were written: the epoch inventory, whose payload
  * is the file a deployment leaves at the root of an epoch directory, and the retention manifest, which is a
@@ -10,7 +10,7 @@
  * It keeps the last of two members with one name and says nothing, so a payload naming `packs` twice would
  * read as the second list while the bytes carry both, which is the silent drop the closure rule exists to
  * prevent. And it decodes the number `1.0` to the very value `1` decodes to, so by the time any check could ask
- * which spelling the writer signed the two are one JavaScript number, which is why this estate reads integers
+ * which spelling the writer signed the two are one JavaScript number, which is why this repository reads integers
  * where no float may stand in for one. Both are settled here, while the characters are still distinguishable.
  *
  * A fault leaves as `onFault` was written, because what a reader owes a caller is the code of the container it
@@ -64,7 +64,7 @@ function scanNumber(token: string, onFault: (detail: string) => never): number {
 }
 
 /**
- * A JSON document, read as this estate states it: one value with nothing after it, objects whose member names
+ * A JSON document, read as this repository states it: one value with nothing after it, objects whose member names
  * are unique and kept in the order they were written, and numbers written only as integers. Leaf strings come
  * through `JSON.parse` over the one token so that escapes mean what the specification says they mean.
  */

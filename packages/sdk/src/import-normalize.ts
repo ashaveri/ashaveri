@@ -5,7 +5,7 @@ import { SdkError } from './errors.js';
  * into, and the report of what they could not read.
  *
  * An import envelope holds a provider export's exact bytes. This module is the reading those bytes get:
- * one named function per estate field the export feeds, folded by `normalizeProviderExport` into the
+ * one named function per field of the export, folded by `normalizeProviderExport` into the
  * normalized document that a derived representation carries, beside the report of every position the
  * export states that no rule reads and every position a rule reads that the export states nothing at.
  *
@@ -32,7 +32,7 @@ import { SdkError } from './errors.js';
 export const NORMALIZED_EXPORT_VERSION = 1;
 
 /**
- * The names of the five rules this version runs, in the order the estate fields are read.
+ * The names of the five rules this version runs, in the order the export's fields are read.
  *
  * A report row cites the rule that found its position, so a name here is a published identifier and not a
  * comment: `docs/import-v1.md` states which rule reads which field, and `import-normalize.test.ts` walks
@@ -55,7 +55,7 @@ export const IMPORT_TRANSFORMATION = 'normalizeProviderExport';
 /** The parsed provider export: a JSON object, read as members rather than as an object this module shapes. */
 export type ExportMembers = Record<string, unknown>;
 
-/** One normalized completion entry: the estate's spelling of one entry of the provider's `completions`. */
+/** One normalized completion entry: the project's spelling of one entry of the provider's `completions`. */
 export interface NormalizedExportItem {
   /** The provider's own name for the entry, read off `ref`. */
   readonly id: string;
@@ -139,7 +139,7 @@ function readInstant(exported: ExportMembers, field: string, rule: string): numb
  * The provider's name for itself, read off `provider`.
  *
  * The claim is the envelope's and the value is the export's: this rule copies the name the export states
- * and reads nothing out of its content, which is the same reading the estate gives every other name a
+ * and reads nothing out of its content, which is the same reading this project gives every other name a
  * document states for itself.
  */
 export function normalizeProvider(exported: ExportMembers): string | null {
@@ -176,7 +176,7 @@ interface CompletionsReading {
  * Each entry is read member by member, and the reading has two halves that arrive together or not at all:
  * an entry all of whose three members are readable reaches the normalized document, and an entry with a
  * member missing reaches the report only. An entry is not carried half-stated, because the normalized
- * document's entry shape is fixed and an entry with no digest or no instant is not an entry this estate
+ * document's entry shape is fixed and an entry with no digest or no instant is not an entry this repository
  * can place; the report names every member it could not read, so the entry that fell out is accounted
  * for member by member and the omission is never silent.
  *

@@ -229,7 +229,7 @@ function isAnchorLicenceClass(value: string): value is AnchorLicenceClass {
 // ---------------------------------------------------------------------------
 // The body, written.
 //
-// The bytes come from `@ashaveri/receipt`'s canonical encoder, the one place this estate decides how a number
+// The bytes come from `@ashaveri/receipt`'s canonical encoder, the one place this repository decides how a number
 // and a map key are spelled: every value in the shortest spelling that holds it, every map key ordered by the
 // bytes of the encoded key. Those two rules are Core Deterministic Encoding as RFC 8949 states it, and they
 // matter only together: a signature covers bytes, so the writer that produces them has to produce the same
@@ -624,7 +624,7 @@ function framingRefusal(err: unknown): never {
  * The CBOR body and a 32-byte Ed25519 seed in, a sealed ledger and its kid out.
  *
  * The seed is a parameter and never a default, and the kid written into the protected header is `sha256` of
- * the public key the seed derives, which is the lookup rule every signed document of this estate follows and
+ * the public key the seed derives, which is the lookup rule every signed document of this repository follows and
  * which `keyId` decides rather than this format stating it again. A ledger that found its own signing key
  * would be a document that signed itself, and the signature would say no more than the file already did. A
  * seed of another width is refused by the framing owner's own key rule, `BAD_SIGNING_KEY`, before any byte is

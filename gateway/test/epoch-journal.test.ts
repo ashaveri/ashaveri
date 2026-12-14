@@ -21,7 +21,7 @@ import { fixedClock } from './helpers.js';
  * What the journal beside a receipt volume records, and what it refuses to.
  *
  * A deployment's rotation history is two optional members of a manifest's `keys[]` entry, and the format has
- * carried them since section 4.4 of `docs/receipt-spec.md` described them while nothing in the estate wrote
+ * carried them since section 4.4 of `docs/receipt-spec.md` described them while nothing in this repository wrote
  * them: the served document held the one key the process stood on, so a rotation published by the shipped
  * binary dropped the predecessor's key and its window, and a receipt from before the rotation stopped
  * verifying. This file is about the writer, and about the reader that shares its file. The rules a writer owes

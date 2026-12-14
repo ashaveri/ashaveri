@@ -489,7 +489,7 @@ export interface RimManifest {
  * The five states and what each may say are the platform appraisal's: `current` is the one that carries no
  * refusal and is reached only when this run asked the responder and the answer's own window covers the moment
  * being appraised; `revoked` and `stale` carry the bytes the responder signed; `unavailable` and
- * `missing-context` carry nothing. `current` here is the estate's one `current-knowledge` about a revocation,
+ * `missing-context` carry nothing. `current` here is the project's one `current-knowledge` about a revocation,
  * and it says the certificate stood good or revoked as the responder stated it, which is not a statement that
  * the platform it sits in is trusted.
  */

@@ -173,7 +173,7 @@ describe('docs/trust-anchors.md', () => {
     ].join('\n');
     expect(() => tableRows(wrapped, ROW_TABLE)).toThrow(/one row per physical line/u);
     // The shipped table passes through the same reader, which is what makes the refusal about a reader
-    // rather than about a shape no document of this estate can be written in.
+    // rather than about a shape no document of this repository can be written in.
     expect(documentedRows(markdown)).toHaveLength(document.rows.length);
   });
 });

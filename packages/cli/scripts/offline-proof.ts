@@ -74,7 +74,7 @@ import {
  * nothing, and what the reading prints for those slots is the row that says so rather than a refusal of a document
  * the format takes. This section fills an arm itself, with documents its own fixture vendor generated, because the
  * first promise cannot be shown any other way, and reads back the one published pack that fills its arm, so the
- * promise is measured against the bytes this estate distributes rather than only against a container made for the
+ * promise is measured against the bytes this repository distributes rather than only against a container made for the
  * run that weighs them.
  */
 
@@ -1001,7 +1001,7 @@ function rootsRowOf(run: BundleRun): CollateralRootsRow {
  * deployment that holds no copy to hand on. The fourth is what the arm's chain member and a reference's `c` are
  * for: a served answer weighed as a body alone is refused at the envelope, so a run that prints a window, a
  * vendor status and a reached anchor over a pair is the artifact walking the chain the pack attached beside it.
- * The fifth is the same claim about the bytes this estate distributes rather than about a container made for the
+ * The fifth is the same claim about the bytes this repository distributes rather than about a container made for the
  * run, which is the half a stranger can only check against a published file. The third is what makes the root rule
  * observable: an appraisal that had inherited the roots bundled with the verifier would have read the bytes and
  * answered with a state about them, and what it answers instead is the refusal that names the field this run left
@@ -1207,7 +1207,7 @@ function proveCustody(workDir: string, dataDir: string): void {
 
   // The same pair as the published suite hands it, weighed under the root of the vendor that generator signs with.
   // The bytes are read out of `pack-v1.json` rather than built here, and the root is re-made from the two labels
-  // that vendor's keys are read off, so what this run proves is that a stranger holding only what this estate
+  // that vendor's keys are read off, so what this run proves is that a stranger holding only what this repository
   // distributes reaches the same window, the same vendor's words and the same anchor as the container above.
   const publishedVendor = fixtureVendor();
   const publishedServed = servedAnswer(tcbInfo({
@@ -1241,7 +1241,7 @@ function proveCustody(workDir: string, dataDir: string): void {
     publishedRow.readAs === 'trusted' && publishedRow.vendorStatus === 'UpToDate'
       && publishedRow.anchorDigest === publishedVendor.rootDigest,
     publishedRun,
-    `reach the fixture root re-made from this estate's own labels through the chain the published pack carries, saw ${String(publishedRow.readAs)} ${String(publishedRow.vendorStatus)} ${String(publishedRow.anchorDigest)}`,
+    `reach the fixture root re-made from this repository's own labels through the chain the published pack carries, saw ${String(publishedRow.readAs)} ${String(publishedRow.vendorStatus)} ${String(publishedRow.anchorDigest)}`,
   );
   expect(
     publishedRow.window?.from === WINDOW_FROM && publishedRow.window?.until === WINDOW_UNTIL,
@@ -1294,7 +1294,7 @@ function proveCustody(workDir: string, dataDir: string): void {
     expect(
       row.attached === false && row.attachedBytes === null && row.weighed === false,
       emptyArmRun,
-      `${key}: a published pack of this estate answered as an arm holding something, saw ${JSON.stringify([row.attached, row.attachedBytes, row.weighed])}`,
+      `${key}: a published pack in this repository answered as an arm holding something, saw ${JSON.stringify([row.attached, row.attachedBytes, row.weighed])}`,
     );
   }
   say(
@@ -1304,7 +1304,7 @@ function proveCustody(workDir: string, dataDir: string): void {
   say(
     'the bundle answered four runs over containers built here and two published packs: a held slot resolved to the vendor-signed bytes the arm carries and weighed under the root this run named, ' +
       'the same pack with one reference left unfilled and printed as an arm holding nothing, the same weighing asked again under no root and answered by the refusal naming the field it left empty, ' +
-      'a served body weighed beside the header that arrived with it, that same pair weighed out of the row this estate distributes, and a second published pack read whole with its arm empty',
+      'a served body weighed beside the header that arrived with it, that same pair weighed out of the row this repository distributes, and a second published pack read whole with its arm empty',
   );
 }
 

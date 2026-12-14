@@ -1,7 +1,7 @@
 # The import envelope (import-v1)
 
 An import envelope states, for one provider export, the exact bytes the provider served and the
-representations this estate's normalization produced from them.
+representations this repository's normalization produced from them.
 
 **Nothing in this repository writes one.** The adapter that carries a real provider's export to this shape
 belongs to the Confidential half of this unit, holds any credential in a secret manager, and reaches no
@@ -30,7 +30,7 @@ does not trust us if the shape is public and a reader for it exists.
 
 A receipt attests one response. A pack attests that the receipts inside a window are all of them. A capture
 record holds one piece of evidence's bytes beside the context they were taken in as. An import envelope
-holds one provider export's bytes beside the view this estate derives from them, and it exists for one
+holds one provider export's bytes beside the view this repository derives from them, and it exists for one
 reason: somebody reads every provider export into a normalized view sooner or later, and the moment that
 view is written beside the export without a label, a reader of the pair cannot tell which of the two a
 provider's signature covered. So the two stand apart in the record. The original stands for itself, byte
@@ -108,7 +108,7 @@ provider's bytes.
 
 The provider export these rules read is JSON text, and its vocabulary is the synthetic provider's: the
 committed fixture export carries `provider`, `export_id`, `issued`, `model` and `completions`, each entry
-of `completions` carrying `ref`, `sha256` and `at`. Five named rules read it, one per estate field, and
+of `completions` carrying `ref`, `sha256` and `at`. Five named rules read it, one per field of the export, and
 `normalizeProviderExport` folds their answers into one normalized document whose members are written in
 this order:
 
@@ -193,7 +193,7 @@ the reader hands back the original unchanged, and nothing downstream of this rec
 one document.
 
 Two things remain owed to a real provider, and they are recorded rather than built here. The adapter,
-which routes, retries and maintains one provider's integration, is Confidential to the estate and
+which routes, retries and maintains one provider's integration, is Confidential to this project and
 unreleased; and the provider credential belongs to a secret manager and to no repository of ours at all.
 What is provable without either is here: the shape, the rules, the reading, the identity and the
 determinism, over a synthetic export the generator builds and no provider's bytes.

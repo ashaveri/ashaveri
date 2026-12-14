@@ -45,7 +45,7 @@ import { signEd25519 } from './signing.js';
  * network or a key directory, so a reviewer holding one file and one key can run this. That is the point of
  * publishing the layout at all: an inventory a stranger cannot check without a service in the loop is a
  * receipt of the deployment's own word, and a document whose reader is named `verify` while checking only
- * structure would be the false statement this estate refuses to publish.
+ * structure would be the false statement this repository refuses to publish.
  *
  * The two entry points split where the run's arithmetic sits. `decodeEpochInventory` answers shape with no
  * key at all: the envelope, the content type, the JSON reading of the payload, every member's type and width,
@@ -410,7 +410,7 @@ function requireText(value: unknown, position: string): string {
 
 /**
  * The run's label: printable text that a report can print beside the run it names. The class it has to be
- * printable under is the estate's printed-line class, which `src/line-text.ts` owns, which `src/receipt.ts`
+ * printable under is this repository's printed-line class, which `src/line-text.ts` owns, which `src/receipt.ts`
  * refuses a payload's attested text on, and which `requireText` above asks of this position and of the four it
  * copies in the same sentence. What this function adds is the width the format states for this member alone,
  * `EPOCH_INVENTORY_LABEL_MAX_BYTES`, and the padding rule; the position name and `EPOCH_INVENTORY_BAD_DOCUMENT`
@@ -1080,7 +1080,7 @@ function foldPresence(
 }
 
 // ---------------------------------------------------------------------------
-// The envelope. Every signed document in this estate is framed the same way and differs in label 3 alone, so
+// The envelope. Every signed document in this repository is framed the same way and differs in label 3 alone, so
 // the framing below is the shared one and only the content type is this container's own.
 // ---------------------------------------------------------------------------
 

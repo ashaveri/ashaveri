@@ -30,7 +30,7 @@ export type VcekChainReadOutcome = { readonly read: VcekChain } | { readonly ref
  * the root second while nothing on either route states that it must. The chain is then believed by
  * `verifyAmdCertificateChain`, with the root taken from the caller's pinned set by `findMatchingArk`, so the
  * rsa-pss parameters, the curve pairing, the authority flags, the self-signed end and the three signatures are
- * decided where the estate already decides them for a report's own certificates. This file writes no signature
+ * decided where this repository already decides them for a report's own certificates. This file writes no signature
  * rule: an RSA or P-384 path written here would be a second place for those rules to drift.
  *
  * What is read after the chain is believed is the identity: the product line and the chip id the certificate

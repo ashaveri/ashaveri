@@ -1330,7 +1330,7 @@ function main(): void {
 
   // The fold is asked at the writer as well as at the reader, and both halves of that are witnessed here rather
   // than assumed: a run whose observations leave a gap must not be sealable, and a run whose observations cover
-  // its window must be. Were only the second true, the fold would be a reading rule the estate's own writer was
+  // its window must be. Were only the second true, the fold would be a reading rule the project's own writer was
   // free to violate, and every honest deployment would discover it at a reviewer's desk.
   let writerFoldRefused = false;
   try {

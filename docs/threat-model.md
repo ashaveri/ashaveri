@@ -452,7 +452,7 @@ What is still true, in both modes:
   a marked-region suite (`packages/fixtures/data/marking-v1.json`) measures the extraction rule, and the
   receipt fixtures carry a marking on every document, as [vectors.md](vectors.md) states. That a marked receipt verifies
   wherever the accepted version set is left at its default, which is every version the package parses and
-  which no client in this estate narrows, is a fact about readers rather than a guard for them. Whether a
+  which no client in this repository narrows, is a fact about readers rather than a guard for them. Whether a
   deployment marks at all is a start-up setting, and T17 through T20
   are written to hold under either setting. Why a mark is a required member rather than an optional one is
   section 6 of [receipt-spec.md](receipt-spec.md), and it holds: a reader that found no `mk` would verify a
@@ -473,7 +473,7 @@ What is still true, in both modes:
   one, so the two documents that declare every member they carry are decoded where no floating-point
   number may appear, a key included. That is the last point at which the two are still two: after the
   decode there is one map entry and nothing left to check. The decoder that refuses is shared rather than
-  receipt-only, and the pair above is not the estate's last word on closed documents:
+  receipt-only, and the pair above is not the project's last word on closed documents:
   `decodeClosedDocument` is also how an export's header and manifest and a sealed deployment manifest's
   header are read, so a float standing where a label belongs is a malformed document in any of them.
   It reaches the payload's numbers as well,

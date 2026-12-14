@@ -2,7 +2,7 @@ import { p256, p384 } from '@noble/curves/nist.js';
 import { sha256, sha384 } from '@noble/hashes/sha2.js';
 
 /**
- * Certificates and signed documents for the estate's suites, written here rather than captured.
+ * Certificates and signed documents for this repository's suites, written here rather than captured.
  *
  * No answer of the vendor's is stored in this repository, so every document a test hands to the reader is
  * built here and signed by a key generated in the test, from a label in the one case whose bytes are published

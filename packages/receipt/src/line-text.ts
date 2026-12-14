@@ -1,5 +1,5 @@
 /**
- * The estate's printed-line character class, with one owner.
+ * This repository's printed-line character class, with one owner.
  *
  * A character is in this class when a reader of the printed row would see something other than the bytes the
  * row is made of. Four kinds are, each for its own reason. The C0 range carries the line feed and the carriage

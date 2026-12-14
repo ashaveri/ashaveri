@@ -93,7 +93,7 @@ Ashaveri-Export-Manifest = {
 ; version. There is no article label, no duty name, no category, no qualification, no period, no
 ; mapping from a system to an obligation. Two reasons, and both are load-bearing. The first is
 ; competence: whether a per-request receipt is a log a named article requires turns on the system and
-; the actor, and this estate has said plainly elsewhere that it does not interpret those questions; a
+; the actor, and this project has said plainly elsewhere that it does not interpret those questions; a
 ; format that enumerated answers would be an answer. The second is that the statement has to survive
 ; being made by a writer who is wrong. "No legal assessment was made" is checkable by a reader against
 ; this document, which carries no assessment; "this material is not subject to a duty" is not, and the
@@ -249,7 +249,7 @@ ExportChainedItem = {
 ; A companion name is a name and not a location. It carries no URL, no path that climbs out of the
 ; directory the export arrived in, and no scheme, because this format publishes no resolution rule and a
 ; reader that invented one would be fetching evidence over a network the deployment chose not to open.
-; The character set is what a portable file name is made of on every system this estate ships to; the
+; The character set is what a portable file name is made of on every system this repository ships to; the
 ; width is a file name's, not a path's.
 ; ---------------------------------------------------------------------------
 ExportOriginal = ExportInlineOriginal / ExportCompanionOriginal
@@ -268,7 +268,7 @@ ExportCompanionOriginal = {
 ; The claim: the writer's own statement about where this material came from and what was done to it, and
 ; nothing a reader verifies. It is in the signature, so a reader can say that this is what the holder of
 ; this key asserted, and that is the whole of what the signature establishes about it. Every other
-; container in this estate is built so that a reader can recompute its claims; this one carries a block
+; container in this repository is built so that a reader can recompute its claims; this one carries a block
 ; that cannot be recomputed, because provenance and custody are facts about a process rather than about
 ; bytes, and the alternative to stating them is leaving a reader to infer them from the absence of a
 ; statement.
