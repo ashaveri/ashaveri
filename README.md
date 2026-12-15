@@ -24,17 +24,17 @@ and the package table in the same change that drops its "private" flag.
 
 # ashaveri
 
-ashaveri is the evidence layer under an AI workflow: OpenAI-compatible inference where every completion
-comes back with a signed receipt. A receipt is a COSE_Sign1 document binding the request hash, the
-response hash, the model, the weights manifest, and the measurement of the confidential hardware
-that answered, and `@ashaveri/sdk` verifies it before your code sees the answer. No verification
-service of ours sits in the loop, and the checks are cryptographic rather than something we answer
-for you: they run in the copy of this code you build, and the hardware trust roots, AMD's, Intel's and
-NVIDIA's published keys, ship inside `@ashaveri/attest-core`. The only thing this project has decided
-to run a service for is vendor attestation collateral, the revocation information and TCB info a
-verifier would otherwise fetch from the chip vendor itself, offered as a convenience and as a second
-source rather than as a precondition; that decision, what it covers and what it leaves to you are in
-[Attestation collateral](#attestation-collateral).
+ashaveri is the evidence layer under an AI workflow: OpenAI-compatible inference where every
+completion comes back with a signed receipt. A receipt is a COSE_Sign1 document binding the request
+hash, the response hash, the model, the weights manifest, and the measurement of the confidential
+hardware that answered, and `@ashaveri/sdk` verifies it before your code sees the answer. No
+verification service Ashaveri runs sits in the loop, and the checks are cryptographic rather than
+something Ashaveri answers for you: they run in the copy of this code you build, and the hardware
+trust roots, AMD's, Intel's and NVIDIA's published keys, ship inside `@ashaveri/attest-core`. The
+only thing this project has decided to run a service for is vendor attestation collateral, the
+revocation information and TCB info a verifier would otherwise fetch from the chip vendor itself,
+offered as a convenience and as a second source rather than as a precondition; that decision, what
+it covers and what it leaves to you are in [Attestation collateral](#attestation-collateral).
 
 ## Status
 
@@ -341,9 +341,10 @@ names the kid it was sealed under, and the run reports which designation it cons
 
 ## Attestation collateral
 
-**What the verifier does.** It checks signatures and certificate chains offline, against the
-roots bundled in `@ashaveri/attest-core` or the roots you pass it, and it consults no vendor endpoint
-for attestation collateral, and that includes our own. The consequence is written down rather than
+**What the verifier does.** It checks signatures and certificate chains offline, against the roots
+bundled in `@ashaveri/attest-core` or the roots you pass it, and it consults no vendor endpoint for
+attestation collateral, and that includes an Ashaveri one. The consequence is written down rather
+than
 smoothed over: with a pinned Intel root, a TDX quote is verified under its attestation key, that key
 inside the QE report, and the report under a PCK chain reaching the root, while Intel's TCB Info, the
 QE Identity and the TCB CRL go unread; on AMD, the ASK and VCEK are the files you supply and KDS is not
@@ -356,7 +357,7 @@ which day, and under which licence class that source published it, is one row ea
 provenance ledger, and [docs/trust-anchors.md](docs/trust-anchors.md) prints those rows beside the
 rows for every vendor file this repository tracks. The evidence document reaches a client from the
 deployment's own evidence URL, in `strict` mode, and that fetch is to the deployment rather than to
-us.
+this project.
 
 **The origins beyond the two Intel JSON documents.** `@ashaveri/collateral` names six origins and
 reads six. The Intel PCK CRL is read as a DER `CertificateList`, verified under the issuer chain
@@ -412,14 +413,15 @@ not recorded from an answer observed here, and no collateral reading here is a h
 the collateral named above: the TCB info, the QE identity and the revocation status, and the reference
 measurements a device verdict needs, all fetched from Intel's, AMD's and NVIDIA's own endpoints and
 republished, offered as a convenience and as a second source. Nothing of it exists: no endpoint
-runs, and nothing a shipped command does asks one, because the fetching code is a call a caller makes
-rather than a step any path here takes. Three things accompany it. A deployer who declines the service
-gives up nothing, because a feed is a second source and not a precondition, and no verdict a third party
-can reach depends on our service existing; the fetching code and the defaults it fetches under are
-published here in source, because fetching collateral that can change a verdict is itself something a
-verdict reads; and an unreachable or unanswered feed has to be reported as freshness unknown and refused
-rather than pass a check it did not perform. That refusal, and every other answer the collateral package
-gives, is tabulated under `CollateralErrorCode` in [docs/error-codes.md](docs/error-codes.md), including
+runs, and nothing a shipped command does asks one, because the fetching code is a call a caller
+makes rather than a step any path here takes. Three things accompany it. A deployer who declines the
+service gives up nothing, because a feed is a second source and not a precondition, and no verdict a
+third party can reach depends on an Ashaveri service existing; the fetching code and the defaults it
+fetches under are published here in source, because fetching collateral that can change a verdict is
+itself something a verdict reads; and an unreachable or unanswered feed has to be reported as
+freshness unknown and refused rather than pass a check it did not perform. That refusal, and every
+other answer the collateral package gives, is tabulated under `CollateralErrorCode` in
+[docs/error-codes.md](docs/error-codes.md), including
 the ones naming a status the vendor no longer stands behind and a window that had closed. The answers a
 shipped command gives are reached by weighing material a caller hands over rather than by asking an
 origin, and weighing answers only for material of the envelope the origin's declaration decodes. Intel's

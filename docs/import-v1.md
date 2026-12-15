@@ -6,9 +6,9 @@ representations this repository's normalization produced from them.
 **Nothing in this repository writes one.** The adapter that carries a real provider's export to this shape
 belongs to the Confidential half of this unit, holds any credential in a secret manager, and reaches no
 file here. What is public is the layout an importer has to be written against, the reading a stranger can
-run over whatever they are handed, and the name a store keys on. That order is deliberate, and it is the
-one the capture record beside it keeps: the shape a claim travels in is only checkable by somebody who
-does not trust us if the shape is public and a reader for it exists.
+run over whatever they are handed, and the name a store keys on. That order is deliberate, and it is
+the one the capture record beside it keeps: the shape a claim travels in is only checkable by
+somebody who does not trust this project if the shape is public and a reader for it exists.
 
 - The record: `packages/sdk/schemas/import-v1.schema.json`, published as
   `https://ashaveri.com/schemas/import-v1.json`.

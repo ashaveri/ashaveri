@@ -88,7 +88,7 @@ function publishedPayload(reference: string): ReceiptPayloadV2 {
 
 // The one Intel-signed capture this repository publishes, re-wrapped in the envelope dStack serves. Its REPORT_DATA is the
 // fixture host's own value: it is the document the binding step is asked about, because nothing in this
-// repository can sign a field carrying a digest of our choosing.
+// repository can sign a field carrying a digest this suite chooses.
 const QUOTE = new Uint8Array(readFileSync(new URL('../../attest-core/test/fixtures/tdx-quote-v4.bin', import.meta.url)));
 const CAPTURED_REPORT_DATA = concat(hexToBytes('48656c6c6f2066726f6d20456467656c6573732053797374656d7321'), new Uint8Array(36));
 const CAPTURED_DOCUMENT = encodeV0Tdx({

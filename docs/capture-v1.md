@@ -6,10 +6,10 @@ context that made them verifiable at the instant they were taken in.
 **Nothing in this repository writes one.** A collector fills this shape, apart, in a private repository, and
 out of scope here. What is public is the layout a collector has to be written against and the reader a stranger
 can run against whatever they are handed. That order is deliberate, and it is the one
-`packages/receipt/pack.cddl` keeps for a pack: the
-layout, the reader and the encoder are public there, and what decides a pack's contents is not. The claim
-about continuity is only checkable by somebody who does not trust us if the shape it travels in is public
-and a reader for it exists.
+`packages/receipt/pack.cddl` keeps for a pack: the layout, the reader and the encoder are public
+there, and what decides a pack's contents is not. The claim about continuity is only checkable by
+somebody who does not trust this project if the shape it travels in is public and a reader for it
+exists.
 
 - The record: `packages/sdk/schemas/capture-v1.schema.json`, published as
   `https://ashaveri.com/schemas/capture-v1.json`.

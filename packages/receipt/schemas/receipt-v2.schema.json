@@ -173,7 +173,7 @@
       "properties": {
         "p": {
           "enum": ["absent-at-source", "not-taken-in"],
-          "description": "Which of the two absences this is: the source had nothing to give, or this collector did not take in what was there. One is a statement about the world and the other about us, and a record that could not tell them apart could be read as either."
+          "description": "Which of the two absences this is: the source had nothing to give, or this collector did not take in what was there. One is a statement about the world and the other about the collector, and a record that could not tell them apart could be read as either."
         },
         "r": { "type": "string", "description": "In one line, the collector's own words for why there are no bytes. Required, because an absence nobody explained is a hole rather than a state." }
       },

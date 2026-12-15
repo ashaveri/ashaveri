@@ -70,7 +70,7 @@ export interface CollateralHeld {
 
 /** The context this anchor does not hold, and which of the two reasons it names. */
 export interface CollateralAbsent {
-  /** `absent-at-source` is a statement about the world; `not-taken-in` is a statement about us. */
+  /** `absent-at-source` is a statement about the world; `not-taken-in` is a statement about the collector. */
   readonly presence: Exclude<CollateralPresence, 'held'>;
   /** Required, in one line of the collector's own words: an absence nobody explained is a hole. */
   readonly reason: string;

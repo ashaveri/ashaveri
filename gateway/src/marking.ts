@@ -82,7 +82,7 @@ export function markBufferedBody(body: Uint8Array, at: number): BufferedMarking 
     return { marked: false, why: 'the upstream body is not one JSON object, so no marking member can be added to it' };
   }
   if (Object.hasOwn(parsed, MARKING_MEMBER_NAME)) {
-    // Theirs or ours has to win, and a reader cannot be left to pick: a body with two members of one
+    // The upstream's mark or this gateway's mark has to win, and a reader cannot be left to pick: a body with two members of one
     // name is read as whichever its parser likes, and the extraction rule counts two regions and
     // refuses. So the name being taken is a shape this gateway cannot mark.
     return { marked: false, why: `the upstream body already carries a ${MARKING_MEMBER_NAME} member` };

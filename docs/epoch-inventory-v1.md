@@ -18,11 +18,12 @@ artifact per closed window with this document at its root. It is the only artifa
 handed alone, so everything in it is a figure the reviewer can re-derive from the packs beside it, and
 everything the reader refuses is a place where the document's own statements do not agree with each other.
 
-The layout is published here and the generator that fills it runs on the paid side of this repository's
-boundary, and that split is the project's claim about itself. A customer's auditor checks what a verdict means
-using only public code and no service of ours in the loop, so the document an auditor can be handed has to have
-its format, its reader and its arithmetic in the same repository as the receipt format. An inventory a reviewer
-could not check without us would be a receipt of the deployment's own word.
+The layout is published here and the generator that fills it runs on the paid side of this
+repository's boundary, and that split is the project's claim about itself. A customer's auditor
+checks what a verdict means using only public code and no Ashaveri service in the loop, so the
+document an auditor can be handed has to have its format, its reader and its arithmetic in the same
+repository as the receipt format. An inventory a reviewer could not check without this project would
+be a receipt of the deployment's own word.
 
 One thing this container is not: a fifth account of what a pack attests. A pack says that the receipts inside
 one window are all of them and carries the chain endpoints a reader walks between. An inventory says which packs

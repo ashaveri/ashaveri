@@ -85,7 +85,7 @@ bullet names, and its licence class is the one the same bullet states.
   `ddf8f050f69b5a330fcb31ab0a953bcd30c164c3`); `hopperCertChain.txt` (blob
   `ad1b89df4c26880b8877d549d3560947fdbe477f`) is copied verbatim. These are the vectors
   NVIDIA's verifier is tested against, and the second one is NVIDIA's own named
-  bad-signature case, so the expected verdicts come from the vendor rather than from us.
+  bad-signature case, so the expected verdicts come from the vendor rather than from this project.
   All three rows carry `apache-2.0`, the licence that repository states.
 - `nvidia-device-identity-ca.pem` is `certs/verifier_device_root.pem` from
   NVIDIA/nvtrust (`guest_tools/gpu_verifiers/local_gpu_verifier/src/verifier/`),

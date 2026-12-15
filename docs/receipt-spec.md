@@ -650,11 +650,12 @@ served under: a receipt from before the journal arrives at a document that names
 refused by the rule above, which is the honest answer and not a forgery of one.
 
 Before this writer existed, nothing in this project filled the two members, and that is still the shape of every
-manifest published before it: the shipped binary answered that route with the one key a process stood on, and
-a reader saw no declared windows rather than a claim that today's key has always been the key. A deployment
-that wants its document attributed publishes it sealed, and that path is shipped in published code rather than
-left to a service of ours: `sealDeploymentManifest` renders and signs the sealed form the manifest route can
-serve, `isSealedDeploymentManifest`, `decodeSealedDeploymentManifest` and `verifySealedDeploymentManifest`
+manifest published before it: the shipped binary answered that route with the one key a process
+stood on, and a reader saw no declared windows rather than a claim that today's key has always been
+the key. A deployment that wants its document attributed publishes it sealed, and that path is
+shipped in published code rather than left to a service Ashaveri runs: `sealDeploymentManifest`
+renders and signs the sealed form the manifest route can serve, `isSealedDeploymentManifest`,
+`decodeSealedDeploymentManifest` and `verifySealedDeploymentManifest`
 read it back, `adjudicateReceiptEpoch` in `packages/sdk/src/epoch.ts` applies the rules above and is what a
 client reaches through `gateway.ts`, and `packages/fixtures/data/manifest-v1.json` publishes both the accepted
 windows and the shapes this section refuses. No other artifact of this project carries the mapping from a key to
@@ -1198,10 +1199,11 @@ canonical CBOR, read and written by `decodeDestructionReceipt`, `verifyDestructi
 with the machine-readable twin
 [schemas/destruction-receipt-v1.schema.json](../packages/receipt/schemas/destruction-receipt-v1.schema.json).
 
-A reviewer holding only this document, the published format and the deployment's public key can check the
-format and signature rules: the signature over the `Sig_structure`, the closed member list, the two registries,
-the completeness of the reach list, the format's own reach limit, and the fact that the statement was sealed by
-a key other than the one it names as destroyed. Nothing in that list asks anything of us.
+A reviewer holding only this document, the published format and the deployment's public key can
+check the format and signature rules: the signature over the `Sig_structure`, the closed member
+list, the two registries, the completeness of the reach list, the format's own reach limit, and the
+fact that the statement was sealed by a key other than the one it names as destroyed. Nothing in
+that list asks anything of this project.
 
 The layout, version 1, every member required, in this order:
 
@@ -1489,9 +1491,10 @@ could be attested but not checked.
 
 Everything above verifies one receipt at a time. A reader holding a pack, many receipts gathered
 from one deployment over a span of time, has a second job: recompute, with no network and none of
-our code, the digest chain that binds those receipts to each other. This section states the byte
-framing that recomputation rests on. The bytes are published as file images in
-`packages/fixtures/data/chain-v1.json`, and `gateway/src/store.ts` writes them; where a sentence here
+this repository's code, the digest chain that binds those receipts to each other. This section
+states the byte framing that recomputation rests on. The bytes are published as file images in
+`packages/fixtures/data/chain-v1.json`, and `gateway/src/store.ts` writes them; where a sentence
+here
 and those two disagree, the vector file and the store are the authority, not this prose.
 
 **The frame.** The store appends one record per receipt to a single file it names `receipts.log`

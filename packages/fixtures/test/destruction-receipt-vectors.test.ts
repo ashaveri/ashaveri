@@ -36,7 +36,7 @@ import {
  * The last group is what makes "a destruction receipt verifies offline" checkable rather than promised. The
  * keys are rebuilt from the labels the file publishes, which is all the generator had, and the honest row is
  * re-signed from the manifest its own bytes carry: the bytes come back identical, so a reviewer holding the
- * published format and no code of ours arrives at the same document.
+ * published format and no code from this repository arrives at the same document.
  */
 
 const file = loadDestructionReceiptVectors();

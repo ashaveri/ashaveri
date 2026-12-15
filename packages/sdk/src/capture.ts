@@ -28,7 +28,7 @@ import {
  * record. What is published is the layout a collector has to be written against and the reading a
  * stranger can run against whatever they are handed, which is the order `packages/receipt/pack.cddl`
  * states for a container it does not fill either. The claim about continuity is only checkable by
- * somebody who does not trust us if the shape it travels in is public and a reader for it exists.
+ * somebody who does not trust this project if the shape it travels in is public and a reader for it exists.
  *
  * Two properties arrange the rest.
  *

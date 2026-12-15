@@ -112,10 +112,11 @@ this repository does not claim that its own Apache-2.0 grant reaches those bytes
 vendor-signed evidence and names where they came from, which is exactly what the row does, and a
 reader that wants to weigh the class has the class and the source beside it.
 
-The alternative to a vendor's own signed quote is a capture of our own, and that capture is gated on
-live TDX hardware: a quote no vendor signed cannot exercise the DCAP path end to end, so a synthetic
-vector would replace real evidence with a shape this suite invented. The row therefore stands as it
-is, with its source named and its class stated, and the bytes are carried as evidence rather than as
+The alternative to a vendor's own signed quote is a capture of this project's own, and that capture
+is gated on live TDX hardware: a quote no vendor signed cannot exercise the DCAP path end to end, so
+a synthetic vector would replace real evidence with a shape this suite invented. The row therefore
+stands as it is, with its source named and its class stated, and the bytes are carried as evidence
+rather than as
 a grant this repository can make on somebody else's behalf.
 
 ## What the ledger does not say

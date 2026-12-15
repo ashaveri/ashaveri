@@ -509,7 +509,7 @@ export interface ReceiptServing {
  * "in particular in Union law on the protection of personal data", so a data-protection rule can cut
  * this window as well as lengthen it. And where the operator is itself a financial institution,
  * Articles 19(2) and 26(6) maintain those logs as part of the documentation kept under the relevant
- * financial-services law instead, where the applicable period is longer and is not ours to name.
+ * financial-services law instead, where the applicable period is longer and is not this project's to name.
  *
  * A deployer inside that law raises this period together with the durability count beside it, because
  * a count is a bound on storage and nothing more: `gateway/src/cli.ts` ships one of 10,000 receipts,

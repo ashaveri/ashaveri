@@ -59,7 +59,7 @@ export interface NvidiaVerification {
 /**
  * The per-device reports inside the JSON array `nvattest --collect` writes.
  *
- * This is the vendor's own container rather than one of ours: `evidence` is the SPDM
+ * This is the vendor's own container rather than one this project builds: `evidence` is the SPDM
  * request followed by the signed response and `certificate` the chain beside it, both
  * base64, so the bytes a gateway serves are the bytes the device produced and a client
  * can take them to NVIDIA's tool. Reading them is not a verdict on anything, and an

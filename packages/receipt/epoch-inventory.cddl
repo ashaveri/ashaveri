@@ -6,7 +6,7 @@
 ; what survives that: a directory holding one sealed pack and one retention artifact per closed window, and
 ; one document at its root stating what the run covers, what each pack in it says, and what the run adds up
 ; to. This file states that document, and it states it in the public repository because the project's claim is
-; that a reviewer holding an epoch inventory can check it with published code and no service of ours in the
+; that a reviewer holding an epoch inventory can check it with published code and no Ashaveri service in the
 ; loop. The generator that fills the layout runs on the paid side; the layout, its reader and the arithmetic
 ; a reader owes itself are here.
 ;

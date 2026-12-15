@@ -481,7 +481,7 @@ const CACHE_RULE = {
  * `UpToDate` and `OutOfDate` are the only two words a published level carries, on either platform, at
  * either version, on either document: the first is the vendor standing
  * behind a level and the second is the vendor no longer standing behind it. `OK` is no word the vendor
- * publishes, so a vocabulary that trusted it would be trusting a word of ours rather than the vendor's.
+ * publishes, so a vocabulary that trusted it would be trusting a word this project invented rather than the vendor's.
  *
  * The two compound spellings stay on the revoked side. They are no words a published level carries; a word
  * that says the vendor no longer stands behind a level belongs on that side on any spelling of it, while

@@ -101,7 +101,7 @@ describe('the collateral validity anchor', () => {
   it('holds a digest when it holds the context, and the reason it does not when it does not', () => {
     const neverProduced: CollateralAbsent = { presence: 'absent-at-source', reason: 'the source served no chain' };
     const notTakenIn: CollateralAbsent = { presence: 'not-taken-in', reason: 'the collector timed out' };
-    // The two absences are different outcomes, one about the world and one about us, and the reader that
+    // The two absences are different outcomes, one about the world and one about the collector, and the reader that
     // weighs them has to be able to tell them apart, so they are not one label.
     expect(neverProduced.presence).not.toBe(notTakenIn.presence);
     expect(notTakenIn.presence).not.toBe('held');
