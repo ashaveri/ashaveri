@@ -26,7 +26,7 @@ const DATA = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
  *
  * The expected digest is computed twice before it is written: once by `evidenceReportData` in
  * `@ashaveri/sdk`, which is the derivation the shipped client runs, and once by concatenation in this file,
- * which is the reading an implementation without our code has to match. A row whose two answers differ stops
+ * which is the reading an implementation without this repository's code has to match. A row whose two answers differ stops
  * this run, so the published value cannot be one of them by accident.
  */
 
@@ -254,7 +254,7 @@ writeFileSync(
         format: 'one challenge rule, two arms, stated as pre-image bytes and the digest they hash to',
         twin: 'the receipts this suite reads its triples out of are published and signed by generate.ts in data/manifest.json and data/receipts/',
         reader:
-          'evidenceReportData, published by @ashaveri/attest-core and re-exported by @ashaveri/sdk, is the shipped derivation, and the pre-image published beside each digest is what an implementation with none of our code has to concatenate',
+          'evidenceReportData, published by @ashaveri/attest-core and re-exported by @ashaveri/sdk, is the shipped derivation, and the pre-image published beside each digest is what an implementation with none of this repository\'s code has to concatenate',
         arms: ['none', 'x25519-aes-256-gcm-v1'],
         partOrder:
           'the session arm is nce, then enc.pk, then keyId(enc.pk), then req, and the plain arm is nce then req; the `parts` column states the order and the `preImageBase64Url` bytes are laid out in it, so a reader checks the order against the bytes rather than against its assumption',

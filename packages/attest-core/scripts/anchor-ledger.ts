@@ -103,7 +103,7 @@ const NVTRUST_ROOT_URL =
   'https://github.com/NVIDIA/nvtrust/blob/858ada9a17f58c482f578414ea2455498fa51e17/guest_tools/gpu_verifiers/local_gpu_verifier/src/verifier/certs/verifier_device_root.pem';
 const SDK_SAMPLE_DIRECTORY =
   'https://github.com/NVIDIA/attestation-sdk/blob/73efa3ac1bec28ed7d7f0c0811a6c993e722dbd4/nv-attestation-sdk-cpp/unit-tests/testdata/sample_attestation_data/gpu';
-/** The published account of our own capture, which is the source these bytes have. */
+/** The published account of the capture this project made, which is the source these bytes have. */
 const OWN_CAPTURE_RECORD = 'https://github.com/ashaveri/ashaveri/blob/main/packages/attest-core/test/fixtures/README.md';
 
 const PROVENANCE: readonly ProvenanceStatement[] = [
@@ -145,7 +145,7 @@ const PROVENANCE: readonly ProvenanceStatement[] = [
     licence: 'apache-2.0',
     recordedIn: 'test/fixtures/README.md',
     asRecorded:
-      'a capture of our own: the note names the day, the dstack SEV-SNP confidential VM, the image tag and the command that asked for the report, and attributes the envelope to the dstack project, Copyright 2025 Phala Network, Apache-2.0. It names no upstream route, so `origin` reaches the published account of the capture.',
+      'a capture this project made: the note names the day, the dstack SEV-SNP confidential VM, the image tag and the command that asked for the report, and attributes the envelope to the dstack project, Copyright 2025 Phala Network, Apache-2.0. It names no upstream route, so `origin` reaches the published account of the capture.',
   },
   {
     file: 'test/fixtures/sev-snp-ask.pem',

@@ -2,7 +2,7 @@
 ; The evidence pack: what one deployment hands over when it answers for a span of time rather than
 ; for one response. A receipt attests a response; a pack attests that the responses inside a window
 ; are all of them, and it carries the two chain endpoints that let a reader with no network and none
-; of our code establish that for themselves.
+; of this repository's code establish that for themselves.
 ;
 ; `packages/receipt/src/pack.ts` writes these bytes as well as reading them, and its `signPack` will not sign a
 ; manifest its own reader refuses. What decides which receipts a span holds, and which pieces of the appraisal
@@ -143,7 +143,7 @@ PackChain = {
 ;
 ; `required` is the deployment's to state and this format supplies no default for it. 19(1) has a floor
 ; the deployment measures against; 19(2) and 26(6) route a financial institution's logs into the
-; applicable Union financial-services law, where the period is longer and is not ours to name. An
+; applicable Union financial-services law, where the period is longer and is not this project's to name. An
 ; artifact written against a routed article carries the period that law states, and a reader who cannot
 ; see where the number came from has `rev` to ask it of. `art` is a label from the retention-duty
 ; registry, which this repository reads as "19(1)", "19(2)" and "26(6)". It is a tstr and not an enum for
