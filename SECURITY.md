@@ -1,6 +1,6 @@
 # Security
 
-How to reach this project about a vulnerability, what to expect back, and which surfaces are ours.
+How to reach this project about a vulnerability, what to expect back, and which surfaces Ashaveri operates.
 
 ## Reporting a vulnerability
 
@@ -11,15 +11,16 @@ unseen by anyone else unless an advisory is published from it. No second address
 tracker is published here.
 
 Send the smallest reproducible case. What that means here: the input, the command you ran, what
-happened, and what you expected, in a form that does not depend on anything of ours running. Name
+happened, and what you expected, in a form that does not depend on any Ashaveri service running. Name
 the commit you built from (`git rev-parse HEAD`), and say which mode the observation came from,
 `--mock` or `--live`. The two modes claim different things, so a result from one is usually not a
 result about the other: a mock gateway signs with an ephemeral in-process key and reports
 `tee: "software"`, which claims no hardware protection at all.
 
-Neither channel is encrypted end to end: we publish no key for that address, and the reporting form
-is encrypted to GitHub in transit rather than to a key only we hold, so do not send a credential,
-a signing key, or anybody's request data. Describe where the secret is and how to reach it instead.
+Neither channel is encrypted end to end: Ashaveri publishes no key for that address, and the reporting
+form is encrypted to GitHub in transit rather than to a key the maintainers hold alone, so do not send
+a credential, a signing key, or anybody's request data. Describe where the secret is and how to reach
+it instead.
 
 There is no bug bounty here. No reward is paid for a report.
 
@@ -28,24 +29,24 @@ There is no bug bounty here. No reward is paid for a report.
 The published address is read every day, and a report filed through the form reaches the same reader.
 That is the whole of the promise here, and it is deliberately small: there is no response-time target,
 no acknowledgement window, no service level and no escalation path in this document, and nothing in it
-commits anybody to a date for a reply or for a fix. One person reads this intake, so whoever reads your
-report is whoever answers it, with no queue and no hand-off between people. What comes back is
-whatever there is to say: a reproduction, a question about yours, or a fix.
+commits anybody to a date for a reply or for a fix. The maintainers of this repository read this intake
+themselves, so whoever reads your report is whoever answers it, with no queue and no hand-off between
+people. What comes back is whatever there is to say: a reproduction, a question about yours, or a fix.
 
 ## What not to do
 
 - **No public issue before a fix is available.** The receipt format is shared by every deployment
   built from this repository, so a write-up in the open is a working instruction set until the fix
-  is in `main`. Open the issue after that, or with our agreement by mail.
+  is in `main`. Open the issue after that, or with the maintainers' agreement by mail.
 - **Do not test against a deployment you do not run.** Every gateway built from this code belongs to
-  whoever started it, and we run none, so there is nothing of ours to probe. Get that operator's
-  permission in writing before sending anything at their endpoint.
+  whoever started it, and Ashaveri runs none, so there is no Ashaveri system to probe. Get that
+  operator's permission in writing before sending anything at their endpoint.
 - **Do not run anything that disrupts a service.** No request floods, no rate-limit or availability
   testing against an endpoint that is not yours, no filling a receipt store or an access-log volume.
   Availability is explicitly outside what a receipt is for (`docs/threat-model.md` section 1), so a
   disruptive test produces no evidence about this protocol and can cost somebody their deployment.
 
-## Surfaces we own
+## Surfaces Ashaveri operates
 
 | Surface | Code |
 |---|---|
@@ -66,13 +67,12 @@ deployment. That sentence is about where the package stands, not about keeping i
 - **No published packages.** None of the above is on a registry, so there is no
   published artifact to substitute, no install-time provenance question to raise about a release, and
   no package page whose text could contradict this code.
-- **No hosted service.** We operate no gateway, no verification endpoint, no API and no telemetry
-  intake. There is no account, tenant or console of ours to attack, no support desk, and no uptime
-  figure anywhere in this project. Nothing of ours sits in a caller's verification loop either: the
-  checks are local, against the vendor roots bundled in `@ashaveri/attest-core` and the pins a client
-  supplies. That covers the decided future as well: the attestation-collateral feed described
-  in `README.md` does not run, so there
-  is no endpoint of ours for a report to be about.
+- **No hosted service.** Ashaveri operates no gateway, no verification endpoint, no API and no
+  telemetry intake. There is no Ashaveri account, tenant or console to attack, no support desk, and no
+  uptime figure anywhere in this project. Nothing Ashaveri runs sits in a caller's verification loop
+  either: the checks are local, against the vendor roots bundled in `@ashaveri/attest-core` and the
+  pins a client supplies. That covers the decided future as well: the attestation-collateral feed
+  described in `README.md` does not run, so there is no Ashaveri endpoint for a report to be about.
 - **No certifications and no audits.** This repository has completed neither, so it holds no seal to
   lose and no attestation of its own processes. Where a document here names an article of the EU AI
   Act or of the GDPR, it names it as the reason a number or a field is what it is. That is a design
@@ -105,6 +105,6 @@ aspirational. A sample, so you know what you are walking into:
   other, and that link survives erasing the access log.
 
 A report that restates one of these is not wrong, it is already known, and the answer is most likely
-a link to the row. Reading that section first saves us both the exchange. What is worth the mail is
+a link to the row. Reading that section first saves both sides the exchange. What is worth the mail is
 something the section does not cover: a way past a check the code does make, rather than a check it
 never claimed to make.
