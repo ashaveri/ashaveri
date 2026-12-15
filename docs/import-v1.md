@@ -78,19 +78,20 @@ Each row says what the member states, what a reader may conclude from it, and wh
 | `provider.exportId` | the provider's own name for this export | which of the provider's exports this record is about | that the provider keeps or served a record under that name |
 | `original.bytes` | the exact bytes as they arrived | they are the bytes the record describes, iff `sha256` agrees | that they are the bytes the provider produced, which is the adapter's claim |
 | `original.sha256`, `byteCount` | the digest and length of those bytes | the record is self-consistent, or it is refused | that the digest matches anything outside the record |
-| `original.signedByProvider` | our assertion that the provider signed them | that the record claims it, either way | that it holds. No member here could state that |
-| `imported.at` | our clock when the bytes were taken in | how the importer dates its own taking-in | that the export was assembled then, which is what the export's own `issued` is for |
-| `derived[].k` | which representation the row holds, of the kinds this version defines | which reading of the bytes applies | that the reading is anybody's but ours |
+| `original.signedByProvider` | the importer's assertion that the provider signed them | that the record claims it, either way | that it holds. No member here could state that |
+| `imported.at` | the importer's clock when the bytes were taken in | how the importer dates its own taking-in | that the export was assembled then, which is what the export's own `issued` is for |
+| `derived[].k` | which representation the row holds, of the kinds this version defines | which reading of the bytes applies | that anybody but the importer agrees with the reading |
 | `derived[].derivedBy` | the named transformation that produced the row's bytes | which shipped rule a reader re-runs to check them | that the rule was run correctly at import time, which the re-run checks |
 | `derived[].basis` | the digest of the original the row was derived from | which original the relationship names | that the two were once together |
 | `derived[].bytes`, `sha256`, `byteCount` | the representation's exact bytes and their digest | the row is self-consistent and the rule's output, or it is refused | that the representation is evidence of anything |
 
 ## The derived representations, and why the original stays
 
-The label is the record's whole separation. A derived representation is bytes our rules produced, and the
-row names the rule in `derivedBy` and the original in `basis`; an original is bytes the provider served,
-and it travels in `original` and nowhere else. A reader that wants to know which of the two a provider's
-signature covered reads the record, and the answer does not depend on anybody's account of the import.
+The label is the record's whole separation. A derived representation is bytes this repository's rules
+produced, and the row names the rule in `derivedBy` and the original in `basis`; an original is bytes the
+provider served, and it travels in `original` and nowhere else. A reader that wants to know which of the
+two a provider's signature covered reads the record, and the answer does not depend on anybody's account
+of the import.
 
 The reader re-derives. For every derived row, `readImportEnvelope` runs the transformation `derivedBy`
 names over the original's bytes again, and the digest the row states has to be the digest that run
@@ -101,8 +102,8 @@ re-framed, and `repeated.normalizedSha256` is the digest of what the shipped rul
 row's `sha256` has to be.
 
 A receipt is never silently converted into equivalent evidence, and this record is where that rule has
-teeth for imports: the normalized view is useful, and it is labeled ours, and it never stands in for the
-provider's bytes.
+teeth for imports: the normalized view is useful, and it is labeled as derived by this repository, and it
+never stands in for the provider's bytes.
 
 ## The normalization rules and the report
 
@@ -136,9 +137,10 @@ it, and one sentence:
 
 The rows are sorted by position, so two spellings of one export that differ only in the order of their
 members carry the same report, and the same input always yields the same rows in the same order. The two
-kinds never merge: one is the provider's silence and one is our reach, and a reader that merged them would
-report a field we chose not to read as one the provider withheld. A position inside a completion entry is
-reported as `completions[i]` and the member's own name, `completions[0].cost_micros` and the like.
+kinds never merge: one is the provider's silence and one is the importer's reach, and a reader that merged
+them would report a field the importer chose not to read as one the provider withheld. A position inside a
+completion entry is reported as `completions[i]` and the member's own name, `completions[0].cost_micros`
+and the like.
 
 A value of a shape the rule at that position does not read is the third case, and it is a refusal rather
 than a report: the field is one this reading knows and its value is one no rule reads, so the normalized
@@ -188,12 +190,12 @@ refused by any code: it is read, and its extra positions are reported.
 It states no verdict about the provider, no completeness of the export, and no trust. It cannot show that
 the provider produced these bytes: the envelope's claim is the importer's, the provider's own signature
 travels in its own framing, and walking it is the adapter's business with the provider's roots, which are
-not in this package. It cannot make the normalized view into evidence: the derived row is labeled ours,
-the reader hands back the original unchanged, and nothing downstream of this record should read the two as
-one document.
+not in this package. It cannot make the normalized view into evidence: the derived row is labeled as this
+repository's own, the reader hands back the original unchanged, and nothing downstream of this record
+should read the two as one document.
 
 Two things remain owed to a real provider, and they are recorded rather than built here. The adapter,
 which routes, retries and maintains one provider's integration, is Confidential to this project and
-unreleased; and the provider credential belongs to a secret manager and to no repository of ours at all.
-What is provable without either is here: the shape, the rules, the reading, the identity and the
-determinism, over a synthetic export the generator builds and no provider's bytes.
+unreleased; and the provider credential belongs to a secret manager and to no repository this project
+publishes at all. What is provable without either is here: the shape, the rules, the reading, the identity
+and the determinism, over a synthetic export the generator builds and no provider's bytes.

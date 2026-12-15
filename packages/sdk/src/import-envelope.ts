@@ -107,13 +107,14 @@ export interface ImportEnvelope {
     readonly sha256: string;
     readonly byteCount: number;
     /**
-     * Our assertion that the provider signed these bytes. A claim, and this record carries no field that
-     * could hold the other half of it: a provider's signature travels inside the export's own framing, is
-     * read by the adapter's rules rather than by this package, and nothing here states a verdict about it.
+     * The importer's assertion that the provider signed these bytes. A claim, and this record carries
+     * no field that could hold the other half of it: a provider's signature travels inside the export's
+     * own framing, is read by the adapter's rules rather than by this package, and nothing here states
+     * a verdict about it.
      */
     readonly signedByProvider: boolean;
   };
-  /** When the bytes came into our hands, on our clock. Never part of the record's identity: see `importEnvelopeKey`. */
+  /** When the bytes came into the importer's hands, on its clock. Never part of the record's identity: see `importEnvelopeKey`. */
   readonly imported: {
     readonly at: number;
   };

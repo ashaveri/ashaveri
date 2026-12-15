@@ -38,10 +38,10 @@ import {
  * that encoder's output, and a signature checked over it was checked over the wrong document.
  *
  * Absence is stated, never invented. Every piece of context a capture may hold carries which of three
- * things happened to it: we hold it, the source never produced it, or we failed to take it in. The last
- * two are different outcomes and the reader keeps them apart, because the first is a statement about
- * the world and the second is a statement about the collector. What a reader never does is read a
- * missing input as a pass.
+ * things happened to it: the record holds it, the source never produced it, or the collector failed to
+ * take it in. The last two are different outcomes and the reader keeps them apart, because the first is
+ * a statement about the world and the second is a statement about the collector. What a reader never
+ * does is read a missing input as a pass.
  */
 
 /** The one capture format version this module reads. A record names its own, and never inherits this one. */
@@ -204,15 +204,16 @@ export interface CaptureRecord {
   readonly v: number;
   readonly original: {
     readonly sourceKind: CaptureSourceKind;
-    /** The source's name for itself as it served it: an instance id, an endpoint. Not our label for it. */
+    /** The source's name for itself as it served it: an instance id, an endpoint. Not the collector's label for it. */
     readonly sourceId: string;
     readonly bytes: string;
     readonly sha256: string;
     readonly byteCount: number;
     /**
-     * Our assertion that the source signed these bytes. A claim, and this record carries no field that
-     * could hold the other half of it: whether the signature holds is decided by a reader with the
-     * caller's own pins, and a record that stated a verdict would turn custody into verification.
+     * The collector's assertion that the source signed these bytes. A claim, and this record carries no
+     * field that could hold the other half of it: whether the signature holds is decided by a reader
+     * with the caller's own pins, and a record that stated a verdict would turn custody into
+     * verification.
      */
     readonly signedBySource: boolean;
     /** True when the signature travels inside `bytes`, as a COSE_Sign1 carries its own. */
@@ -221,7 +222,7 @@ export interface CaptureRecord {
     readonly signature?: CaptureSlot;
   };
   readonly acquired: {
-    /** Unix seconds on our clock at the instant the bytes were taken in. Never the source's stamp, which is beside it. */
+    /** Unix seconds on the collector's clock at the instant the bytes were taken in. Never the source's stamp, which is beside it. */
     readonly at: number;
     /** The timestamp the source claimed for the bytes, or null when it claimed none. */
     readonly sourceStatedAt: number | null;
@@ -237,7 +238,7 @@ export interface CaptureRecord {
     /** Which receipt format version the check read, and which verifier build ran it. Versions, not a verdict. */
     readonly receiptFormatVersion: CaptureReceiptFormatVersion;
     readonly verifierVersion: string;
-    /** Unix seconds on our clock when the appraisal of this context ran. */
+    /** Unix seconds on the collector's clock when the appraisal of this context ran. */
     readonly appraisedAt: number;
   };
   readonly context: {
@@ -1086,9 +1087,9 @@ export function assessCapture(params: AssessCaptureParams): CaptureVerdict {
   qualifications.push(...roots.notes);
   if (roots.unassessed) unassessed = true;
 
-  // Our clock against the record's own ordering. A record that appraised the context before it took in
-  // the bytes describes an event that cannot have happened, and the honest answer is that a reader
-  // cannot assess what it cannot place.
+  // The collector's clock against the record's own ordering. A record that appraised the context before
+  // it took in the bytes describes an event that cannot have happened, and the honest answer is that a
+  // reader cannot assess what it cannot place.
   if (record.check.appraisedAt < record.acquired.at) {
     unassessed = true;
     qualifications.push(
@@ -1097,7 +1098,7 @@ export function assessCapture(params: AssessCaptureParams): CaptureVerdict {
   }
   if (record.acquired.sourceStatedAt !== null && record.acquired.sourceStatedAt > record.acquired.at) {
     qualifications.push(
-      `the source dated these bytes ${record.acquired.sourceStatedAt - record.acquired.at}s after we took them in, so the two clocks disagree`,
+      `the source dated these bytes ${record.acquired.sourceStatedAt - record.acquired.at}s after the collector took them in, so the two clocks disagree`,
     );
   }
 
