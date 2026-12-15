@@ -19,7 +19,7 @@
       "properties": {
         "sourceKind": {
           "enum": ["platform-evidence", "device-evidence", "deployment-manifest", "receipt"],
-          "description": "Which of this estate's sources produced the bytes. A closed set: a new source arrives as a new capture version, because a reader that fell through an unknown kind to its default handling would assess a document it holds no rules for."
+          "description": "Which of the sources this repository recognizes produced the bytes. A closed set: a new source arrives as a new capture version, because a reader that fell through an unknown kind to its default handling would assess a document it holds no rules for."
         },
         "sourceId": {
           "type": "string",
@@ -76,7 +76,7 @@
       "type": "object",
       "required": ["deployment"],
       "additionalProperties": false,
-      "description": "The original manifests the source served at that instant, as they arrived. One role because this estate serves one deployment manifest; a second role is a new version rather than an extra member, since a reader that ignored one would be silent about what it did not look at.",
+      "description": "The original manifests the source served at that instant, as they arrived. One role because the gateway serves one deployment manifest; a second role is a new version rather than an extra member, since a reader that ignored one would be silent about what it did not look at.",
       "properties": {
         "deployment": {
           "$ref": "#/$defs/slot",
@@ -328,7 +328,7 @@
       "type": "object",
       "required": ["from", "to"],
       "additionalProperties": false,
-      "description": "The span a signed statement reaches, in whole unix seconds, from included and to excluded, which is how this estate's windows are read everywhere else.",
+      "description": "The span a signed statement reaches, in whole unix seconds, from included and to excluded, which is how this repository's windows are read everywhere else.",
       "properties": {
         "from": {
           "type": "integer",

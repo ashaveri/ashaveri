@@ -15,7 +15,7 @@
       "type": "object",
       "required": ["subject", "duty", "period", "intake", "checkpoint", "timeBasis", "excludes"],
       "additionalProperties": false,
-      "description": "What the assessment is about and what the deployment declares about it. These are the deployment's own statements: the article, the period, the schedule and the clock bound are copied, not interpreted by this estate.",
+      "description": "What the assessment is about and what the deployment declares about it. These are the deployment's own statements: the article, the period, the schedule and the clock bound are copied, not interpreted by this repository.",
       "properties": {
         "subject": {
           "type": "object",

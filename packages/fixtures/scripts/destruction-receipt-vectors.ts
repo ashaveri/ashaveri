@@ -280,7 +280,7 @@ const CASES: Case[] = [
     name: 'kind-outside-the-registry',
     arm: 'refuse',
     verification: { key: 'signer', objectBytes: null },
-    note: 'A document kind this estate signs with but this container does not enumerate. Widening the registry ' +
+    note: 'A document kind this repository signs with but this container does not enumerate. Widening the registry ' +
       'is a decision about the format and not a value a writer picks.',
     document: mutant((root) => root.set('kind', 'ashaveri/deployment-manifest')),
     edited: { at: 'kind', states: 'a label outside the closed registry' },
@@ -373,7 +373,7 @@ const CASES: Case[] = [
     verification: { key: 'signer', objectBytes: null },
     note: "The writer's sentence carrying a right-to-left override, which would make the printed row a reader " +
       'sees stop being the bytes the receipt carries. This is the one position of the layout that is opaque text, ' +
-      'and it is read under the printed-line class the rest of the estate holds its text to.',
+      'and it is read under the printed-line class the rest of this project holds its text to.',
     document: mutant((root) => root.set('states', 'erased \u202E entirely')),
     edited: { at: 'states', states: 'a character that reorders the line it is printed on' },
   },

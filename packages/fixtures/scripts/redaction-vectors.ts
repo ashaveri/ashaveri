@@ -843,7 +843,7 @@ const CASES: readonly Case[] = [
   },
   {
     name: 'designation-of-another-width',
-    note: 'A `pack` member of sixteen bytes, which is a width no digest this estate produces has. The designation is what a reader recomputes and compares, so a shorter one is not a truncated name to be padded out but a document that cannot be about any pack.',
+    note: 'A `pack` member of sixteen bytes, which is a width no digest this repository produces has. The designation is what a reader recomputes and compares, so a shorter one is not a truncated name to be padded out but a document that cannot be about any pack.',
     pack: HONEST,
     bytes: mutant(HONEST, ['receipt-1'], (root) => root.set('pack', CURRENT.kid.slice(0, 16))),
     read: PINNED_CURRENT,
