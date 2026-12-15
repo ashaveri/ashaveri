@@ -29,9 +29,9 @@ There is no bug bounty here. No reward is paid for a report.
 The published address is read every day, and a report filed through the form reaches the same reader.
 That is the whole of the promise here, and it is deliberately small: there is no response-time target,
 no acknowledgement window, no service level and no escalation path in this document, and nothing in it
-commits anybody to a date for a reply or for a fix. One person reads this intake, so whoever reads your
-report is whoever answers it, with no queue and no hand-off between people. What comes back is
-whatever there is to say: a reproduction, a question about yours, or a fix.
+commits anybody to a date for a reply or for a fix. The maintainers of this repository read this intake
+themselves, so whoever reads your report is whoever answers it, with no queue and no hand-off between
+people. What comes back is whatever there is to say: a reproduction, a question about yours, or a fix.
 
 ## What not to do
 
