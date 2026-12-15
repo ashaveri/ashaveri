@@ -1545,7 +1545,7 @@
       },
       "absences": [],
       "qualifications": [
-        "the source dated these bytes 60s after we took them in, so the two clocks disagree"
+        "the source dated these bytes 60s after the collector took them in, so the two clocks disagree"
       ],
       "recordKey": "cf78592627f7b3f3a7da047818513c43be88b8fdf44a13c95eee862eb2d59a13"
     },

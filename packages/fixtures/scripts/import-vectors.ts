@@ -213,7 +213,7 @@ const ACCEPTED: readonly Accepted[] = [
   },
   {
     name: 'missing-field-export',
-    note: "The export with its `model` member taken out. The reading survives it: the normalized document states no model, and the report carries one `missing-field` row naming the position and the rule that reads it. This row and the one above are the pair the two kinds are told apart by: one is the provider's silence and one is our reach, and neither sentence is the other.",
+    note: "The export with its `model` member taken out. The reading survives it: the normalized document states no model, and the report carries one `missing-field` row naming the position and the rule that reads it. This row and the one above are the pair the two kinds are told apart by: one is the provider's silence and one is the importer's reach, and neither sentence is the other.",
     envelope: envelopeFor(EDITED_MISSING, IMPORTED_AT),
     exportEdit: 'the committed export without `model`',
   },
@@ -437,7 +437,7 @@ function main(): void {
           "Import envelopes and the answer the published reader gives them: one synthetic provider export's exact bytes held as they arrived, the derived representation the shipped normalization produced from them with its label, its transformation and its basis, the deterministic report of every position the rules do not read, a second intake of one export keyed to the same record, and the refusals in between. Every row states one envelope and, where the row is accepted, what `readImportEnvelope` of `@ashaveri/sdk` answered for it when this file was written: the report rows, the digest computed over the stored bytes it hands back, the digest of what the rules produce, and the derived row the reading accepted. The refused rows state the code, the sentence, and which of the two published steps gave them, `layout` where `parseImportEnvelope` refused the document and `reading` where the layout took the bytes and the refusal came from the normalization or the re-derivation. The import envelope is keyed by `importEnvelopeKey`, sha256 under the domain prefix `ashaveri/import-v1 ` of the canonical JSON of the version, the provider and the original, so the row that states a second intake of one export carries its own envelope and the key of the first.",
         layout: {
           format:
-            'the record one provider export is held in as imported: the exact bytes, the provider\'s own names, our intake stamp, and the derived representations, each labeled with the transformation that produced it and the digest of the original it rests on',
+            'the record one provider export is held in as imported: the exact bytes, the provider\'s own names, the importer\'s intake stamp, and the derived representations, each labeled with the transformation that produced it and the digest of the original it rests on',
           schema:
             'packages/sdk/schemas/import-v1.schema.json, published as https://ashaveri.com/schemas/import-v1.json, which is what an importer outside this repository builds a writer against and the half of the layout that binds what a document is made of',
           prose: 'docs/import-v1.md',
