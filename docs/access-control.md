@@ -7,7 +7,8 @@ to a log the deployer holds. The one route that asks for no credential is the we
 stated in section 2, and section 1 says where in the pipeline it is answered and why. This document
 states how each of those steps behaves, what it records, how long the record lives, and how it is
 removed. Legal grounding is named where a requirement rests on an instrument, and a sentence says
-plainly where the choice is ours rather than the law's. Two neighbours hold what this document does not:
+plainly where the choice is the operator's rather than the law's. Two neighbours hold what this
+document does not:
 [receipt-spec.md](receipt-spec.md) specifies the receipt format and the HTTP protocol around it, and
 [threat-model.md](threat-model.md) lists the threats this design addresses and the ones it leaves open.
 
@@ -962,8 +963,8 @@ a shorter number.
   security logs. The one period they do fix is a floor rather than a window: the EU AI Act's
   Article 19(1) for a provider and Article 26(6) for a deployer of a high-risk AI system both ask for
   the logs its system automatically generates to be kept for a period appropriate to the purpose and
-  no shorter than six months, and 184 days sits on that floor. Anything above it is ours to set, not
-  the Act's.
+  no shorter than six months, and 184 days sits on that floor. Anything above it is the operator's to
+  set, not the Act's.
 - **Evidence.** Article 17(3)(e) puts processing "for the establishment, exercise or
   defence of legal claims" outside the erasure duty, and Article 9(2)(f) admits the same
   need as a condition for handling special-category data. Neither is a lawful basis, and
