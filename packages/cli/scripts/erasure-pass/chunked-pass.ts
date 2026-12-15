@@ -212,8 +212,8 @@ export async function chunkedScrubPart(input: ChunkedPassInput): Promise<Chunked
         }
       }
       // Copied rather than sliced, and always: a block that holds no newline leaves the whole of it as the
-      // carry, and a block that ends mid-line leaves its tail. The reader's buffer is not ours to hold on
-      // to, because a short read is served out of a pool the next read overwrites.
+      // carry, and a block that ends mid-line leaves its tail. The reader's buffer cannot be held on
+      // to here, because a short read is served out of a pool the next read overwrites.
       carry = Buffer.from(buf.subarray(from));
       settle(meter);
     }

@@ -9,7 +9,7 @@ import { SdkError } from './errors.js';
  * normalized document that a derived representation carries, beside the report of every position the
  * export states that no rule reads and every position a rule reads that the export states nothing at.
  *
- * The provider's document is not ours, so its extra fields are not refused. A provider that carries a
+ * The provider's document is not this project's, so its extra fields are not refused. A provider that carries a
  * field this rule set does not read is a provider whose export is larger than this reading, and refusing
  * it would turn every future field of every provider into an unimportable document while teaching nobody
  * what the field was. The honest answer is the one this module gives: the original bytes stay held whole,
@@ -67,7 +67,7 @@ export interface NormalizedExportItem {
 
 /** One row of the report: a position no rule reads, or a position a rule reads that the export states nothing at. */
 export interface ImportReportRow {
-  /** Which of the two outcomes this row states. The two never merge: one is the provider's silence and one is our reach. */
+  /** Which of the two outcomes this row states. The two never merge: one is the provider's silence and one is the importer's reach. */
   readonly kind: 'unsupported-field' | 'missing-field';
   /** The position, as the export spells it: a top-level member name, or `completions[i]` and one member of it. */
   readonly field: string;

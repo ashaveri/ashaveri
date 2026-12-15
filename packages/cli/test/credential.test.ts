@@ -506,7 +506,7 @@ describe('ashaveri credential revoke and list', () => {
     expect(lines.filter((each) => each.startsWith('FORGED'))).toHaveLength(0);
   });
 
-  it('survives a file the gateway wrote, and the gateway survives ours', async () => {
+  it('survives a file the gateway wrote, and the gateway survives one the CLI wrote', async () => {
     const path = freshFile(
       serializeCredentialFile({ version: 1, credentials: [{ id: 'gateway-made', kind: 'bearer', scopes: ['read'], secretHash: new Uint8Array(32).fill(4), createdAt: 1_772_000_000 }] }),
     );

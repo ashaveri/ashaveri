@@ -255,7 +255,7 @@ describe('missing context is never upgraded into a pass', () => {
     expect(verdict.absences[0]?.presence).toBe('not-taken-in');
   });
 
-  it('tells the source never had it apart from we did not look', () => {
+  it('tells the source never had it apart from the collector not looking', () => {
     const neverHad = assessCapture({
       record: record(receiptV1, {}, { context: { collateral: ABSENT_AT_SOURCE, validity: held(TEXT('a')) } }),
       policy: PINNED,

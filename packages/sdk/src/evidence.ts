@@ -81,7 +81,7 @@ const PLATFORM_TEE_KINDS: Readonly<Record<VerificationResult['platformKind'], re
  * Called before the fetch as well as during verification: a receipt that
  * declares `tee: 'software'` is a claim about the deployment, not about the
  * document, so no evidence endpoint could ever satisfy it and the request
- * would only add latency to a rejection we are already certain of.
+ * would only add latency to a rejection this package is already certain of.
  */
 export function requireHardwareEvidence(tee: TeeKind): void {
   if (tee === 'software') {
